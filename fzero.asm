@@ -7105,11 +7105,12 @@ UpdateMap:
     inc a
     and 15
     ld [wMapStep], a
-    srl a                       ; a = the car (0 you, 1..7 the rivals); carry: its second frame
     ld c, a
+    srl c                       ; c = the car (0 you, 1..7 the rivals)
     ld b, 0
     ld hl, wMapAt
     add hl, bc
+    rra                         ; (carry: its second frame)
     jr c, .putBack
     ld a, [hl]                  ; the dot it had becomes the one before
     ld [wMapBefore], a
