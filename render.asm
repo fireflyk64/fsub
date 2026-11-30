@@ -48,10 +48,10 @@ DEF V_RY EQU 20
 DEF V_LB EQU 22                     ; (1: that edge point is behind the near plane)
 DEF V_RB EQU 26
 DEF V_SIZE EQU 32
-DEF R_DEADLINE  EQU 104             ; Render starts nothing new from this line (the picture
+DEF R_DEADLINE  EQU 96             ; Render starts nothing new from this line (the picture
                                     ; must be copied and the frame handed over before VBlank);
                                     ; it carries on after the frame is handed over (RenderLate)
-DEF R_LATE      EQU 132             ; ...and then until this one, and on in the next frame
+DEF R_LATE      EQU 120             ; ...and then until this one, and on in the next frame
 DEF ROAD_STAMP  EQU 200             ; (a line buffer's SCX page: the picture of the road it has)
 DEF R_SAMPLES   EQU 15              ; samples of the course at most (8 bytes each: along, u, z,
 DEF S_DS EQU 0                      ; the heading on to the next), in the parts of wRoadScx's
@@ -93,6 +93,8 @@ wRLine:  db         ; ...the line Finalize has got to, and where this call of it
 wRLineEnd: db
 wRoadGen: db        ; pictures of the road finished (wRoadScx, wRoadScy hold the last)
 wRLate:  db         ; Render is running after the frame was handed over (the deadline R_LATE)
+wRAbort: db         ; an edge would not fit before the deadline: its unit is put off
+wRKeep:  ds 5       ; (RoadUnit: wRUnit, wRSub, wRMode, wRStage, wRQ as they were)
 ; The course near the car, for placing sprites (ProjectOnRoad): a sample at every step of the
 ; walk (where it is along the road from the car, in camera space, the heading on to the next),
 ; for the picture being made and for the one on screen.
@@ -201,6 +203,10 @@ Render:
     jr nz, .walked
     ld a, [wRNV]
     cp R_MAXV
+    jr nc, .walked
+    ld hl, wRPre                ; (and R_AFTER past where the road stops running away: the far
+    sub [hl]                    ; side of a corner seen side on soon covers few lines)
+    cp R_AFTER
     jr c, .walk
 .walked
     ld a, 2
@@ -215,6 +221,7 @@ Render:
     call Deadline
     jr c, .yield
     call RoadUnit
+    jr c, .yield                ; (put off: it would not fit)
     jr nz, .road
     ld a, 4
     ld [wRPhase], a
@@ -505,6 +512,29 @@ Sra3:
     rr l
     ret
 
+; carry if b lines from now is past the deadline (see Deadline)
+DeadlineIn:
+    ld a, [wRLate]
+    or a
+    ld c, R_DEADLINE
+    jr z, .limit
+    ld c, R_LATE
+.limit
+    ldh a, [rLY]
+    cp 144
+    jr nc, .early
+    add b
+    jr c, .over
+    cp c
+    ccf
+    ret
+.over
+    scf
+    ret
+.early
+    and a
+    ret
+
 ; carry if it is time to stop: the line is R_DEADLINE or later (but not in VBlank, when the
 ; frame's work is just starting)
 Deadline:
@@ -780,8 +810,48 @@ RoadInit:
     ld [wRMode], a
     ret
 
-; One edge of the road: nz while there are more.
+; One edge of the road: nz while there are more; carry if it would not fit before the deadline
+; (then nothing has changed: it is done next time).
 RoadUnit:
+    xor a
+    ld [wRAbort], a
+    ld hl, wRUnit               ; (what it changes, kept)
+    ld a, [hl+]
+    ld [wRKeep], a
+    ld a, [hl]
+    ld [wRKeep + 1], a
+    ld a, [wRMode]
+    ld [wRKeep + 2], a
+    ld a, [wRStage]
+    ld [wRKeep + 3], a
+    ld a, [wRQ]
+    ld [wRKeep + 4], a
+    call RoadUnit1
+    push af
+    ld a, [wRAbort]
+    or a
+    jr nz, .putOff
+    pop af
+    scf                         ; (no carry; z as RoadUnit1 left it)
+    ccf
+    ret
+.putOff
+    pop af
+    ld a, [wRKeep]
+    ld [wRUnit], a
+    ld a, [wRKeep + 1]
+    ld [wRSub], a
+    ld a, [wRKeep + 2]
+    ld [wRMode], a
+    ld a, [wRKeep + 3]
+    ld [wRStage], a
+    ld a, [wRKeep + 4]
+    call SetQ
+    or 1                        ; (more to do)
+    scf
+    ret
+
+RoadUnit1:
     ld a, [wRStage]
     cp 2
     jr c, .side
@@ -842,33 +912,61 @@ RoadUnit:
     or 1
     ret
 .tags                           ; the rest by quads: the lines the part before reached are quad 1's
-    xor a
-    ld [wRMode], a
+    xor a                       ; (from the higher of its last vertex's edge points down; when
+    ld [wRMode], a              ; there is no such part, none)
     ld a, 3
     ld [wRStage], a
-    ld hl, SPAN_L * 256 + R_TOP
-.tag
-    ld a, [hl]
-    inc a                       ; (left 255 and right 0: nothing)
-    jr nz, .tagged
-    inc h
-    ld a, [hl]
-    dec h
-    or a
-.tagged
-    ld a, 0
-    jr z, .tagIt
-    inc a
-.tagIt
-    inc h
-    inc h
-    ld [hl], a
-    dec h
-    dec h
+    ld c, R_BOTTOM + 1
+    ld a, [wRPre]
+    cp 2
+    jr c, .tagTop
+    dec a
+    call VertexA
+    ld de, V_LY
+    add hl, de
+    ld a, [hl+]
+    ld c, a
+    ld b, [hl]                  ; bc = the left point's y
+    ld de, V_RY - V_LY - 1
+    add hl, de
+    ld a, [hl+]
+    ld h, [hl]
+    ld l, a                     ; hl = the right point's
+    ld a, l
+    sub c
+    ld a, h
+    sbc b
+    jr nc, .leftHigher
+    ld b, h
+    ld c, l
+.leftHigher
+    ld a, c                     ; ceil
+    add $FF
+    ld a, b
+    adc 0
+    cp R_TOP
+    jr nc, .topOk
+    ld a, R_TOP
+.topOk
+    ld c, a
+.tagTop
+    ld hl, SPAN_T * 256 + R_TOP
+    xor a
+.tag0
+    ld a, l
+    cp c
+    jr nc, .tag1
+    ld [hl], 0
     inc l
+    jr .tag0
+.tag1
     ld a, l
     cp R_BOTTOM + 1
-    jr nz, .tag
+    jr nc, .tagged
+    ld [hl], 1
+    inc l
+    jr .tag1
+.tagged
     ld a, [wRPre]               ; quads from the last vertex of that part (or the first)
     or a
     jr z, .fromFirst
@@ -1685,6 +1783,37 @@ WalkScreen:
     jr z, .some
     ret nc                      ; crosses no line on screen
 .some
+    ld a, [wEFirst]             ; time enough before the deadline for its lines?  (a third of a
+    cp R_TOP                    ; line each and a few more: if not, the unit is put off to the
+    jr nc, .fromLine            ; next frame, RoadUnit)
+    ld a, R_TOP
+.fromLine
+    cpl
+    inc a
+    add b                       ; lines - 1
+    ld c, a
+    srl a
+    srl a
+    srl c
+    srl c
+    srl c
+    srl c
+    add c                       ; (~ a third, for quads and tags)
+    ld c, a
+    ld a, [wRMode]
+    or a
+    ld a, c
+    jr z, .tagged
+    srl a                       ; (a side's x alone: a sixth)
+.tagged
+    add 4
+    ld b, a
+    call DeadlineIn
+    jr nc, .inTime
+    ld a, 1
+    ld [wRAbort], a
+    ret
+.inTime
     ; dy (8.8): under 2 lines, the line(s) take both ends' x
     ld a, [wEY0]
     ld c, a

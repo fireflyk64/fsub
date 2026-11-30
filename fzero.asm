@@ -1019,11 +1019,11 @@ MainLoop:
     call Finale
     call BuildLines
     call LinkPump
+    call BuildRoad              ; (the picture of the road on screen places the sprites below)
     call UpdateRivals
     call UpdateObject           ; (after the rivals: a boost pad's palette wins on its lines)
     call PlayerSprites
     call LinkPump
-    call BuildRoad
     ldh a, [hBuiltScx]          ; everything for this frame is staged: let VBlank show it
     dec a
     ldh [hReady], a

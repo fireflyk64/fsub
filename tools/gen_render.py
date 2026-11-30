@@ -34,7 +34,7 @@ CX = 128                        # the picture's road centre (gen_gfx.py)
 ROAD = 84                       # road half width (gen_gfx.py ROAD)
 DEPTH = 16640                   # z(d) = DEPTH / d
 ZNEAR = 164                     # nearer than this is not drawn (d 101.5: under the status bar)
-ZFAR = 2200                     # the course is walked no further than this (then its last
+ZFAR = 1700                     # the course is walked no further than this (then its last
                                 # heading runs on to the horizon)
 UMAX = 3500                     # ...nor further across
 DUP_LINE = 144                  # where ground d = 1..24 is drawn again (8800 tiles)
@@ -73,7 +73,8 @@ LOG = [min(255, int(round(256 * math.log2((128 + i) / 128)))) for i in range(128
 EXP = [int(math.floor(32768 * 2 ** (f / 256))) for f in range(256)]
 LOD1, LOD2 = 500, 1000          # past LOD1 ahead, corners in steps of 128 units; past LOD2, a
                                 # chunk at a time (render.asm)
-MAXV = 10                       # vertices at most
+MAXV = 9                        # vertices at most
+AFTER = 3                       # ...and no more than this past where the road stops running away
 RECIP = [0] * 1024              # 2^19 / n: 256 / dy for dy = n / 8 lines (n >= 16), as a signed word
 for n in range(16, 1024):
     RECIP[n] = min(32767, int(round(524288 / n)))
@@ -262,7 +263,7 @@ def main():
         f.write(bytes([0xFF, 0x00] * 8))
     with open(os.path.join(out, "render.inc"), "w") as f:
         for name in ("ZNEAR", "ZFAR", "UMAX", "DUP_LINE", "DUP_D", "FULL_LINE", "CITY_LINE", "CITY_D", "GROUND_TOP", "LOD1",
-                     "LOD2", "MAXV"):
+                     "LOD2", "MAXV", "AFTER"):
             f.write(f"DEF R_{name} EQU {globals()[name]}\n")
         f.write(f"DEF R_WIDEST EQU {widest}\n")
     print(f"gen_render: picture roads 0..{widest} wide")

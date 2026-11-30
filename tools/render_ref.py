@@ -14,7 +14,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
-from gen_render import (DT, EXP, LOD1, LOD2, LOG, MAXV, NRM, SIN64, SM, TAN, UMAX, ZFAR,  # noqa: E402
+from gen_render import (AFTER, DT, EXP, LOD1, LOD2, LOG, MAXV, NRM, SIN64, SM, TAN, UMAX, ZFAR,  # noqa: E402
                         ZNEAR, FULL_LINE, project)
 
 PLAYER_Z = 175
@@ -70,6 +70,7 @@ def walk(bends, s_car, x_car, facing):
     phi = (phi - Lp * 256) & 0xFFFF
     k = (sub - 1) & 255
     verts = [(pu, pz, phi)]
+    pre = 1
     while True:
         L = level(bends, k)
         step = 1                                # inside a corner, far off: 128 units or a chunk
@@ -88,9 +89,26 @@ def walk(bends, s_car, x_car, facing):
         far = pz > ZFAR * 8 or abs(pu) > UMAX * 8
         if L or nxt or len(verts) < 2 or far:
             verts.append((pu, pz, phi))
-        if far or len(verts) >= MAXV:
+            if pre == len(verts) - 1 and runs_on(verts):
+                pre += 1
+        if far or len(verts) >= MAXV or len(verts) >= pre + AFTER:
             break
-    return verts
+    return verts, pre
+
+
+def runs_on(verts):
+    """Does the last vertex carry on a road that only runs away?  Both its edge points in
+    front, each higher up the screen than the last vertex's (or that one behind)."""
+    zn = ZNEAR * 8
+    if len(verts) == 1:
+        return True
+    for side in (0, 1):
+        p, q = edges(verts[-1])[side], edges(verts[-2])[side]
+        if p[1] < zn:
+            return False
+        if q[1] >= zn and not project(*p)[1] < project(*q)[1]:
+            return False
+    return True
 
 
 def edges(v):
@@ -213,7 +231,7 @@ def exp2(L):
 
 
 def spans(bends, s_car, x_car, facing):
-    verts = walk(bends, s_car, x_car, facing)
+    verts, pre = walk(bends, s_car, x_car, facing)
     pts = [edges(v) for v in verts]
     zn = ZNEAR * 8
     sp = Spans()
@@ -238,20 +256,6 @@ def spans(bends, s_car, x_car, facing):
         if vanish and e[1] >= zn:
             sp.edge(scr(e), vp)
 
-    # the part that only runs away: each vertex's edge points higher than the last's (behind
-    # counts as below)
-    pre = 1
-    for i in range(1, len(pts)):
-        ok = True
-        for side in (0, 1):
-            p, q = pts[i][side], pts[i - 1][side]
-            if p[1] < zn:
-                ok = False
-            elif q[1] >= zn and not scr(p)[1] < scr(q)[1]:
-                ok = False
-        if not ok:
-            break
-        pre += 1
     n = len(pts)
     sp.pre = pre
     if pre >= 2:                                # that part: each edge's x, line by line
@@ -263,8 +267,10 @@ def spans(bends, s_car, x_car, facing):
                 to_vp(pts[-1][side])
         if pre == n:
             return sp, verts
-        for y in range(TOP, BOTTOM + 1):        # its lines are quad 1's
-            sp.T[y] = 1 if sp.L[y] != 255 or sp.R[y] != 0 else 0
+        last = pts[pre - 1]                     # its lines are quad 1's: from the higher of
+        top = (min(scr(last[0])[1], scr(last[1])[1]) + 255) >> 8   # its last points down
+        for y in range(TOP, BOTTOM + 1):
+            sp.T[y] = 1 if y >= top else 0
     sp.mode = 0
     start = max(pre - 1, 0)
     sp.q = 2
