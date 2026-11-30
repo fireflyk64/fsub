@@ -48,9 +48,10 @@ DEF V_RY EQU 20
 DEF V_LB EQU 22                     ; (1: that edge point is behind the near plane)
 DEF V_RB EQU 26
 DEF V_SIZE EQU 32
-DEF R_DEADLINE  EQU 118             ; Render's work ends by this line (the sprites still to be
-                                    ; placed and the frame handed over before VBlank); it carries
-                                    ; on after the frame is handed over (RenderLate)
+DEF R_DEADLINE  EQU 118             ; Render's work ends by this line at the latest (the sprites
+                                    ; still to be placed and the frame handed over before VBlank:
+                                    ; wRDeadline, SpriteTime); it carries on after the frame is
+                                    ; handed over (RenderLate)
 DEF R_LATE      EQU 146             ; ...until this one (a little into VBlank: the next frame
                                     ; starts that much later), and on in the next frame
 DEF ROAD_STAMP  EQU 200             ; (a line buffer's SCX page: the picture of the road it has)
@@ -104,6 +105,8 @@ wRLine:  db         ; ...the line Finalize has got to, and where this call of it
 wRLineEnd: db
 wRoadGen: db        ; pictures of the road finished (wRoadScx, wRoadScy hold the last)
 wRBusy:  db         ; (tools) Render is running
+wRDeadline: db      ; the line Render's work before the sprites ends by (SpriteTime: R_DEADLINE
+wSpriteLines: db    ; at most); what the sprites took lately, in lines
 wRLate:  db         ; Render is running after the frame was handed over (the deadline R_LATE)
 wRAbort: db         ; an edge would not fit before the deadline: its unit is put off
 wRKeep:  ds 5       ; (RoadUnit: wRUnit, wRSub, wRMode, wRStage, wRQ as they were)
@@ -538,7 +541,8 @@ TimeLines:
     ld a, d
     cp 144
     jr nc, .lots                ; (VBlank: the frame's work only starting)
-    ld a, R_DEADLINE - 3
+    ld a, [wRDeadline]
+    sub 3
     jr .left
 .late
     ld a, d
@@ -580,11 +584,14 @@ DeadlineIn:
     ld a, [wRLate]
     or a
     jr nz, .late
+    ld a, [wRDeadline]
+    ld c, a
     ldh a, [rLY]
     cp 144
     jr nc, .early
     add b
-    cp R_DEADLINE + 1
+    dec a
+    cp c
     ccf
     ret
 .early
@@ -635,7 +642,10 @@ RenderCopy:
 
 ; A new race: nothing drawn yet, nothing in the line buffers (InitLines' straight road shows).
 RenderReset:
+    ld a, R_DEADLINE
+    ld [wRDeadline], a
     xor a
+    ld [wSpriteLines], a
     ld [wRShownNS], a           ; (nothing on screen to place sprites by yet)
     ld [wRLate], a
     ld [wRPhase], a

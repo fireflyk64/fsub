@@ -1006,6 +1006,46 @@ EngineApply:
     ldh [rAUD2ENV], a
     ret
 
+; How many lines the sprites took this frame (from hSpriteFrom).  The road's work before them
+; (BuildRoad) ends that much before VBlank, and the copy of a picture's lines (RenderCopy) and
+; a little more: wRDeadline.  With what they took lately (falling back a line a frame: the
+; rivals move every other frame).
+SpriteTime:
+    ldh a, [hSpriteFrom]
+    ld b, a
+    ldh a, [rLY]
+    cp b
+    jr nc, .noWrap
+    add 154
+.noWrap
+    sub b                       ; lines taken
+    ld b, a
+    ld a, [wSpriteLines]
+    or a
+    jr z, .fall
+    dec a
+.fall
+    cp b
+    jr nc, .kept
+    ld a, b
+.kept
+    ld [wSpriteLines], a
+    ld b, a
+    ld a, 134                   ; the road's work ends by 134 - that (70..R_DEADLINE)
+    sub b
+    jr c, .least
+    cp 70
+    jr c, .least
+    cp R_DEADLINE + 1
+    jr c, .set
+    ld a, R_DEADLINE
+    jr .set
+.least
+    ld a, 70
+.set
+    ld [wRDeadline], a
+    ret
+
 MainLoop:
 .wait
     di                          ; checking the flag and going to sleep must not be split by
@@ -1035,10 +1075,13 @@ MainLoop:
     call BuildLines
     call LinkPump
     call BuildRoad              ; (the picture of the road on screen places the sprites below)
+    ldh a, [rLY]                ; (how long the sprites take: the road leaves them that, above)
+    ldh [hSpriteFrom], a
     call UpdateRivals
     call UpdateObject           ; (after the rivals: a boost pad's palette wins on its lines)
     call PlayerSprites
     call LinkPump
+    call SpriteTime
     ldh a, [hBuiltScx]          ; everything for this frame is staged: let VBlank show it
     dec a
     ldh [hReady], a
@@ -7526,6 +7569,7 @@ hCarY:        db
 hCurKeys:     db
 hNewKeys:     db
 hLoad:        db
+hSpriteFrom:  db    ; (the line the sprites' work began on, this frame)
 hObjPalDirty: db    ; wObjPal changed: VBlank copies it to the sprite palettes
 hObjTileAdd:  db    ; a road object's paint: its tile numbers onto that copy (UpdateObject)
 hLastBgp:     db    ; the BGP value BG palette 0 holds now (the line interrupt's)
