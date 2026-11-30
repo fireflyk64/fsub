@@ -1,15 +1,19 @@
-# fsub: F-Zero style racer for Game Boy.  Needs rgbds and python3.
+# fsub2: F-Zero style racer for Game Boy Color (CGB only).  Needs rgbds and python3.
 SONGS = race ocean wind port
 OBJS = build/fzero.o build/hUGEDriver.o $(SONGS:%=build/%.o)
 
 fzero.gb: $(OBJS)
 	rgblink -o $@ -n fzero.sym $(OBJS)
-	rgbfix -v -p 0xFF -m MBC5 -t FZEROCITY $@
+	rgbfix -v -C -p 0xFF -m MBC5 -t FSUB2 $@
 
 # tiles, tilemap and per-line lookup tables
 build/consts.inc: tools/gen_gfx.py
 	@mkdir -p build
 	python3 tools/gen_gfx.py build
+
+# Game Boy Color: palette RAM tables for the line interrupt, recoloured road objects
+build/cgb.inc: tools/gen_cgb.py build/consts.inc
+	python3 tools/gen_cgb.py build
 
 # the driving: F-Zero's, scaled to fsub (see tools/FZERO_DYNAMICS.md)
 build/physics.inc: tools/gen_physics.py
@@ -35,7 +39,7 @@ build/port.asm: music/port.uge tools/uge.py
 	@mkdir -p build
 	python3 tools/uge.py $< $@ --name port_song --bank 9
 
-build/fzero.o: fzero.asm build/consts.inc build/physics.inc build/tracks.bin $(wildcard include/*)
+build/fzero.o: fzero.asm build/consts.inc build/cgb.inc build/physics.inc build/tracks.bin $(wildcard include/*)
 	rgbasm -I include -o $@ fzero.asm
 
 build/%.o: build/%.asm

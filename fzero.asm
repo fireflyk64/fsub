@@ -69,6 +69,7 @@
 
 INCLUDE "include/hardware.inc"
 INCLUDE "build/consts.inc"
+INCLUDE "build/cgb.inc"
 INCLUDE "build/physics.inc"
 
 DEF GFX_BANK    EQU 2           ; per-line bend and shear tables, read every frame
@@ -76,6 +77,7 @@ DEF TILE_BANK   EQU 4           ; tiles and tilemap, copied to VRAM once
 DEF PAL_BANK    EQU 5           ; palette tables, each with two darker copies for fades:
 DEF PAL_BANK2   EQU 6           ; one bank per set of sceneries (a track uses one set)
 DEF RESULT_BANK EQU 12          ; the places painted on the road at the end (Finale)
+DEF CGB_BANK    EQU 10          ; Game Boy Color set-up: palette pages, recoloured objects
 DEF PAINT_DONE  EQU 2           ; Finale's painting: 0 not yet, 1 under way, 2 done
 DEF FINISH_BRAKE EQU $0020      ; past the flag the camera comes to a stop (a second or so)
 DEF NUM_TRACKS  EQU 4
@@ -213,28 +215,69 @@ SECTION "vblank vector", ROM0[$40]
 ;  - The two once-a-frame jobs (that switch, and changing tile block at SPLIT_LINE) are found
 ;    with one mask test, because 32 and 64 are the only lines in range with five low zero bits
 ;    that need anything.
+; A Game Boy Color has no BGP: the line's BGP value picks its four colours from wPalPages,
+; and they are written into BG palette 0.  Everything must land before the next line is
+; drawn (palette RAM shuts while a line is drawn), and on a line crowded with sprites the
+; HBlank is short, so the order is: SCX, SCY, the two colours that change line to line (2 and
+; 3), then 0 and 1, which almost never do (if they miss, the line keeps the last line's).
 ; It is placed right at the vector (and runs on through the unused vectors after it).
     ASSERT SKY_STATIC == 32 && SPLIT_LINE == 64
+    ASSERT LOW(rBCPD) == LOW(rBCPS) + 1
 SECTION "stat vector", ROM0[$48]
 StatISR:
     push af
     push hl
+    push bc
     ldh a, [rLY]
     inc a
     ld l, a
+    and %00011111
+    jr z, .event
+.regs
     ldh a, [hFront]
     ld h, a
-    ld a, [hl]
-    ldh [rBGP], a
     inc h
     ld a, [hl]
     ldh [rSCX], a
     inc h
     ld a, [hl]
-    ldh [rOBP1], a
-    ld a, l
-    and %00011111
-    jr z, .event
+    ldh [rSCY], a
+    dec h
+    dec h
+    ld l, [hl]                  ; the line's BGP value
+    ld h, HIGH(wPalPages)
+    ld c, LOW(rBCPS)
+    ld a, BCPSF_AUTOINC | 4     ; palette 0, colour 2
+    ldh [c], a
+    inc c
+    ld a, [hl]
+    ldh [c], a
+    inc h
+    ld a, [hl]
+    ldh [c], a
+    inc h
+    ld a, [hl]
+    ldh [c], a
+    inc h
+    ld a, [hl]
+    ldh [c], a
+    inc h
+    dec c
+    ld a, BCPSF_AUTOINC         ; colour 0
+    ldh [c], a
+    inc c
+    ld a, [hl]
+    ldh [c], a
+    inc h
+    ld a, [hl]
+    ldh [c], a
+    inc h
+    ld a, [hl]
+    ldh [c], a
+    inc h
+    ld a, [hl]
+    ldh [c], a
+    pop bc
     pop hl
     pop af
     reti
@@ -243,20 +286,14 @@ StatISR:
     cp SPLIT_LINE
     jr z, .split
     cp SKY_STATIC
-    jr nz, .done
-    ldh a, [rSTAT]              ; first call of the frame (from LY=LYC): from here on, HBlank.
-    and STATF_MODE00            ; (Only once: on a DMG, writing STAT can itself raise this
-    jr nz, .done                ; interrupt again.)
-    ld a, STATF_MODE00
+    jr nz, .regs
+    ld a, STATF_MODE00          ; first call of the frame (from LY=LYC): from here on, HBlank
     ldh [rSTAT], a
-    jr .done
+    jr .regs
 .split                          ; lower part of the picture takes its tiles from $9000
     ld a, LCDC_LOWER
     ldh [rLCDC], a
-.done
-    pop hl
-    pop af
-    reti
+    jr .regs
 
 SECTION "header", ROM0[$100]
     jp EntryPoint
@@ -353,17 +390,22 @@ ENDC
     pop de
     pop bc
 .keep
+    ldh a, [hObjPalDirty]       ; sprite palettes changed (a fade, a new race)?
+    or a
+    call nz, CopyObjPalettes
     ldh a, [hFront]
     ld h, a
     ld l, 0
-    ld a, [hl]                  ; line 0 has no HBlank before it
-    ldh [rBGP], a
-    inc h
+    inc h                       ; line 0 has no HBlank before it
     ld a, [hl]
     ldh [rSCX], a
     inc h
     ld a, [hl]
-    ldh [rOBP1], a
+    ldh [rSCY], a
+    dec h
+    dec h
+    ld a, [hl]
+    call SetBgPalette0
     ld a, LCDC_UPPER
     ldh [rLCDC], a
     ld a, STATF_LYC             ; no HBlank interrupts until the sky's last few lines.
@@ -376,13 +418,18 @@ ENDC
 
 EntryPoint:
     di
-    ld sp, $E000
+    ld sp, STACK_TOP
+    cp BOOTUP_A_CGB             ; (the boot ROM leaves a = $11 on a Game Boy Color)
+    jr nz, @                    ; fsub2 needs one: on an older Game Boy, nothing happens
 .waitVBlank
     ldh a, [rLY]
     cp 144
     jr c, .waitVBlank
     xor a
     ldh [rLCDC], a
+    ld a, CGB_BANK
+    ld [rROMB0], a
+    call CgbInit
 
     ld a, TILE_BANK
     ld [rROMB0], a
@@ -426,7 +473,7 @@ EntryPoint:
     ld bc, DmaCode.end - DmaCode
     call Copy
     ld a, %11100000             ; player: 1 white, 2 dark grey, 3 black
-    ldh [rOBP0], a
+    call SetObp0
 
     xor a
     ldh [hReady], a
@@ -491,7 +538,7 @@ EntryPoint:
 ; ---------------------------------------------------------------------------------------
 ; The menu.  Up/Down pick a line, Left/Right change it, Start (or A or B) goes racing.
 Menu:
-    ld sp, $E000                ; (we get here from deep inside the game too)
+    ld sp, STACK_TOP            ; (we get here from deep inside the game too)
     call LcdOff
     call Unpaint
     ld a, 1
@@ -515,7 +562,7 @@ Menu:
     ld c, a
     call hUGE_mute_channel
     ld a, %00011011             ; white letters on black
-    ldh [rBGP], a
+    call SetBgPalette0
     ld a, SKY_FONT
     call LoadSky
     ld hl, _SCRN1
@@ -1768,6 +1815,7 @@ UpdateRivals:
 
 ; .paint for a car wHop up in the air over line l: its lines, lifted (its size is the line's)
 .paintLifted
+    ret                         ; (a Game Boy Color: each rival has its own sprite palette)
     ld d, a
     ldh a, [hFadeLevel]
     or a
@@ -1786,6 +1834,7 @@ UpdateRivals:
 
 ; a = paint, l = bottom line of the car: give its lines that OBP1
 .paint
+    ret                         ; (a Game Boy Color: each rival has its own sprite palette)
     ld d, a
     ldh a, [hFadeLevel]         ; (not while fading: see below)
     or a
@@ -2218,12 +2267,17 @@ UpdateRivals:
     add 7
     ld l, a
     ld [hl], e
-    ld a, $FF
+    ldh a, [hRivalRec]          ; rival r has sprite palette r + 1 (InitRace)
+    rrca
+    rrca
+    rrca
+    inc a
+    or ~OAMF_PALMASK
     ldh [hAttrMask], a
     ldh a, [hFadeLevel]
     or a
     jr z, .paintIt
-    ld a, ~OAMF_PAL1
+    ld a, ~OAMF_PALMASK         ; (fading: the player's palette, which is darkening)
     ldh [hAttrMask], a
 .paintIt
     ld l, e
@@ -2611,49 +2665,43 @@ UpdateObject:
 
     ; Dirt, boost pads and recharge patches are the same tiles: the OBP1 value on their lines
     ; decides whether the dirt shows or the arrows hidden in it do.
+    ; On a Game Boy Color each paint is its own copy of the tiles, in VRAM bank 1 (gen_cgb.py):
+    ; hObjTileAdd moves the tile numbers onto the copy.
     xor a
     ldh [hObjAttr], a
+    ldh [hObjTileAdd], a
     ldh a, [hObjKind]
     cp KIND_DIRT_L
     jr c, .noPaint
     ldh a, [hFadeLevel]
     or a
     jr nz, .noPaint
-    ld a, OAMF_PAL1
+    ld a, OAMF_BANK1
     ldh [hObjAttr], a
-    ldh a, [hBuiltScx]
-    inc a
-    ld h, a
-    ld a, c
-    add HORIZON - 1
-    ld l, a
     ldh a, [hObjKind]
     cp KIND_PAD_L
-    ld a, DIRT_OBP              ; dirt: the arrows hidden in it
+    ld a, LOW(0 * 8 - DIRT_TILE) ; dirt: the arrows hidden in it
     jr c, .flash
     ldh a, [hObjKind]           ; a ramp: black, white arrows
     cp KIND_JUMP_L
-    ld a, RAMP_OBP
+    ld a, LOW(OBJ_VAR_RAMP - MOUTH_TILE)
     jr nc, .flash
     ldh a, [hObjKind]           ; a boost pad's arrows flicker white and black; a recharge
     cp KIND_HEAL_L              ; patch pulses slowly between dark and light
     ldh a, [hFrame]
     jr c, .flicker
     and %00100000
-    ld a, HEAL_OBP_A
+    ld a, LOW(3 * 8 - DIRT_TILE)
     jr z, .flash
-    ld a, HEAL_OBP_B
+    ld a, LOW(4 * 8 - DIRT_TILE)
     jr .flash
 .flicker
     and %00000100
-    ld a, PAD_OBP_A
+    ld a, LOW(1 * 8 - DIRT_TILE)
     jr z, .flash
-    ld a, PAD_OBP_B
+    ld a, LOW(2 * 8 - DIRT_TILE)
 .flash
-    REPT 18
-        ld [hl], a
-        dec l
-    ENDR
+    ldh [hObjTileAdd], a
 .noPaint
 
     ldh a, [hObjKind]
@@ -2728,7 +2776,9 @@ UpdateObject:
     pop bc
     ld [de], a                  ; x
     inc de
-    ld a, [hl+]
+    ldh a, [hObjTileAdd]
+    add [hl]
+    inc hl
     ld [de], a                  ; tile
     inc de
     ldh a, [hObjAttr]
@@ -4083,7 +4133,7 @@ InitRace:
     ldh [hVZ + 1], a
     ldh [hLean], a
     ld a, %11100000
-    ldh [rOBP0], a
+    call SetObp0
     ld a, BEND_LEVELS
     ldh [hBend], a
     ldh [hTarget], a
@@ -4182,6 +4232,21 @@ InitRace:
     inc a
     cp NUM_RIVALS
     jr nz, .order
+    ld hl, wObjPal + 8          ; each rival's paint becomes its own sprite palette (r + 1)
+    ld de, wRivals + 6
+    ld b, NUM_RIVALS
+.livery
+    ld a, [de]
+    push de
+    call PalFromDmg
+    pop de
+    ld a, e
+    add 8
+    ld e, a
+    dec b
+    jr nz, .livery
+    ld a, 1
+    ldh [hObjPalDirty], a
     ret
 
 ; ---------------------------------------------------------------------------------------
@@ -4861,7 +4926,7 @@ Drive:
     ld hl, SpriteFade           ; the sprites darken with the background
     add hl, de
     ld a, [hl]
-    ldh [rOBP0], a
+    call SetObp0
 .fadeDone
 
     ; --- which chunk of the lap are we in?  Things happen on entering one
@@ -5180,8 +5245,8 @@ BarrierSize3:                   ; ...and 32 wide, close to
     db 16, MOUTH_TILE + 8, OAMF_XFLIP
 
 ; Sprites for each size of rival: count, then (y offset, x offset, tile, attributes).
-DEF RP EQU OAMF_PAL1
-DEF RPX EQU OAMF_PAL1 | OAMF_XFLIP
+DEF RP EQU OAMF_PALMASK         ; (hAttrMask leaves the rival's own palette)
+DEF RPX EQU OAMF_PALMASK | OAMF_XFLIP
 RivalSize16:                    ; (one piece of shadow under the middle, to keep it to three)
     db 3
     db -2, 0, CAR_TILE, RP
@@ -5298,7 +5363,7 @@ Songs:
     SONG wind_song
     SONG port_song
 
-; hl = BGP page of a buffer (SCX and OBP1 pages follow it)
+; hl = BGP page of a buffer (SCX and SCY pages follow it)
 InitLines:
     ld de, wSkyBgp
     ld b, HORIZON
@@ -5328,7 +5393,7 @@ InitLines:
     inc l
     dec l
     jr nz, .scx
-    ld a, %11100000
+    xor a                       ; SCY: the picture's own lines, for now
 .obp
     ld [hl+], a
     inc l
@@ -7667,3 +7732,153 @@ hCarY:        db
 hCurKeys:     db
 hNewKeys:     db
 hLoad:        db
+hObjPalDirty: db    ; wObjPal changed: VBlank copies it to the sprite palettes
+hObjTileAdd:  db    ; a road object's paint: its tile numbers onto that copy (UpdateObject)
+
+; ---------------------------------------------------------------------------------------
+; Game Boy Color.
+DEF STACK_TOP EQU $D000
+SECTION "stack", WRAM0[STACK_TOP - $100]
+    ds $100                     ; (work RAM bank 1, where the stack was, holds wPalPages)
+
+SECTION "palette pages", WRAMX[$D800], BANK[1]
+wPalPages:    ds 8 * 256        ; byte k of each BGP value's four colours (gen_cgb.py)
+
+SECTION "sprite palettes", WRAMX, BANK[1]
+wObjPal:      ds 64             ; the eight sprite palettes: 0 the player's, r + 1 rival r's
+
+SECTION "grey words", ROM0, ALIGN[3]
+GreyWords:                      ; the four shades as palette RAM colours, white to black
+    dw GREY0, GREY1, GREY2, GREY3
+
+SECTION "cgb helpers", ROM0
+; a = a BGP value: BG palette 0 becomes its four colours.  Not while a line is drawn (VBlank,
+; or the screen off).  Keeps de.
+SetBgPalette0:
+    push bc
+    ld l, a
+    ld h, HIGH(wPalPages)
+    ld c, LOW(rBCPS)
+    ld a, BCPSF_AUTOINC | 4     ; (the pages hold colours 2, 3, 0, 1)
+    ldh [c], a
+    inc c
+    ld b, 4
+.c23
+    ld a, [hl]
+    ldh [c], a
+    inc h
+    dec b
+    jr nz, .c23
+    dec c
+    ld a, BCPSF_AUTOINC
+    ldh [c], a
+    inc c
+    ld b, 4
+.c01
+    ld a, [hl]
+    ldh [c], a
+    inc h
+    dec b
+    jr nz, .c01
+    pop bc
+    ret
+
+; a = an OBP0 value: the player's sprite palette (0) becomes it, from the next VBlank.
+; Keeps bc, de, hl.
+SetObp0:
+    push hl
+    push bc
+    push de
+    ld hl, wObjPal
+    call PalFromDmg
+    ld a, 1
+    ldh [hObjPalDirty], a
+    pop de
+    pop bc
+    pop hl
+    ret
+
+; a = a DMG palette value: its four colours, as palette RAM wants them, to hl (8 bytes, hl
+; left after them).  Keeps b.
+PalFromDmg:
+    ld c, 4
+.colour
+    push af
+    and 3
+    add a
+    add LOW(GreyWords)
+    ld e, a
+    ld d, HIGH(GreyWords)
+    ld a, [de]
+    ld [hl+], a
+    inc e
+    ld a, [de]
+    ld [hl+], a
+    pop af
+    rrca
+    rrca
+    dec c
+    jr nz, .colour
+    ret
+
+; VBlank: wObjPal to the sprite palettes.  Keeps bc, de.
+CopyObjPalettes:
+    push bc
+    xor a
+    ldh [hObjPalDirty], a
+    ld a, OCPSF_AUTOINC
+    ldh [rOCPS], a
+    ld hl, wObjPal
+    ld c, LOW(rOCPD)
+    ld b, 64
+.byte
+    ld a, [hl+]
+    ldh [c], a
+    dec b
+    jr nz, .byte
+    pop bc
+    ret
+
+SECTION "cgb set-up", ROMX, BANK[CGB_BANK]
+; At power on, the screen off: double speed; work RAM bank 1 at $D000 for good (as on a
+; DMG); VRAM bank 1's maps all zero (palette 0, tiles from bank 0) and the road objects'
+; recoloured tiles in its sprite tiles; the palette pages into work RAM.
+CgbInit:
+    ldh a, [rKEY1]
+    bit 7, a
+    jr nz, .fast
+    ld a, KEY1F_PREPARE
+    ldh [rKEY1], a
+    xor a
+    ldh [rIE], a
+    ld a, $30
+    ldh [rP1], a
+    stop
+.fast
+    ld a, 1
+    ldh [rSVBK], a
+    ldh [rVBK], a
+    ld hl, _SCRN0
+    ld bc, $800
+.attr
+    xor a
+    ld [hl+], a
+    dec bc
+    ld a, b
+    or c
+    jr nz, .attr
+    ld de, ObjVariants
+    ld hl, _VRAM8000
+    ld bc, ObjVariants.end - ObjVariants
+    call Copy
+    xor a
+    ldh [rVBK], a
+    ld de, PalPages
+    ld hl, wPalPages
+    ld bc, 8 * 256
+    jp Copy
+ObjVariants:
+    INCBIN "build/objvar.bin"
+.end
+PalPages:
+    INCBIN "build/palpages.bin"
