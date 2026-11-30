@@ -292,7 +292,7 @@ def spans(bends, s_car, x_car, facing):
 
 def finalize(sp, tables):
     """(SCX, SCY) for each ground line 40..135."""
-    wline, wleft, wright, offline, offscx = tables
+    wline, wleft, wright, offline, offscx, ownw = tables
     out = {}
     for y in range(TOP, BOTTOM + 1):
         if sp.L[y] > sp.R[y]:
@@ -305,11 +305,11 @@ def finalize(sp, tables):
         elif L > 0 and R < 160:
             w = R - L
             out[y] = ((wleft[w] - L) & 255, (wline[w] - y) & 255)
-        elif L > 0:                             # only the left edge on screen
-            w = min(160 - L + 8, 255)
+        elif L > 0:                             # only the left edge on screen: the line's own
+            w = max(168 - L, ownw[y])           # depth's road if it is wide enough
             out[y] = ((wleft[w] - L) & 255, (wline[w] - y) & 255)
         else:                                   # only the right edge
-            w = min(R + 8, 255)
+            w = max(R + 8, ownw[y])
             out[y] = ((wright[w] - R) & 255, (wline[w] - y) & 255)
     return out
 
@@ -317,4 +317,4 @@ def finalize(sp, tables):
 def load_tables(build):
     rd = lambda n: open(os.path.join(build, n), "rb").read()
     return (list(rd("r_wline.bin")), list(rd("r_wleft.bin")), list(rd("r_wright.bin")),
-            list(rd("r_offline.bin")), list(rd("r_offscx.bin")))
+            list(rd("r_offline.bin")), list(rd("r_offscx.bin")), list(rd("r_ownw.bin")))

@@ -2305,14 +2305,29 @@ Finalize:
     cp R_BOTTOM + 1
     ret
 .leftOnly
-    ld a, 168
-    sub b
+    ld a, 168                   ; (only the left edge: the line's own depth's road if it is
+    sub b                       ; wide enough, else the narrowest that is)
+    ld e, a
+    ld l, c
+    ld h, HIGH(ROwnW)
+    ld a, [hl]
+    cp e
+    jr nc, .byWidth
+    ld a, e
     jr .byWidth
 .leftOff
     ld a, e
     cp 160
     jr z, .full
     add 8                       ; only the right edge: SCX = its road's right - R
+    ld b, a
+    ld l, c
+    ld h, HIGH(ROwnW)
+    ld a, [hl]
+    cp b
+    jr nc, .ownWide
+    ld a, b
+.ownWide
     ld l, a
     ld h, HIGH(RWLine)
     ld a, [hl]
@@ -2540,6 +2555,7 @@ RWLeft:  INCBIN "build/r_wleft.bin"
 RWRight: INCBIN "build/r_wright.bin"
 ROffLine: INCBIN "build/r_offline.bin"
 ROffScx: INCBIN "build/r_offscx.bin"
+ROwnW:   INCBIN "build/r_ownw.bin"            ; (by line: the road's width at its own depth)
     ASSERT RWLeft == RWLine + 256 && RWRight == RWLine + 512 && ROffScx == ROffLine + 256
 RSin64:  INCBIN "build/r_sin64.bin"
 RNrm:    INCBIN "build/r_nrm.bin"

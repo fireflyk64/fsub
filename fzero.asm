@@ -7630,8 +7630,9 @@ OnRoad:
     ret
 
 SECTION "cgb set-up", ROMX, BANK[CGB_BANK]
-; The extra lines of the picture render.asm draws from (gen_render.py): ground d = 1..24 again
-; and the full road, in map rows 18..21, their attributes, and their tiles in VRAM bank 1.
+; The extra lines of the picture render.asm draws from (gen_render.py): ground d = 1..24 again,
+; the full road and the ground with no road, in map rows 18..28, their attributes, and their
+; tiles in VRAM bank 1.
 RenderPicture:
     ld de, RDupMap
     ld hl, _SCRN0 + R_DUP_LINE / 8 * 32
@@ -7643,13 +7644,9 @@ RenderPicture:
     ld hl, _SCRN0 + R_DUP_LINE / 8 * 32
     ld bc, RDupAttr.end - RDupAttr
     call Copy
-    ld de, RDupTiles
-    ld hl, _VRAM9000
-    ld bc, RDupTiles.end - RDupTiles
-    call Copy
-    ld de, RFullTile
-    ld hl, _VRAM9000 + 127 * 16
-    ld bc, 16
+    ld de, RBank1               ; (their tiles: $8800-$97FF of bank 1)
+    ld hl, _VRAM8800
+    ld bc, RBank1.end - RBank1
     call Copy
     xor a
     ldh [rVBK], a
@@ -7660,11 +7657,9 @@ RDupMap:
 RDupAttr:
     INCBIN "build/r_dupattr.bin"
 .end
-RDupTiles:
-    INCBIN "build/r_duptiles.bin"
+RBank1:
+    INCBIN "build/r_bank1.bin"
 .end
-RFullTile:
-    INCBIN "build/r_fulltile.bin"
 
 ; At power on, the screen off: double speed; work RAM bank 1 at $D000 for good (as on a
 ; DMG); VRAM bank 1's maps all zero (palette 0, tiles from bank 0) and the road objects'

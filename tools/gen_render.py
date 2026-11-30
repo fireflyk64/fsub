@@ -40,6 +40,8 @@ UMAX = 3500                     # ...nor further across
 DUP_LINE = 144                  # where ground d = 1..24 is drawn again (8800 tiles)
 DUP_D = 24
 FULL_LINE = 168
+CITY_LINE = 176                 # the ground with no road on it, d = 1..CITY_D (map rows 22..28)
+CITY_D = 56
 GROUND_TOP = HORIZON + DUP_D    # 64: the first original ground line still used
 
 
@@ -125,20 +127,41 @@ def source_lines(ground):
     return out, lines
 
 
-def off_lines(ground):
-    """For a line with no road on it: the picture's line for depth d (up to 52) and the SCX
-    that shows 160 pixels of it clear of the road (past the right-hand verge)."""
-    out = []
-    for d in range(1, 97):
-        ds = min(d, 52)
-        line = DUP_LINE + ds - 1 if ds <= DUP_D else HORIZON + ds - 1
-        row = ground[ds - 1]
-        lo, hi = road_extent(row)
-        x = hi
-        while row[x % 256] == 0 and x < hi + 40:  # (past the dark verge too)
-            x += 1
-        out.append((line, x & 255))
-    return out
+def off_lines():
+    """For a line with no road on it: the ground with no road at its depth (CITY_LINE on), the
+    middle of the picture in the middle of the screen, as the road's lines have it."""
+    return [(CITY_LINE + min(d, CITY_D) - 1, CX - 80) for d in range(1, 97)]
+
+
+def city_rows(gen_gfx):
+    """The ground with no road on it: gen_gfx.py's ground lines, its city where the road was."""
+    rows = []
+    for d in range(1, CITY_D + 1):
+        scale = gen_gfx.GROUND / d
+        detail = 0 if scale < 2.2 else (1 if scale < 4.5 else (1.5 if scale < 9 else 2))
+        row = []
+        for x in range(256):
+            votes = [0, 0, 0, 0]
+            n = 7 if scale > 1.5 else 1
+            for k in range(n):
+                u = (x + (k + 0.5) / n - CX) * scale
+                votes[gen_gfx.city(u + 4000, detail)] += 1
+            row.append(max(range(4), key=lambda i: (votes[i], i)))
+        rows.append(row)
+    return rows
+
+
+def tile_bytes(rows, top, col):
+    out = bytearray()
+    for y in range(8):
+        r = rows[top + y] if top + y < len(rows) else rows[-1]
+        lo = hi = 0
+        for x in range(8):
+            v = r[col * 8 + x]
+            lo = (lo << 1) | (v & 1)
+            hi = (hi << 1) | (v >> 1)
+        out += bytes((lo, hi))
+    return bytes(out)
 
 
 def main():
@@ -147,7 +170,7 @@ def main():
     import gen_gfx
     ground = [gen_gfx.ground_row(d) for d in range(1, gen_gfx.GROUND + 1)]
     src, lines = source_lines(ground)
-    off = off_lines(ground)
+    off = off_lines()
     widest = max(t[0] for t in lines)
 
     def words(name, vals, signed=True):
@@ -174,6 +197,8 @@ def main():
     bytes_("r_wline.bin", [s[0] for s in src])
     bytes_("r_wleft.bin", [s[1] for s in src])
     bytes_("r_wright.bin", [s[2] for s in src])
+    own = {d: t[0] for t in lines for d in [t[4]]}
+    bytes_("r_ownw.bin", [own.get(y - 39, 0) if 40 <= y <= 135 else 0 for y in range(256)])
     bytes_("r_offline.bin", [o[0] for o in off] + [0] * 160)
     bytes_("r_offscx.bin", [o[1] for o in off] + [0] * 160)
     # The extra picture lines: ground d = 1..24 again (map rows 18..20) and the full road (21).
@@ -182,6 +207,8 @@ def main():
     # attributes send the map there.  The full road is bank 1's tile 127, all colour 1.
     gmap = open(os.path.join(out, "map.bin"), "rb").read()
     t8000 = open(os.path.join(out, "tiles8000.bin"), "rb").read()
+    t9000 = open(os.path.join(out, "tiles9000.bin"), "rb").read()
+    t8800 = open(os.path.join(out, "tiles8800.bin"), "rb").read()
     dmap, dattr = bytearray(), bytearray()
     for r in range(3):
         for t in gmap[r * 32:r * 32 + 32]:
@@ -190,6 +217,41 @@ def main():
     dmap += bytes([127] * 32)
     dattr += bytes([0x08] * 32)
     assert len(t8000) <= 127 * 16
+    # The ground with no road (map rows 22..28): its tiles the ground's own where they are the
+    # same, the rest new ones in VRAM bank 1 ($8800 numbering: 0..127 at $9000 after the
+    # copies above, 128..255 at $8800; 127 is the full road's).
+    known = {}
+    for i in range(len(t9000) // 16):
+        known.setdefault(t9000[i * 16:i * 16 + 16], (i, 0))
+    for i in range(len(t8800) // 16):
+        known.setdefault(t8800[i * 16:i * 16 + 16], (128 + i, 0))
+    for i in range(len(t8000) // 16):
+        known.setdefault(t8000[i * 16:i * 16 + 16], (i, 0x08))
+    free = list(range(len(t8000) // 16, 127)) + list(range(128, 256))
+    bank1 = bytearray(4096)     # $8800-$97FF of bank 1, by $8800 number: 128.. then 0..
+    def put(tid, data):
+        off = (tid - 128) * 16 if tid >= 128 else 2048 + tid * 16
+        bank1[off:off + 16] = data
+    for i in range(len(t8000) // 16):
+        put(i, t8000[i * 16:i * 16 + 16])
+    put(127, bytes([0xFF, 0x00] * 8))
+    city = city_rows(gen_gfx)
+    cmap, cattr = bytearray(), bytearray()
+    for tr in range(CITY_D // 8):
+        for col in range(32):
+            t = tile_bytes(city, tr * 8, col)
+            if t not in known:
+                tid = free.pop(0)
+                known[t] = (tid, 0x08)
+                put(tid, t)
+            tid, attr = known[t]
+            cmap.append(tid)
+            cattr.append(attr)
+    print(f"gen_render: the ground with no road: {len(known) - len(t9000) // 16 - len(t8800) // 16 - len(t8000) // 16} new tiles, {len(free)} left")
+    dmap += cmap
+    dattr += cattr
+    with open(os.path.join(out, "r_bank1.bin"), "wb") as f:
+        f.write(bank1)
     with open(os.path.join(out, "r_dupmap.bin"), "wb") as f:
         f.write(dmap)
     with open(os.path.join(out, "r_dupattr.bin"), "wb") as f:
@@ -199,7 +261,7 @@ def main():
     with open(os.path.join(out, "r_fulltile.bin"), "wb") as f:
         f.write(bytes([0xFF, 0x00] * 8))
     with open(os.path.join(out, "render.inc"), "w") as f:
-        for name in ("ZNEAR", "ZFAR", "UMAX", "DUP_LINE", "DUP_D", "FULL_LINE", "GROUND_TOP", "LOD1",
+        for name in ("ZNEAR", "ZFAR", "UMAX", "DUP_LINE", "DUP_D", "FULL_LINE", "CITY_LINE", "CITY_D", "GROUND_TOP", "LOD1",
                      "LOD2", "MAXV"):
             f.write(f"DEF R_{name} EQU {globals()[name]}\n")
         f.write(f"DEF R_WIDEST EQU {widest}\n")
