@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+"""fsub2's road renderer in Python, integer for integer what fzero.asm's Render does (see
+gen_render.py for the idea and the units).  Used to check the asm (render-test) and to look
+at the result off the Game Boy.
+
+  frame(bends, s_car, x_car, facing) -> per screen line 40..135: (SCX, SCY), and the spans
+
+  bends   the 64 chunks' bend levels (wTrackBend)
+  s_car   the car's distance along the race, 1/256 units (hPos + PLAYER_Z, 24 bits)
+  x_car   across the road, 8.8 signed (hX)
+  facing  where the car points off the road, 1/192 turn in 8.8, signed (wFacing)
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(__file__))
+from gen_render import (DT, EXP, LOD1, LOD2, LOG, NRM, SIN64, SM, TAN, UMAX, ZFAR,  # noqa: E402
+                        ZNEAR, FULL_LINE, project)
+
+PLAYER_Z = 175
+MAXV = 14                       # vertices at most
+TOP, BOTTOM = 40, 135           # ground lines on screen (136 on: the status bar)
+
+
+def s16(v):
+    v &= 0xFFFF
+    return v - 65536 if v & 0x8000 else v
+
+
+def level(bends, sub):
+    """Bend of 64-unit sub-segment `sub` (its chunk's), -16..16: angle units / 256 a step."""
+    return (bends[(sub >> 2) & 63] & 127) - 32
+
+
+def vec(table, ang):
+    """(sin, cos) entries for angle ang (16-bit): the table's x and z."""
+    i = ((ang + 32) & 0xFFFF) >> 6
+    return table[i], table[i + 256]
+
+
+def mul_t(t4, v):
+    """t4 (0..255: a quarter-unit distance) x a SIN64 entry -> 13.3 (the step over t4/4 units)."""
+    return (t4 * v) >> 8
+
+
+def walk(bends, s_car, x_car, facing):
+    """The course near and ahead of the car, in camera space: [(u, z, angle)], and whether the
+    last heading runs on to the horizon."""
+    f = s16(facing)
+    theta = f + ((f * 85) >> 8)                 # 1/192 turn 8.8 -> 1/65536 turn (x 4/3)
+    phi_car = (-theta) & 0xFFFF
+    s_int = s_car >> 8
+    sub = s_int >> 6
+    t4 = ((s_car >> 6) & 255)                   # quarter units into the sub-segment
+    L = level(bends, sub)
+    phi = (phi_car - L * t4) & 0xFFFF           # (L * 256 a step of 64: L a unit, 4 a t4... )
+    # the centre line under the car, the camera PLAYER_Z behind the car along its view
+    x = s16(x_car)
+    sn, cs = vec(SIN64, phi_car)                # 512 sin, 512 cos
+    cu = -((x * cs) >> 14)                      # x (8.8) * 512 cos >> 14 = x cos in 13.3
+    cz = PLAYER_Z * 8 + ((x * sn) >> 14)
+    # back to the start of the sub-segment: the chord's middle heading
+    mid = (phi + L * t4 // 2) & 0xFFFF
+    sn, cs = vec(SIN64, mid)
+    pu = cu - mul_t(t4, sn)
+    pz = cz - mul_t(t4, cs)
+    # and one more back
+    Lp = level(bends, sub - 1)
+    sn, cs = vec(SIN64, (phi - Lp * 128) & 0xFFFF)
+    pu, pz = pu - sn, pz - cs
+    phi = (phi - Lp * 256) & 0xFFFF
+    k = (sub - 1) & 255
+    verts = [(pu, pz, phi)]
+    while True:
+        L = level(bends, k)
+        step = 1                                # inside a corner, far off: 128 units or a chunk
+        if not L:
+            step = 1 if k & 3 else 4            # (a straight: a chunk at a time)
+        elif 0 <= pz < 32768:
+            if (pz >> 8) >= (LOD1 * 8) >> 8 and not k & 1:
+                step = 2
+                if (pz >> 8) >= (LOD2 * 8) >> 8 and not k & 3:
+                    step = 4
+        sn, cs = vec(SIN64, (phi + L * 128 * step) & 0xFFFF)
+        pu, pz = pu + sn * step, pz + cs * step
+        phi = (phi + L * 256 * step) & 0xFFFF
+        k = (k + step) & 255
+        nxt = level(bends, k)
+        far = pz > ZFAR * 8 or abs(pu) > UMAX * 8
+        if L or nxt or len(verts) < 2 or far:
+            verts.append((pu, pz, phi))
+        if far or len(verts) >= MAXV:
+            break
+    return verts
+
+
+def edges(v):
+    """A vertex's left and right road edge points."""
+    u, z, a = v
+    sn, cs = vec(NRM, a)
+    return (u - cs, z + sn), (u + cs, z - sn)
+
+
+def clip(a, b):
+    """The point where a (behind: z < ZNEAR) to b (in front) crosses z = ZNEAR, by halving."""
+    zn = ZNEAR * 8
+    for _ in range(8):
+        mu, mz = (a[0] + b[0]) >> 1, (a[1] + b[1]) >> 1
+        if mz < zn:
+            a = (mu, mz)
+        else:
+            b = (mu, mz)
+    return b
+
+
+class Spans:
+    def __init__(self):
+        self.L = [255] * 144                    # (no road on a line: left > right)
+        self.R = [0] * 144
+        self.T = [0] * 144
+        self.q = 0
+        self.mode = 0                           # 0 quads and tags; 1 left x, 2 right x
+
+    def visit(self, y, c):
+        if self.mode == 1:
+            self.L[y] = min(self.L[y], c)
+            return
+        if self.mode == 2:
+            self.R[y] = max(self.R[y], c)
+            return
+        t = self.T[y]
+        if t == 0:
+            self.L[y] = self.R[y] = c
+            self.T[y] = self.q
+        elif t == self.q or t == self.q - 1:
+            if c < self.L[y]:
+                self.L[y] = c
+            if c > self.R[y]:
+                self.R[y] = c
+            self.T[y] = self.q
+        # else: a stretch of road further on, beside a nearer one: not drawn
+
+    def edge(self, p0, p1, chord=False):
+        """Walk one screen edge (x 13.3, y 8.8), visiting each line it crosses."""
+        (x0, y0), (x1, y1) = (p0, p1) if p0[1] <= p1[1] else (p1, p0)
+        first = (y0 + 255) >> 8
+        last = min(y1 >> 8, BOTTOM)
+        if first > last:
+            return
+        dy = y1 - y0
+        code = lambda c: 0 if c < 0 else 160 if c > 160 else c
+        if dy < 512:                            # under two lines: they take both ends' x
+            if chord:
+                return                          # (a quad's end: the next quad's sides have it)
+            for x in (x0, x1):
+                for y in range(max(first, TOP), last + 1):
+                    self.visit(y, code(x >> 3))
+            return
+        ly = log2v(dy)
+        dx = x1 - x0
+        neg = dx < 0
+        ls = -32768 if dx == 0 else log2v(abs(dx)) - ly
+        frac = (-y0) & 255
+        near = lambda x: (((x + 704) & 0xFFFF) >> 8) < 15
+        if near(x0) and near(x1):
+            v = exp2(ls + 3072)
+            slope = 32767 if v > 32767 else v
+            off = exp2(log2v(frac) + ls + 1024) & 0xFFFF if frac else 0
+            if neg:
+                slope, off = -slope, -off
+            X = ((x0 + 768) * 16 + off) & 0xFFFF
+            y = first
+            if y < TOP:
+                X = (X + slope) & 0xFFFF
+                y = TOP
+            for y in range(y, last + 1):
+                c = 160 if X >= 32768 else max(0, (X >> 7) - 96)
+                if self.mode == 1:
+                    self.L[y] = c                   # (RamWrite: just stored)
+                elif self.mode == 2:
+                    self.R[y] = c
+                else:
+                    self.visit(y, c)
+                X = (X + slope) & 0xFFFF
+            return
+        slope = exp2(ls + 3328)
+        off = exp2(log2v(frac) + ls + 1280) if frac else 0
+        if neg:
+            slope, off = -slope, -off
+        X = x0 * 32 + off
+        for y in range(first, last + 1):
+            if y >= TOP:
+                self.visit(y, code(X >> 8))
+            X += slope
+
+
+def log2v(v):
+    e = 15
+    while v < 32768:
+        v <<= 1
+        e -= 1
+    return e * 256 + LOG[(v >> 8) - 128]
+
+
+def exp2(L):
+    e, f = L >> 8, L & 255
+    if e < 0:
+        return 0
+    if e <= 15:
+        return EXP[f] >> (15 - e)
+    if e - 15 >= 9:
+        return 0xFFFFFF
+    return EXP[f] << (e - 15)
+
+
+def spans(bends, s_car, x_car, facing):
+    verts = walk(bends, s_car, x_car, facing)
+    pts = [edges(v) for v in verts]
+    zn = ZNEAR * 8
+    sp = Spans()
+
+    def scr(p):
+        return project(p[0], p[1])
+
+    def walk_cam(a, b, chord=False):
+        if a[1] < zn and b[1] < zn:
+            return
+        if a[1] < zn:
+            a = clip(a, b)
+        elif b[1] < zn:
+            b = clip(b, a)
+        sp.edge(scr(a), scr(b), chord)
+
+    vx = TAN[((verts[-1][2] + 32) & 0xFFFF) >> 6]
+    vanish = vx != -32768 and verts[-1][1] >= zn
+    vp = (vx, 39 * 256)
+
+    def to_vp(e):
+        if vanish and e[1] >= zn:
+            sp.edge(scr(e), vp)
+
+    mono = all(min(v[2], 65536 - v[2]) < 14564 for v in verts)
+    if mono:                                    # it only runs away: each edge's x, line by line
+        for side in (0, 1):
+            sp.mode = 1 + side
+            for i in range(len(pts) - 1):
+                walk_cam(pts[i][side], pts[i + 1][side])
+            to_vp(pts[-1][side])
+        return sp, verts
+    sp.q = 1
+    for i in range(len(pts) - 1):
+        sp.q = i + 2
+        (l0, r0), (l1, r1) = pts[i], pts[i + 1]
+        walk_cam(l0, l1)
+        walk_cam(r0, r1)
+        walk_cam(l1, r1, chord=True)
+    sp.q = len(pts) + 1
+    for e in pts[-1]:
+        to_vp(e)
+    return sp, verts
+
+
+def finalize(sp, tables):
+    """(SCX, SCY) for each ground line 40..135."""
+    wline, wleft, wright, offline, offscx = tables
+    out = {}
+    for y in range(TOP, BOTTOM + 1):
+        if sp.L[y] > sp.R[y]:
+            d = y - 39
+            out[y] = (offscx[d - 1], (offline[d - 1] - y) & 255)
+            continue
+        L, R = sp.L[y], sp.R[y]
+        if L == 0 and R == 160:
+            out[y] = (0, (FULL_LINE - y) & 255)
+        elif L > 0 and R < 160:
+            w = R - L
+            out[y] = ((wleft[w] - L) & 255, (wline[w] - y) & 255)
+        elif L > 0:                             # only the left edge on screen
+            w = min(160 - L + 8, 255)
+            out[y] = ((wleft[w] - L) & 255, (wline[w] - y) & 255)
+        else:                                   # only the right edge
+            w = min(R + 8, 255)
+            out[y] = ((wright[w] - R) & 255, (wline[w] - y) & 255)
+    return out
+
+
+def load_tables(build):
+    rd = lambda n: open(os.path.join(build, n), "rb").read()
+    return (list(rd("r_wline.bin")), list(rd("r_wleft.bin")), list(rd("r_wright.bin")),
+            list(rd("r_offline.bin")), list(rd("r_offscx.bin")))

@@ -70,6 +70,7 @@
 INCLUDE "include/hardware.inc"
 INCLUDE "build/consts.inc"
 INCLUDE "build/cgb.inc"
+INCLUDE "build/render.inc"
 INCLUDE "build/physics.inc"
 
 DEF GFX_BANK    EQU 2           ; per-line bend and shear tables, read every frame
@@ -212,16 +213,16 @@ SECTION "vblank vector", ROM0[$40]
 ;  - It does not run at all for the top of the sky.  VBlank arms only the LY=LYC interrupt,
 ;    for line SKY_STATIC-1; lines above that all use what VBlank loaded for line 0.  That
 ;    first call then switches the interrupt over to HBlank for the rest of the frame.
-;  - The two once-a-frame jobs (that switch, and changing tile block at SPLIT_LINE) are found
-;    with one mask test, because 32 and 64 are the only lines in range with five low zero bits
-;    that need anything.
+;  - The two once-a-frame jobs (that switch, and changing tile block at the horizon: the sky is
+;    drawn from the $8000 block, the ground from the $8800 one) are found with one mask test:
+;    lines 32 and 40 have three low zero bits (as do a few more, which do nothing).
 ; A Game Boy Color has no BGP: the line's BGP value picks its four colours from wPalPages,
 ; and they are written into BG palette 0.  Everything must land before the next line is
 ; drawn (palette RAM shuts while a line is drawn), and on a line crowded with sprites the
 ; HBlank is short, so the order is: SCX, SCY, the two colours that change line to line (2 and
 ; 3), then 0 and 1, which almost never do (if they miss, the line keeps the last line's).
 ; It is placed right at the vector (and runs on through the unused vectors after it).
-    ASSERT SKY_STATIC == 32 && SPLIT_LINE == 64
+    ASSERT SKY_STATIC == 32 && HORIZON == 40
     ASSERT LOW(rBCPD) == LOW(rBCPS) + 1
 SECTION "stat vector", ROM0[$48]
 StatISR:
@@ -231,7 +232,7 @@ StatISR:
     ldh a, [rLY]
     inc a
     ld l, a
-    and %00011111
+    and %00000111
     jr z, .event
 .regs
     ldh a, [hFront]
@@ -244,7 +245,13 @@ StatISR:
     ldh [rSCY], a
     dec h
     dec h
-    ld l, [hl]                  ; the line's BGP value
+    ld l, [hl]                  ; the line's BGP value: any different from the last line's?
+    ldh a, [hLastBgp]
+    xor l
+    jr z, .same
+    ld b, a
+    ld a, l
+    ldh [hLastBgp], a
     ld h, HIGH(wPalPages)
     ld c, LOW(rBCPS)
     ld a, BCPSF_AUTOINC | 4     ; palette 0, colour 2
@@ -261,6 +268,9 @@ StatISR:
     inc h
     ld a, [hl]
     ldh [c], a
+    ld a, b                     ; colours 0 and 1 too?
+    and %00001111
+    jr z, .same
     inc h
     dec c
     ld a, BCPSF_AUTOINC         ; colour 0
@@ -277,20 +287,21 @@ StatISR:
     inc h
     ld a, [hl]
     ldh [c], a
+.same
     pop bc
     pop hl
     pop af
     reti
 .event
     ld a, l
-    cp SPLIT_LINE
+    cp HORIZON
     jr z, .split
     cp SKY_STATIC
     jr nz, .regs
     ld a, STATF_MODE00          ; first call of the frame (from LY=LYC): from here on, HBlank
     ldh [rSTAT], a
     jr .regs
-.split                          ; lower part of the picture takes its tiles from $9000
+.split                          ; the ground takes its tiles from the $8800 block
     ld a, LCDC_LOWER
     ldh [rLCDC], a
     jr .regs
@@ -313,6 +324,10 @@ VBlankISR:
     reti
 .game
     push hl
+    ldh a, [rSVBK]              ; (Render may have WRAM bank 2 in)
+    push af
+    ld a, 1
+    ldh [rSVBK], a
     ldh a, [hReady]             ; a finished frame waiting?  make it the live one
     or a
     jp z, .keep
@@ -405,6 +420,7 @@ ENDC
     dec h
     dec h
     ld a, [hl]
+    ldh [hLastBgp], a           ; (the line interrupt writes only what changes from it)
     call SetBgPalette0
     ld a, LCDC_UPPER
     ldh [rLCDC], a
@@ -412,6 +428,8 @@ ENDC
     ldh [rSTAT], a              ; (If this write raises a stray one on a DMG, it finds copies
     ld a, 1                     ; of line 0's values in the buffer entries past the screen.)
     ldh [hVBlank], a
+    pop af
+    ldh [rSVBK], a
     pop hl
     pop af
     reti
@@ -430,6 +448,9 @@ EntryPoint:
     ld a, CGB_BANK
     ld [rROMB0], a
     call CgbInit
+    ld a, RENDER_BANK
+    ld [rROMB0], a
+    call RenderInit
 
     ld a, TILE_BANK
     ld [rROMB0], a
@@ -514,6 +535,11 @@ EntryPoint:
     ldh [hLevel], a
 
     call InitMaths
+    ld a, 2                     ; (render.asm multiplies with WRAM bank 2 in)
+    ldh [rSVBK], a
+    call InitSquares
+    ld a, 1
+    ldh [rSVBK], a
 
     ld de, note_table_rom       ; this driver plays from a RAM copy of the note table
     ld hl, wNoteTable
@@ -1170,277 +1196,15 @@ BuildLines:
         ld [hl+], a
     ENDR
 
-    ; ground: bend (how the road curves) + shear (where the camera is across it).  Up the
-    ; road, where the next corner (or the end of this one) starts, the road changes to that
-    ; corner's bend: a kink far off that comes down the screen as the car closes on it.  The
-    ; lines above that point are drawn with the far bend and then moved across to join on.
-    ; Each buffer notes the bend and shear it was filled for (in two spare bytes of its SCX
-    ; page): on a straight with the wheel still and no corner in sight, that is unchanged and
-    ; the fill is skipped.
+    ; the ground: the course's true shape, seen from behind the car (render.asm)
     ld a, b
     ldh [hBuiltScx], a          ; sprites look up where the road is on each line
+    ld a, RENDER_BANK
+    ld [rROMB0], a
+    call Render
+.rendered                       ; (tools: the road is ready here)
     ld a, GFX_BANK
     ld [rROMB0], a
-    call CornerAhead
-    ld a, c
-    ldh [hFarLines], a           ; how many lines from the horizon down show the far bend
-    ldh a, [hBuiltScx]
-    ld h, a
-    ld l, SCX_STAMP
-    ld a, c
-    or a
-    jr z, .plain
-    ld [hl], $FF                ; (a corner in sight: drawn every frame, noted as no plain fill)
-    jr .refill
-.plain
-    ldh a, [hBend]
-    cp [hl]
-    jr nz, .note
-    inc l
-    ldh a, [hShear]
-    cp [hl]
-    jp z, .scxDone
-    dec l
-.note
-    ldh a, [hBend]
-    ld [hl+], a
-    ldh a, [hShear]
-    ld [hl], a
-.refill
-    ldh a, [hShear]
-    add a
-    ld l, a
-    ld h, 0
-    ld bc, ShearPointers + (SHEAR_SPAN - SHEAR_MAX) * 2  ; (the tables go wider than the camera)
-    add hl, bc
-    ld a, [hl+]
-    ld b, [hl]
-    ld c, a                     ; bc -> the shear row
-    ldh a, [hBuiltScx]
-    ld d, a
-    ld e, HORIZON               ; de -> the first ground line's SCX
-    ldh a, [hFarLines]
-    or a
-    jr z, .near
-    ld hl, .near                ; the lines up to the corner, with its bend (they return to .near)
-    push hl
-    call GroundEntry
-    push hl
-    ldh a, [hFar]
-    call BendRow
-    ret
-.near
-    LINK_PUMP
-    ld hl, .joined              ; the rest, with the bend the car is in
-    push hl
-    ldh a, [hFarLines]
-    cpl
-    add HUD_LINE - HORIZON + 1  ; (all the ground lines but those)
-    call GroundEntry
-    push hl
-    ldh a, [hBend]
-    call BendRow
-    ldh a, [hFarLines]
-    add l
-    ld l, a
-    adc h
-    sub l
-    ld h, a                     ; (from the line it has got to)
-    ret
-.joined
-    LINK_PUMP
-    ldh a, [hFarLines]
-    or a
-    jr z, .scxDone
-    ld c, a                     ; join the far road on where the near road reaches the corner:
-    ldh a, [hFar]               ; move it by near bend - far bend on that line
-    call BendRow
-    ld a, c
-    add l
-    ld l, a
-    adc h
-    sub l
-    ld h, a
-    ld b, [hl]
-    ldh a, [hBend]
-    call BendRow
-    ld a, c
-    add l
-    ld l, a
-    adc h
-    sub l
-    ld h, a
-    ld a, [hl]
-    sub b
-    ld b, a                     ; b = how far
-    ld a, c
-    call ShiftEntry
-    push hl
-    ldh a, [hBuiltScx]
-    ld h, a
-    ld l, HORIZON
-    ret                         ; (it returns from BuildLines)
-.scxDone
-    ret
-
-; Where the next change of bend up the road is: the first chunk past the car's whose bend
-; differs from the one the car is in.  Returns c = how many ground lines, from the horizon
-; down, lie beyond where it starts (0: none in sight), and that bend in hFar.
-CornerAhead:
-    ld c, 0
-    ldh a, [hPractice]
-    or a
-    ret nz
-    ldh a, [hPos + 1]           ; first chunk past the one the car is in
-    add PLAYER_Z
-    ldh a, [hPos + 2]
-    adc 0
-    inc a
-    ld c, a                     ; c = that chunk, counting on from the start of the race
-    ld e, a
-    ld d, 0
-    ld hl, wTrackBend
-    ldh a, [hTunnel]
-    or a
-    jr z, .aheadTable
-    ld hl, wTunnelBend
-.aheadTable
-    ld b, 8                     ; look up to 8 chunks ahead
-    ldh a, [hTarget]            ; (the road's own bend, not the view's)
-    ldh [hNear], a
-.ahead
-    ld a, e
-    and CHUNK_MASK
-    push hl
-    add l
-    ld l, a
-    adc h
-    sub l
-    ld h, a
-    ld a, [hl]
-    pop hl
-    and $7F
-    ld d, a
-    ldh a, [hNear]
-    cp d
-    jr nz, .found
-    inc e
-    dec b
-    jr nz, .ahead
-.none
-    ld c, 0
-    ret                         ; the same bend all the way to the horizon
-.found
-    ld a, d                     ; (swung with the view, as the near road is)
-    call SwingView
-    ldh [hFar], a
-    ld d, e                     ; how far ahead of the camera that chunk starts
-    ldh a, [hPos + 1]
-    cpl
-    inc a
-    ld l, a                     ; distance = chunk * 256 - position (low byte: -pos lo)
-    ld a, d
-    ld h, a
-    ldh a, [hPos + 1]
-    or a
-    jr z, .exact
-    dec h                       ; (borrow from the high byte)
-.exact
-    ldh a, [hPos + 2]
-    ld e, a
-    ld a, h
-    sub e
-    ld h, a                     ; hl = units from the camera to the boundary
-    cp 8
-    jr nc, .none                ; beyond the horizon
-    srl h
-    rr l
-    srl h
-    rr l
-    srl h
-    rr l
-    ld h, HIGH(DistToLine)
-    ld a, [hl]
-    cp VISIBLE_D + 1
-    jr c, .lineKnown
-    ld a, VISIBLE_D             ; (already under the car: all of the road)
-.lineKnown
-    ld c, a                     ; the corner starts on line d: the d - 1 lines above are beyond it
-    dec c
-    ret
-
-; hl -> the bend row for bend a (line d = 1 first)
-BendRow:
-    add a
-    add LOW(BendPointers)
-    ld l, a
-    adc HIGH(BendPointers)
-    sub l
-    ld h, a
-    ld a, [hl+]
-    ld h, [hl]
-    ld l, a
-    ret
-
-; hl -> where in GroundLines to start to draw the last a lines
-GroundEntry:
-    ld l, a
-    ld h, 0
-    add hl, hl
-    push de
-    ld d, h
-    ld e, l
-    add hl, hl
-    add hl, de                  ; 6 bytes a line
-    pop de
-    ld a, LOW(GroundLinesEnd)
-    sub l
-    ld l, a
-    ld a, HIGH(GroundLinesEnd)
-    sbc h
-    ld h, a
-    ret
-
-; hl -> where in ShiftLines to start to move the last a lines
-ShiftEntry:
-    ld l, a
-    ld h, 0
-    push de
-    ld d, h
-    ld e, l
-    add hl, hl
-    add hl, de                  ; 3 bytes a line
-    pop de
-    ld a, LOW(ShiftLinesEnd)
-    sub l
-    ld l, a
-    ld a, HIGH(ShiftLinesEnd)
-    sbc h
-    ld h, a
-    ret
-
-; SCX = shear + bend, one line after another down to the bottom of the ground: bc -> shear
-; row, hl -> bend row, de -> SCX.  Entered part way in (GroundEntry) to do the last few.
-GroundLines:
-    REPT HUD_LINE - HORIZON
-        ld a, [bc]
-        add [hl]
-        inc bc
-        inc hl
-        ld [de], a
-        inc e
-    ENDR
-GroundLinesEnd:
-    ret
-
-; SCX += b, line after line: hl -> SCX.  Entered part way in (ShiftEntry).
-ShiftLines:
-    REPT HUD_LINE - HORIZON
-        ld a, [hl]
-        add b
-        ld [hl+], a
-    ENDR
-ShiftLinesEnd:
     ret
 
 ; ---------------------------------------------------------------------------------------
@@ -7179,6 +6943,7 @@ InitMaths:
     call Copy
     ld a, TILE_BANK             ; (as boot had it)
     ld [rROMB0], a
+InitSquares:
     ld hl, QsqLo
     ld de, 0                    ; f(n)
     ld bc, 0                    ; n
@@ -7734,6 +7499,7 @@ hNewKeys:     db
 hLoad:        db
 hObjPalDirty: db    ; wObjPal changed: VBlank copies it to the sprite palettes
 hObjTileAdd:  db    ; a road object's paint: its tile numbers onto that copy (UpdateObject)
+hLastBgp:     db    ; the BGP value BG palette 0 holds now (the line interrupt's)
 
 ; ---------------------------------------------------------------------------------------
 ; Game Boy Color.
@@ -7840,6 +7606,42 @@ CopyObjPalettes:
     ret
 
 SECTION "cgb set-up", ROMX, BANK[CGB_BANK]
+; The extra lines of the picture render.asm draws from (gen_render.py): ground d = 1..24 again
+; and the full road, in map rows 18..21, their attributes, and their tiles in VRAM bank 1.
+RenderPicture:
+    ld de, RDupMap
+    ld hl, _SCRN0 + R_DUP_LINE / 8 * 32
+    ld bc, RDupMap.end - RDupMap
+    call Copy
+    ld a, 1
+    ldh [rVBK], a
+    ld de, RDupAttr
+    ld hl, _SCRN0 + R_DUP_LINE / 8 * 32
+    ld bc, RDupAttr.end - RDupAttr
+    call Copy
+    ld de, RDupTiles
+    ld hl, _VRAM9000
+    ld bc, RDupTiles.end - RDupTiles
+    call Copy
+    ld de, RFullTile
+    ld hl, _VRAM9000 + 127 * 16
+    ld bc, 16
+    call Copy
+    xor a
+    ldh [rVBK], a
+    ret
+RDupMap:
+    INCBIN "build/r_dupmap.bin"
+.end
+RDupAttr:
+    INCBIN "build/r_dupattr.bin"
+.end
+RDupTiles:
+    INCBIN "build/r_duptiles.bin"
+.end
+RFullTile:
+    INCBIN "build/r_fulltile.bin"
+
 ; At power on, the screen off: double speed; work RAM bank 1 at $D000 for good (as on a
 ; DMG); VRAM bank 1's maps all zero (palette 0, tiles from bank 0) and the road objects'
 ; recoloured tiles in its sprite tiles; the palette pages into work RAM.
@@ -7873,6 +7675,15 @@ CgbInit:
     call Copy
     xor a
     ldh [rVBK], a
+    call RenderPicture
+    ld a, 2                     ; (and the same in WRAM bank 2, where render.asm works)
+    ldh [rSVBK], a
+    ld de, PalPages
+    ld hl, wPalPages
+    ld bc, 8 * 256
+    call Copy
+    ld a, 1
+    ldh [rSVBK], a
     ld de, PalPages
     ld hl, wPalPages
     ld bc, 8 * 256
@@ -7882,3 +7693,5 @@ ObjVariants:
 .end
 PalPages:
     INCBIN "build/palpages.bin"
+
+INCLUDE "render.asm"

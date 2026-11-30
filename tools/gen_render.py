@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""fsub2's road: the tables the renderer (fzero.asm Render) works from, and the extra lines of
+the picture it needs.  tools/render_ref.py is the same renderer in Python, line for line.
+
+The idea.  The picture in VRAM already holds a road of every width: narrow at the horizon,
+wide at the bottom (gen_gfx.py).  Each screen line may show ANY line of it, by writing SCY as
+well as SCX in HBlank.  So each frame the course's true 2D shape is projected from a camera
+behind the car, the road's left and right edge are found on every screen line, and that line
+shows the picture's line whose road is that wide (SCY), slid to where the road is (SCX).  A
+corner shows at its true angle: a 90-degree bend runs off across the screen.
+
+Units and fixed point (the asm's):
+  angle    16 bits a turn (0..65535); tables are indexed by its top 10 bits
+  position camera space, 13.3: u across (right +), z ahead; 1/8 unit
+  screen   x 13.3 pixels, y 8.8 lines (line = 39 + d, d = 16640 / z: gen_gfx.py's ground)
+
+The picture's lines (all drawn from the $8800 tile block, so LCDC no longer changes at line
+64: it changes once, at the horizon):
+  40..143   gen_gfx.py's ground, d = 1..104 (lines 64.. as drawn; 40..63 are the $8000 block's
+            and are not used: they are copied below)
+  144..167  ground d = 1..24 again, from the $8800 block with copies of the $8000 block's tiles
+            in VRAM bank 1 (the map's attributes point at them)
+  168..175  road from edge to edge (a road running across the whole screen)
+
+usage: gen_render.py BUILDDIR   (after gen_gfx.py)
+"""
+import math
+import os
+import re
+import sys
+
+HORIZON = 40
+CX = 128                        # the picture's road centre (gen_gfx.py)
+ROAD = 84                       # road half width (gen_gfx.py ROAD)
+DEPTH = 16640                   # z(d) = DEPTH / d
+ZNEAR = 164                     # nearer than this is not drawn (d 101.5: under the status bar)
+ZFAR = 3000                     # the course is walked no further than this (then its last
+                                # heading runs on to the horizon)
+UMAX = 3500                     # ...nor further across
+DUP_LINE = 144                  # where ground d = 1..24 is drawn again (8800 tiles)
+DUP_D = 24
+FULL_LINE = 168
+GROUND_TOP = HORIZON + DUP_D    # 64: the first original ground line still used
+
+
+def sin_table(scale):
+    """(1024 + 256) entries: scale * sin of i / 1024 of a turn (cos: 256 on), 16-bit."""
+    return [int(round(scale * math.sin(2 * math.pi * i / 1024))) for i in range(1280)]
+
+
+SIN64 = sin_table(512)          # a 64-unit step, 13.3
+NRM = sin_table(ROAD * 8)       # the road's half width, 13.3
+
+
+def tan_table():
+    """Screen x (13.3) of the vanishing point of a road heading i / 1024 of a turn off the
+    camera's, or None (-32768) past 70 degrees either way (it then just ends)."""
+    out = []
+    for i in range(1024):
+        a = 2 * math.pi * i / 1024
+        if a > math.pi:
+            a -= 2 * math.pi
+        out.append(int(round(640 + 1280 * math.tan(a))) if abs(a) < math.radians(70) else -32768)
+    return out
+
+
+TAN = tan_table()
+DT = [int(round(8519680 / (j + 256))) for j in range(256)]      # d (8.8) for z = m * 4, m = j + 256
+SM = [int(round(40960 / (j + 256))) for j in range(256)]        # 160 / z, scaled (see project)
+LOG = [min(255, int(round(256 * math.log2((128 + i) / 128)))) for i in range(128)]
+EXP = [int(math.floor(32768 * 2 ** (f / 256))) for f in range(256)]
+LOD1, LOD2 = 730, 1500          # (render.asm R_LOD1, R_LOD2)
+RECIP = [0] * 1024              # 2^19 / n: 256 / dy for dy = n / 8 lines (n >= 16), as a signed word
+for n in range(16, 1024):
+    RECIP[n] = min(32767, int(round(524288 / n)))
+
+
+def project(u, z):
+    """Camera space (13.3) -> screen (x 13.3, y 8.8), as the asm does it.  z >= ZNEAR * 8."""
+    k = 2
+    while (z >> k) >= 512:
+        k += 1
+    m = z >> k
+    assert 256 <= m < 512, (z, k)
+    d256 = DT[m - 256] >> (k - 2)
+    y = 39 * 256 + d256
+    p = (u * SM[m - 256]) >> 8   # 160 / z = SM / (32 * 2^k) in 13.3 x per 13.3 u
+    x = 640 + ((p << 1) if k == 2 else (p >> (k - 3)))   # (as the asm: floor at each step)
+    return x, y
+
+
+# ---------------------------------------------------------------------------------------------
+# The picture's lines: road extents, and the tables that pick one by width
+# ---------------------------------------------------------------------------------------------
+def road_extent(row):
+    """The road (colours 1 and 2 around the middle: tarmac, kerbs, dashes) on one picture line:
+    (left, right) BG x, right exclusive."""
+    x = CX
+    if row[x] == 0:
+        return CX, CX
+    lo = x
+    while lo > 0 and row[lo - 1] in (1, 2):
+        lo -= 1
+    hi = x
+    while hi < 256 and row[hi] in (1, 2):
+        hi += 1
+    return lo, hi
+
+
+def source_lines(ground):
+    """ground[d - 1] = the colour numbers of ground line d (gen_gfx.py ground_row).
+    -> for each width 0..255: (picture line, left x, right x) of the line whose road is
+    nearest that wide (the narrower when two are as near)."""
+    lines = []
+    for d in range(1, 105):
+        line = DUP_LINE + d - 1 if d <= DUP_D else HORIZON + d - 1
+        lo, hi = road_extent(ground[d - 1])
+        lines.append((hi - lo, line, lo, hi, d))
+    out = []
+    for w in range(256):
+        best = min(lines, key=lambda t: (abs(t[0] - w), t[0]))
+        out.append(best[1:4])
+    return out, lines
+
+
+def off_lines(ground):
+    """For a line with no road on it: the picture's line for depth d (up to 52) and the SCX
+    that shows 160 pixels of it clear of the road (past the right-hand verge)."""
+    out = []
+    for d in range(1, 97):
+        ds = min(d, 52)
+        line = DUP_LINE + ds - 1 if ds <= DUP_D else HORIZON + ds - 1
+        row = ground[ds - 1]
+        lo, hi = road_extent(row)
+        x = hi
+        while row[x % 256] == 0 and x < hi + 40:  # (past the dark verge too)
+            x += 1
+        out.append((line, x & 255))
+    return out
+
+
+def main():
+    out = sys.argv[1]
+    sys.path.insert(0, os.path.dirname(__file__))
+    import gen_gfx
+    ground = [gen_gfx.ground_row(d) for d in range(1, gen_gfx.GROUND + 1)]
+    src, lines = source_lines(ground)
+    off = off_lines(ground)
+    widest = max(t[0] for t in lines)
+
+    def words(name, vals, signed=True):
+        b = bytearray()
+        for v in vals:
+            v &= 0xFFFF
+            b += bytes((v & 255, v >> 8))
+        with open(os.path.join(out, name), "wb") as f:
+            f.write(b)
+
+    def bytes_(name, vals):
+        with open(os.path.join(out, name), "wb") as f:
+            f.write(bytes(v & 255 for v in vals))
+
+    words("r_sin64.bin", SIN64)
+    words("r_nrm.bin", NRM)
+    words("r_tan.bin", TAN)
+    words("r_dt.bin", DT)
+    bytes_("r_sm.bin", SM)
+    words("r_recip.bin", RECIP)
+    bytes_("r_log.bin", LOG)
+    words("r_exp.bin", EXP)
+    bytes_("r_wline.bin", [s[0] for s in src])
+    bytes_("r_wleft.bin", [s[1] for s in src])
+    bytes_("r_wright.bin", [s[2] for s in src])
+    bytes_("r_offline.bin", [o[0] for o in off] + [0] * 160)
+    bytes_("r_offscx.bin", [o[1] for o in off] + [0] * 160)
+    # The extra picture lines: ground d = 1..24 again (map rows 18..20) and the full road (21).
+    # Their tile numbers are those of map rows 5..7; the ones under 128 meant the $8000 block,
+    # so those tiles are copied into VRAM bank 1's $9000 block (same numbers) and the
+    # attributes send the map there.  The full road is bank 1's tile 127, all colour 1.
+    gmap = open(os.path.join(out, "map.bin"), "rb").read()
+    t8000 = open(os.path.join(out, "tiles8000.bin"), "rb").read()
+    dmap, dattr = bytearray(), bytearray()
+    for r in range(3):
+        for t in gmap[r * 32:r * 32 + 32]:
+            dmap.append(t)
+            dattr.append(0x08 if t < 128 else 0)
+    dmap += bytes([127] * 32)
+    dattr += bytes([0x08] * 32)
+    assert len(t8000) <= 127 * 16
+    with open(os.path.join(out, "r_dupmap.bin"), "wb") as f:
+        f.write(dmap)
+    with open(os.path.join(out, "r_dupattr.bin"), "wb") as f:
+        f.write(dattr)
+    with open(os.path.join(out, "r_duptiles.bin"), "wb") as f:
+        f.write(t8000)
+    with open(os.path.join(out, "r_fulltile.bin"), "wb") as f:
+        f.write(bytes([0xFF, 0x00] * 8))
+    with open(os.path.join(out, "render.inc"), "w") as f:
+        for name in ("ZNEAR", "ZFAR", "UMAX", "DUP_LINE", "DUP_D", "FULL_LINE", "GROUND_TOP"):
+            f.write(f"DEF R_{name} EQU {globals()[name]}\n")
+        f.write(f"DEF R_WIDEST EQU {widest}\n")
+    print(f"gen_render: picture roads 0..{widest} wide")
+
+
+if __name__ == "__main__":
+    main()

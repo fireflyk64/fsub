@@ -1,0 +1,1986 @@
+; fsub2's road: the course's true shape, seen from behind the car.
+;
+; The picture in VRAM holds a road of every width (narrow at the horizon, wide at the bottom),
+; and every screen line can show any line of it (the line interrupt writes SCY as well as
+; SCX).  So each frame:
+;   1. the course is walked from just behind the car, 64 units at a time, in camera space (the
+;      camera PLAYER_Z behind the car, looking where the car points): a vertex where a corner
+;      starts or ends and every 64 units through one, up to ZFAR ahead;
+;   2. each vertex's left and right road edge is projected (x = 80 + 160 u / z, line = 39 +
+;      16640 / z: gen_gfx.py's ground), and the road between one vertex and the next, a quad,
+;      is drawn into the spans: for every line its edges cross, the leftmost and rightmost x;
+;   3. past the last vertex the road runs on to its vanishing point on the horizon;
+;   4. every line then shows the picture's line whose road is as wide as its span (SCY), slid
+;      to where the span is (SCX).
+; Quads go near to far.  A line takes the first quad to reach it, and the quads that follow
+; on from that one; a stretch of road further on that only runs beside it (across a hairpin)
+; is not drawn there.
+;
+; tools/render_ref.py is this, integer for integer, in Python; tools/gen_render.py makes the
+; tables.  Units: angles 65536 a turn; camera space 13.3 (u across, z ahead); screen x 13.3
+; pixels, y 8.8 lines.
+
+DEF RENDER_BANK EQU 11
+DEF R_TOP       EQU HORIZON         ; ground lines on screen
+DEF R_BOTTOM    EQU HUD_LINE - 1
+DEF R_MAXV      EQU 14              ; vertices at most
+DEF SPAN_L      EQU $CC             ; per line (index = line): the span's left x, 0..160
+DEF SPAN_R      EQU $CD             ; ...its right x
+DEF SPAN_T      EQU $CE             ; ...the quad that last reached it (0: none)
+DEF R_ZN        EQU R_ZNEAR * 8
+DEF R_ZF        EQU R_ZFAR * 8
+DEF R_UM        EQU R_UMAX * 8
+DEF R_LOD1      EQU 730             ; past this ahead, corners in steps of 128 units (a step of 64
+DEF R_LOD2      EQU 1500            ; is under two lines there); past this, a chunk at a time
+
+DEF R_MONO      EQU 14564           ; 80 degrees: a road turned less than this off the view
+                                    ; only runs away from it (see Render)
+DEF V_U  EQU 0                      ; a vertex (wVerts, 32 bytes each): the centre line point,
+DEF V_Z  EQU 2                      ; the heading there, its edge points in camera space and
+DEF V_A  EQU 4                      ; on screen
+DEF V_LU EQU 6
+DEF V_LZ EQU 8
+DEF V_RU EQU 10
+DEF V_RZ EQU 12
+DEF V_LX EQU 14
+DEF V_LY EQU 16
+DEF V_RX EQU 18
+DEF V_RY EQU 20
+DEF V_SIZE EQU 32
+
+SECTION "span l", WRAM0[SPAN_L * 256 + R_TOP]
+    ds R_BOTTOM - R_TOP + 1
+SECTION "span r", WRAM0[SPAN_R * 256 + R_TOP]
+    ds R_BOTTOM - R_TOP + 1
+SECTION "span t", WRAM0[SPAN_T * 256 + R_TOP]
+    ds R_BOTTOM - R_TOP + 1
+
+SECTION "render vars", WRAM0[SPAN_L * 256 + R_BOTTOM + 1]
+wRPhi:   ds 2       ; the walk: heading at the current point
+wRPU:    ds 2       ; ...the current point on the centre line
+wRPZ:    ds 2
+wRK:     db         ; ...the sub-segment (64 units) it starts, mod 256
+wRL:     db         ; ...that sub-segment's bend (angle / 256 a step)
+wRQ:     db         ; quad being drawn (1 on)
+wRNV:    db         ; vertices so far
+wRFar:   db         ; the walk has gone far enough
+wRChord: db         ; the edge being walked is a quad's end (skipped if under two lines)
+wRStep:  db         ; sub-segments in this step (1, 2 or 4: fewer vertices far off)
+wRMono:  db         ; the road only runs away from the view (no vertex turned 80 degrees)
+wRMode:  db         ; how an edge's lines are taken: 0 quads and tags, 1 left x, 2 right x
+wELy:    ds 2       ; (WalkScreen) log2 of the edge's height
+wELs:    ds 2       ; ...log2 of its slope (less 12): width over height
+wENeg:   db         ; ...it runs leftward down the screen
+wRT4:    db         ; (Setup) quarter units into the car's sub-segment
+wMA:     db         ; (multiplies)
+wMD:     db
+wMLo:    db
+wPM:     db         ; (Project)
+wPK:     db
+wPX:     ds 2
+wPY:     ds 2
+
+SECTION "render vars 2", WRAM0[SPAN_R * 256 + R_BOTTOM + 1]
+wCA:     ds 4       ; (Clip) the point behind, the point in front
+wCB:     ds 4
+wEX0:    ds 2       ; (WalkScreen) an edge on screen
+wEY0:    ds 2
+wEX1:    ds 2
+wEY1:    ds 2
+wEFirst: db
+wELast:  db
+wESlope: ds 3       ; 16.8 pixels a line
+wEX:     ds 3       ; 16.8: x on the line being visited
+wProd:   ds 4       ; (MulS16x16)
+wMulSign: db
+
+; Render's own work RAM: bank 2 of WRAMX, switched in while it runs.  Bank 2 has its own copies
+; of what interrupts and the multiplies read from bank 1 (wPalPages, the quarter squares), so
+; nothing notices the switch.
+SECTION "render verts", WRAMX[$D400], BANK[2]
+wVerts:  ds R_MAXV * V_SIZE
+
+; ---------------------------------------------------------------------------------------------
+SECTION "render", ROMX, BANK[RENDER_BANK]
+
+; Fill the back buffer's SCX and SCY for the ground lines.  BuildLines' tail: the SCX page
+; in hBuiltScx.
+;
+; Two ways to draw.  Mostly the road ahead only runs away from the camera (no vertex is turned
+; 80 degrees or more off the view): then each of its edges crosses every line once, and a line's
+; span is just where its left edge crosses it to where its right edge does.  Otherwise (a
+; hairpin, a corner seen side on) quads are drawn near to far, a line taking the first to reach
+; it and the ones after that join on (wRQ, the tags).
+Render:
+    ld a, 2
+    ldh [rSVBK], a
+    call RenderWalk
+    call RenderRoad
+    call Finalize
+    ld a, 1
+    ldh [rSVBK], a
+    ret
+
+; The course, walked into wVerts.
+RenderWalk:
+    call Setup
+    xor a
+    ld [wRNV], a
+    ld [wRFar], a
+    inc a
+    ld [wRMono], a
+    call EmitV
+.walk
+    call Advance
+    jr z, .walk
+    call EmitV
+    ld a, [wRFar]
+    or a
+    ret nz
+    ld a, [wRNV]
+    cp R_MAXV
+    jr c, .walk
+    ret
+
+; hl -> vertex a
+VertexA:
+    swap a
+    ld l, a
+    and $0F
+    ld h, a
+    ld a, l
+    and $F0
+    ld l, a
+    add hl, hl                  ; a * 32
+    ld de, wVerts
+    add hl, de
+    ret
+
+; The current point and heading become vertex wRNV: its edge points, in camera space and on
+; screen.
+EmitV:
+    ld a, [wRNV]
+    call VertexA
+    push hl
+    ld a, [wRPU]
+    ld [hl+], a
+    ld a, [wRPU + 1]
+    ld [hl+], a
+    ld a, [wRPZ]
+    ld [hl+], a
+    ld a, [wRPZ + 1]
+    ld [hl+], a
+    ld a, [wRPhi]
+    ld [hl+], a
+    ld e, a
+    ld a, [wRPhi + 1]
+    ld [hl+], a
+    ld d, a
+    ; turned 80 degrees or more off the view?  then not a road that only runs away
+    bit 7, d
+    jr z, .absPos
+    xor a
+    sub e
+    ld e, a
+    sbc a
+    sub d
+    ld d, a
+.absPos
+    ld a, e
+    sub LOW(R_MONO)
+    ld a, d
+    sbc HIGH(R_MONO)
+    jr c, .runsAway
+    xor a
+    ld [wRMono], a
+.runsAway
+    ld a, [wRPhi]
+    ld l, a
+    ld a, [wRPhi + 1]
+    ld h, a
+    ld de, RNrm
+    call TabPair                ; bc = 672 sin, de = 672 cos
+    pop hl
+    push hl
+    ld a, l
+    add V_LU
+    ld l, a
+    jr nc, .nc
+    inc h
+.nc
+    ; left = (u - cos, z + sin), right = (u + cos, z - sin)
+    ld a, [wRPU]
+    sub e
+    ld [hl+], a
+    ld a, [wRPU + 1]
+    sbc d
+    ld [hl+], a
+    ld a, [wRPZ]
+    add c
+    ld [hl+], a
+    ld a, [wRPZ + 1]
+    adc b
+    ld [hl+], a
+    ld a, [wRPU]
+    add e
+    ld [hl+], a
+    ld a, [wRPU + 1]
+    adc d
+    ld [hl+], a
+    ld a, [wRPZ]
+    sub c
+    ld [hl+], a
+    ld a, [wRPZ + 1]
+    sbc b
+    ld [hl], a
+    pop hl
+    push hl
+    ld de, V_LU
+    add hl, de
+    call ProjectSlot
+    pop hl
+    ld de, V_RU
+    add hl, de
+    call ProjectSlot
+    ld hl, wRNV
+    inc [hl]
+    ret
+
+; hl -> (u, z) of an edge point in a vertex: its (x, y) eight bytes on, if it is in front
+ProjectSlot:
+    ld a, [hl+]
+    ld e, a
+    ld a, [hl+]
+    ld d, a
+    ld a, [hl+]
+    ld c, a
+    ld a, [hl+]
+    ld b, a
+    push hl
+    ld h, b
+    ld l, c
+    call InFront
+    jr c, .behind
+    call Project
+    pop hl
+    inc hl                      ; (x, y are 8 on from u: 4 on from here)
+    inc hl
+    inc hl
+    inc hl
+    ld a, [wPX]
+    ld [hl+], a
+    ld a, [wPX + 1]
+    ld [hl+], a
+    ld a, [wPY]
+    ld [hl+], a
+    ld a, [wPY + 1]
+    ld [hl], a
+    ret
+.behind
+    pop hl
+    ret
+
+; The road, from wVerts into the spans.
+RenderRoad:
+    ld hl, SPAN_L * 256 + R_TOP ; no line has any yet: left 255, right 0
+    ld a, $FF
+    REPT R_BOTTOM - R_TOP + 1
+        ld [hl+], a
+    ENDR
+    ld hl, SPAN_R * 256 + R_TOP
+    xor a
+    REPT R_BOTTOM - R_TOP + 1
+        ld [hl+], a
+    ENDR
+    ld a, [wRMono]
+    or a
+    jr z, .quads
+    ; it only runs away: the left edge's x on each line it crosses, then the right edge's
+    ld a, 1
+    ld [wRMode], a
+    ld bc, V_LU
+    call .side
+    ld a, 2
+    ld [wRMode], a
+    ld bc, V_RU
+.side                           ; bc = the edge's offset in a vertex: from one vertex to the next
+    xor a
+.sideNext
+    push af
+    push bc
+    call VertexA
+    add hl, bc
+    push hl
+    ld de, V_SIZE
+    add hl, de
+    ld d, h
+    ld e, l
+    pop hl
+    call WalkCam
+    pop bc
+    pop af
+    inc a
+    ld e, a
+    inc a
+    ld hl, wRNV
+    cp [hl]
+    ld a, e
+    jr c, .sideNext
+    ; and on to the vanishing point
+    ld a, [wRNV]
+    dec a
+    call VertexA
+    push hl
+    add hl, bc
+    ld d, h
+    ld e, l
+    pop hl
+    jp Vanish
+.quads
+    xor a
+    ld [wRMode], a
+    ld hl, SPAN_T * 256 + R_TOP ; no quad has reached any line yet
+    REPT R_BOTTOM - R_TOP + 1
+        ld [hl+], a
+    ENDR
+    inc a
+    call SetQ
+    xor a
+.quad                           ; quad a: vertex a to vertex a + 1
+    push af
+    add 2
+    call SetQ
+    pop af
+    push af
+    call VertexA
+    push hl
+    ld de, V_LU
+    add hl, de
+    push hl
+    ld de, V_SIZE
+    add hl, de
+    ld d, h
+    ld e, l
+    pop hl
+    call WalkCam                ; its left side
+    pop hl
+    push hl
+    ld de, V_RU
+    add hl, de
+    push hl
+    ld de, V_SIZE
+    add hl, de
+    ld d, h
+    ld e, l
+    pop hl
+    call WalkCam                ; its right side
+    pop hl
+    ld de, V_SIZE + V_LU
+    add hl, de
+    ld d, h
+    ld e, l
+    inc de                      ; (the far end: left point to right point)
+    inc de
+    inc de
+    inc de
+    ld a, 1
+    ld [wRChord], a
+    call WalkCam
+    xor a
+    ld [wRChord], a
+    pop af
+    inc a
+    ld e, a
+    inc a
+    ld hl, wRNV
+    cp [hl]
+    ld a, e
+    jr c, .quad
+    ld a, [wRQ]
+    inc a
+    call SetQ
+    ld a, [wRNV]
+    dec a
+    call VertexA
+    push hl
+    ld de, V_LU
+    add hl, de
+    ld d, h
+    ld e, l
+    pop hl
+    push hl
+    call Vanish
+    pop hl
+    ld de, V_RU
+    add hl, de
+    ld d, h
+    ld e, l
+    ; fall through
+; The last vertex's heading runs on to its vanishing point on the horizon (unless it points
+; more than 70 degrees off the camera's: then the road just ends).  de -> an edge point of the
+; last vertex: the edge from it to there.
+Vanish:
+    push de
+    ld a, [wRNV]
+    dec a
+    call VertexA
+    ld a, [hl+]                 ; (skip u)
+    ld a, [hl+]
+    ld a, [hl+]                 ; z: the last vertex must be in front
+    ld c, a
+    ld a, [hl+]
+    ld b, a
+    ld a, [hl+]
+    ld e, a
+    ld d, [hl]
+    pop hl
+    bit 7, b
+    ret nz
+    ld a, c
+    sub LOW(R_ZN)
+    ld a, b
+    sbc HIGH(R_ZN)
+    ret c
+    push hl
+    ld h, d
+    ld l, e
+    call AngOff
+    ld hl, RTan
+    add hl, bc
+    ld a, [hl+]
+    ld d, [hl]
+    ld e, a                     ; de = vanishing point x (13.3)
+    pop hl
+    ld a, d
+    cp $80
+    jr nz, .some
+    ld a, e
+    or a
+    ret z                       ; (-32768: none)
+.some
+    push hl
+    inc hl
+    inc hl
+    ld a, [hl+]
+    ld h, [hl]
+    ld l, a
+    call InFront                ; (the edge point too)
+    pop hl
+    ret c
+    ld bc, 8
+    add hl, bc
+    push de
+    ld de, wEX0
+    call Copy4
+    pop hl
+    ld a, l
+    ld [wEX1], a
+    ld a, h
+    ld [wEX1 + 1], a
+    xor a
+    ld [wEY1], a
+    ld a, 39
+    ld [wEY1 + 1], a
+    jp WalkScreen
+
+; a = the quad from now on (wRQ), and into the RAM walk's compares
+SetQ:
+    ld [wRQ], a
+    ld [RamWalk.q1 + 1], a
+    ld [RamWalk.q2 + 1], a
+    ld [RamWalk.q3 + 1], a
+    dec a
+    ld [RamWalk.q0 + 1], a
+    ret
+
+; ---------------------------------------------------------------------------------------------
+; Where the walk starts: the vertex at the start of the sub-segment before the car's, in camera
+; space, and the heading there.
+Setup:
+    ; the camera's heading off the road: the facing, 1/192 of a turn 8.8, as 1/65536 (x 4 / 3)
+    ld a, [wFacing]
+    ld e, a
+    ld a, [wFacing + 1]
+    ld d, a
+    push de
+    ld a, 85
+    call MulS16U8Hi             ; f / 3 (85 / 256)
+    pop de
+    add hl, de                  ; theta
+    call NegHLr                 ; the road's heading off the camera's, at the car
+    ld a, l
+    ld [wRPhi], a
+    ld a, h
+    ld [wRPhi + 1], a
+    ; the car's sub-segment and how far into it: s = hPos + PLAYER_Z
+    ldh a, [hPos + 1]
+    add PLAYER_Z
+    ld c, a                     ; s units, low
+    ldh a, [hPos + 2]
+    adc 0
+    ld b, a                     ; s units, high (chunk)
+    ld a, c                     ; sub = s >> 6
+    rlca
+    rlca
+    and 3
+    ld e, a
+    ld a, b
+    add a
+    add a
+    or e
+    ld [wRK], a
+    ld a, c                     ; t4 = (s >> 6) & 255 = units & 63, x 4, + fraction >> 6
+    add a
+    add a
+    ld e, a
+    ldh a, [hPos]
+    rlca
+    rlca
+    and 3
+    or e
+    ld [wRT4], a
+    ; the heading at the start of the sub-segment: phi - L * t4
+    ld a, [wRK]
+    call Level
+    ld [wRL], a
+    ld a, [wRT4]
+    ld e, a
+    ld a, [wRL]
+    call MulS8                  ; hl = L * t4
+    push hl
+    ld a, [wRPhi]
+    ld e, a
+    ld a, [wRPhi + 1]
+    ld d, a
+    ld a, e
+    sub l
+    ld e, a
+    ld a, d
+    sbc h
+    ld d, a                     ; phi at the sub-segment's start
+    pop hl
+    push de
+    sra h                       ; the chord: half way round, phi + L * t4 / 2
+    rr l
+    add hl, de
+    push hl
+    ; the centre line under the car: the car is at (0, PLAYER_Z); the centre line x across from it
+    ld a, [wRPhi]
+    ld l, a
+    ld a, [wRPhi + 1]
+    ld h, a
+    ld de, RSin64
+    call TabPair                ; bc = 512 sin, de = 512 cos (of the car's heading off the camera)
+    push bc
+    ld a, [hX]
+    ld c, a
+    ld a, [hX + 1]
+    ld b, a                     ; (x, 8.8)
+    push bc
+    call MulS16x16              ; x * cos
+    call Prod14
+    call NegHLr
+    ld a, l
+    ld [wRPU], a
+    ld a, h
+    ld [wRPU + 1], a
+    pop bc                      ; x
+    pop de                      ; 512 sin
+    call MulS16x16
+    call Prod14
+    ld de, PLAYER_Z * 8
+    add hl, de
+    ld a, l
+    ld [wRPZ], a
+    ld a, h
+    ld [wRPZ + 1], a
+    ; back along the chord to the sub-segment's start: P -= t4 * (sin, cos)(chord) >> 8
+    pop hl                      ; the chord's heading
+    ld de, RSin64
+    call TabPair
+    push de
+    ld d, b
+    ld e, c
+    ld a, [wRT4]
+    call MulS16U8Hi
+    ld de, wRPU
+    call SubFromVar
+    pop de
+    ld a, [wRT4]
+    call MulS16U8Hi
+    ld de, wRPZ
+    call SubFromVar
+    pop de                      ; phi at the sub-segment's start
+    ld a, e
+    ld [wRPhi], a
+    ld a, d
+    ld [wRPhi + 1], a
+    ; and one sub-segment further back
+    ld a, [wRK]
+    dec a
+    ld [wRK], a
+    call Level
+    ld [wRL], a
+    call Mul128                 ; hl = L * 128: back along phi - L * 128
+    push hl
+    ld a, [wRPhi]
+    sub l
+    ld l, a
+    ld a, [wRPhi + 1]
+    sbc h
+    ld h, a
+    ld de, RSin64
+    call TabPair
+    push de
+    ld h, b
+    ld l, c
+    ld de, wRPU
+    call SubFromVar
+    pop hl
+    ld de, wRPZ
+    call SubFromVar
+    pop hl                      ; L * 128
+    add hl, hl                  ; L * 256
+    ld a, [wRPhi]
+    sub l
+    ld [wRPhi], a
+    ld a, [wRPhi + 1]
+    sbc h
+    ld [wRPhi + 1], a
+    ret
+
+; a = sub-segment -> a = its bend, -16..16 (its chunk's, wTrackBend: 32 straight)
+Level:
+    rrca
+    rrca
+    and CHUNK_MASK
+    add LOW(wTrackBend)
+    ld l, a
+    ld a, HIGH(wTrackBend)
+    adc 0
+    ld h, a
+    ld a, [hl]
+    and $7F
+    sub 32
+    ret
+
+; hl = a (signed) * 128
+Mul128:
+    ld l, a
+    ld h, 0
+    bit 7, a
+    jr z, .pos
+    dec h
+.pos
+    ld a, h                     ; hl << 7 = (hl << 8) >> 1
+    ld h, l
+    ld l, 0
+    sra h
+    rr l
+    ret
+
+; [de] (a 16-bit variable) -= hl
+SubFromVar:
+    ld a, [de]
+    sub l
+    ld [de], a
+    inc de
+    ld a, [de]
+    sbc h
+    ld [de], a
+    ret
+
+; [de] += hl
+AddToVar:
+    ld a, [de]
+    add l
+    ld [de], a
+    inc de
+    ld a, [de]
+    adc h
+    ld [de], a
+    ret
+
+; hl = -hl
+NegHLr:
+    xor a
+    sub l
+    ld l, a
+    sbc a
+    sub h
+    ld h, a
+    ret
+
+; ---------------------------------------------------------------------------------------------
+; On to the next point: 64 units on, or (inside a corner, far off) 128 or a whole chunk.
+; Returns nz if the point reached is a vertex (Emit it).
+Advance:
+    ld a, [wRK]
+    call Level
+    ld [wRL], a
+    ld b, 1                     ; how many sub-segments: 1 near
+    or a
+    jr nz, .corner
+    ld a, [wRK]                 ; a straight: a chunk at a time (once on a chunk's start)
+    and 3
+    jr nz, .stepKnown
+    ld b, 4
+    jr .stepKnown
+.corner
+    ld a, [wRPZ + 1]
+    bit 7, a
+    jr nz, .stepKnown
+    cp HIGH(R_LOD1 * 8)
+    jr c, .stepKnown
+    ld a, [wRK]
+    ld c, a
+    and 1
+    jr nz, .stepKnown           ; (a pair starts on an even sub-segment)
+    ld b, 2
+    ld a, [wRPZ + 1]
+    cp HIGH(R_LOD2 * 8)
+    jr c, .stepKnown
+    ld a, c
+    and 3
+    jr nz, .stepKnown           ; (a chunk on its first)
+    ld b, 4
+.stepKnown
+    ld a, b
+    ld [wRStep], a
+    ld a, [wRL]                 ; the chord's heading: phi + L * 128 * step
+    call Mul128
+    ld a, [wRStep]
+.dirStep
+    rra
+    jr c, .dirDone
+    add hl, hl
+    jr .dirStep
+.dirDone
+    push hl
+    ld a, [wRPhi]
+    add l
+    ld l, a
+    ld a, [wRPhi + 1]
+    adc h
+    ld h, a
+    ld de, RSin64
+    call TabPair                ; the 64-unit step: x step sub-segments
+    ld a, [wRStep]
+.lenStep
+    rra
+    jr c, .lenDone
+    sla c
+    rl b
+    sla e
+    rl d
+    jr .lenStep
+.lenDone
+    push de
+    ld h, b
+    ld l, c
+    ld de, wRPU
+    call AddToVar
+    pop hl
+    ld de, wRPZ
+    call AddToVar
+    pop hl
+    add hl, hl                  ; phi += L * 256 * step
+    ld de, wRPhi
+    call AddToVar
+    ld a, [wRStep]
+    ld hl, wRK
+    add [hl]
+    ld [hl], a
+    ; far enough?  ahead beyond ZFAR, or across beyond UMAX
+    ld a, [wRPZ + 1]
+    bit 7, a
+    jr nz, .near
+    ld b, a
+    ld a, [wRPZ]
+    sub LOW(R_ZF + 1)
+    ld a, b
+    sbc HIGH(R_ZF + 1)
+    jr nc, .far
+.near
+    ld a, [wRPU]
+    ld l, a
+    ld a, [wRPU + 1]
+    ld h, a
+    bit 7, h
+    call nz, NegHLr
+    ld a, l
+    sub LOW(R_UM + 1)
+    ld a, h
+    sbc HIGH(R_UM + 1)
+    jr nc, .far
+    ; a vertex?  in a corner, or where one starts, or the walk's second vertex
+    ld a, [wRL]
+    or a
+    ret nz
+    ld a, [wRK]
+    call Level
+    or a
+    ret nz
+    ld a, [wRNV]
+    cp 2
+    jr c, .yes
+    xor a
+    ret
+.far
+    ld a, 1
+    ld [wRFar], a
+.yes
+    or 1
+    ret
+
+; ---------------------------------------------------------------------------------------------
+; carry if z (hl, signed) is nearer than R_ZN.  Keeps de, hl.
+InFront:
+    bit 7, h
+    scf
+    ret nz
+    ld a, l
+    sub LOW(R_ZN)
+    ld a, h
+    sbc HIGH(R_ZN)
+    ret
+
+; ---------------------------------------------------------------------------------------------
+; (u, z) in camera space (de, hl; z >= R_ZN) -> wPX (13.3), wPY (8.8)
+Project:
+    push de
+    srl h                       ; z >> 2, then on while it is 512 or more
+    rr l
+    srl h
+    rr l
+    ld b, 2
+.norm
+    ld a, h
+    cp 2
+    jr c, .normed
+    srl h
+    rr l
+    inc b
+    jr .norm
+.normed
+    ld a, l
+    ld [wPM], a
+    ld a, b
+    ld [wPK], a
+    ld h, 0                     ; d (8.8) = DT[m] >> (k - 2)
+    add hl, hl
+    ld de, RDT
+    add hl, de
+    ld a, [hl+]
+    ld h, [hl]
+    ld l, a
+    ld a, b
+    sub 2
+    jr z, .dDone
+.dShift
+    srl h
+    rr l
+    dec a
+    jr nz, .dShift
+.dDone
+    ld de, 39 * 256
+    add hl, de
+    ld a, l
+    ld [wPY], a
+    ld a, h
+    ld [wPY + 1], a
+    ld a, [wPM]                 ; x = 640 + (u * SM[m] >> 8) >> (k - 3)
+    ld l, a
+    ld h, HIGH(RSM)
+    ld a, [hl]
+    pop de
+    call MulS16U8Hi
+    ld a, [wPK]
+    sub 3
+    jr z, .xDone
+    jr c, .xUp
+.xDown
+    sra h
+    rr l
+    dec a
+    jr nz, .xDown
+    jr .xDone
+.xUp
+    add hl, hl
+.xDone
+    ld de, 640
+    add hl, de
+    ld a, l
+    ld [wPX], a
+    ld a, h
+    ld [wPX + 1], a
+    ret
+
+; ---------------------------------------------------------------------------------------------
+; An edge between two points in camera space: hl -> one's (u, z) in a slot, de -> the other's
+; (their screen x, y 4 words on).  Clipped where it passes behind the camera's near plane.
+WalkCam:
+    push de
+    push hl
+    inc hl                      ; z of the first
+    inc hl
+    ld a, [hl+]
+    ld h, [hl]
+    ld l, a
+    call InFront
+    ld a, 0
+    rla
+    ld b, a                     ; b = 1: the first is behind
+    inc de
+    inc de
+    ld a, [de]
+    ld l, a
+    inc de
+    ld a, [de]
+    ld h, a
+    call InFront
+    ld a, 0
+    rla
+    add a
+    or b
+    pop hl
+    pop de
+    cp 3
+    ret z                       ; both behind
+    or a
+    jr nz, .clip
+    ; both in front: their projections
+    push de
+    ld bc, 8
+    add hl, bc
+    ld de, wEX0
+    call Copy4
+    pop hl
+    ld bc, 8
+    add hl, bc
+    ld de, wEX1
+    call Copy4
+    jp WalkScreen
+.clip
+    dec a                       ; 0: the first is behind; 2: the second
+    jr z, .firstBehind
+    push hl                     ; the second is behind: it is A
+    ld h, d
+    ld l, e
+    ld de, wCA
+    call Copy4
+    pop hl
+    push hl
+    ld de, wCB
+    call Copy4
+    pop hl
+    ld bc, 8
+    add hl, bc
+    ld de, wEX0
+    call Copy4
+    jr .clipped
+.firstBehind
+    push de
+    ld de, wCA
+    call Copy4
+    pop hl
+    push hl
+    ld de, wCB
+    call Copy4
+    pop hl
+    ld bc, 8
+    add hl, bc
+    ld de, wEX0
+    call Copy4
+.clipped
+    call Clip                   ; wCB = where the edge crosses the near plane
+    ld a, [wCB]
+    ld e, a
+    ld a, [wCB + 1]
+    ld d, a
+    ld a, [wCB + 2]
+    ld l, a
+    ld a, [wCB + 3]
+    ld h, a
+    call Project
+    ld hl, wPX
+    ld de, wEX1
+    call Copy4
+    jp WalkScreen
+
+; 4 bytes from hl to de
+Copy4:
+    REPT 4
+        ld a, [hl+]
+        ld [de], a
+        inc de
+    ENDR
+    ret
+
+; wCA (behind the near plane) to wCB (in front): halve the edge 8 times, keeping the half that
+; crosses; wCB ends just in front of the plane.
+Clip:
+    ld b, 8
+.halve
+    push bc
+    ld hl, wCA
+    ld de, wCB
+    call Mid16                  ; u
+    push hl
+    ld hl, wCA + 2
+    ld de, wCB + 2
+    call Mid16                  ; z
+    call InFront
+    pop de                      ; u
+    jr c, .behind
+    ld a, e
+    ld [wCB], a
+    ld a, d
+    ld [wCB + 1], a
+    ld a, l
+    ld [wCB + 2], a
+    ld a, h
+    ld [wCB + 3], a
+    jr .next
+.behind
+    ld a, e
+    ld [wCA], a
+    ld a, d
+    ld [wCA + 1], a
+    ld a, l
+    ld [wCA + 2], a
+    ld a, h
+    ld [wCA + 3], a
+.next
+    pop bc
+    dec b
+    jr nz, .halve
+    ret
+
+; hl = floor(([hl] + [de]) / 2), signed words, without overflow: a / 2 + b / 2 + (a & b & 1)
+Mid16:
+    ld a, [de]
+    ld c, a
+    inc de
+    ld a, [de]
+    ld b, a                     ; bc = b
+    ld a, [hl+]
+    ld h, [hl]
+    ld l, a                     ; hl = a
+    ld a, l
+    and c
+    and 1
+    push af
+    sra h
+    rr l
+    sra b
+    rr c
+    add hl, bc
+    pop af
+    ret z
+    inc hl
+    ret
+
+; ---------------------------------------------------------------------------------------------
+; Visit every line an edge on screen crosses (wEX0, wEY0 to wEX1, wEY1) for quad wRQ.
+WalkScreen:
+    ; the higher end first (smaller y)
+    ld a, [wEY0]
+    ld c, a
+    ld a, [wEY0 + 1]
+    ld b, a
+    ld a, [wEY1]
+    sub c
+    ld a, [wEY1 + 1]
+    sbc b
+    jr nc, .sorted
+    ld hl, wEX0                 ; swap the ends
+    ld de, wEX1
+    ld b, 4
+.swap
+    ld c, [hl]
+    ld a, [de]
+    ld [hl+], a
+    ld a, c
+    ld [de], a
+    inc de
+    dec b
+    jr nz, .swap
+.sorted
+    ; first line: ceil(y0); last: floor(y1), no lower than R_BOTTOM
+    ld a, [wEY0]
+    add $FF
+    ld a, [wEY0 + 1]
+    adc 0
+    ld [wEFirst], a
+    ld a, [wEY1 + 1]
+    cp R_BOTTOM + 1
+    jr c, .lastOk
+    ld a, R_BOTTOM
+.lastOk
+    ld [wELast], a
+    ld b, a
+    ld a, [wEFirst]
+    cp b
+    jr z, .some
+    ret nc                      ; crosses no line on screen
+.some
+    ; dy (8.8): under 2 lines, the line(s) take both ends' x
+    ld a, [wEY0]
+    ld c, a
+    ld a, [wEY1]
+    sub c
+    ld l, a
+    ld a, [wEY0 + 1]
+    ld c, a
+    ld a, [wEY1 + 1]
+    sbc c
+    ld h, a                     ; hl = dy
+    cp 2
+    jr nc, .long
+    ld a, [wRChord]             ; (a quad's end under two lines: the next quad's sides have it)
+    or a
+    ret nz
+    ld a, [wEX0]
+    ld l, a
+    ld a, [wEX0 + 1]
+    ld h, a
+    call .short
+    ld a, [wEX1]
+    ld l, a
+    ld a, [wEX1 + 1]
+    ld h, a
+.short                          ; every line first..last on the ground at x hl (13.3)
+    call XCode
+    ld e, a
+    ld a, [wEFirst]
+    cp R_TOP
+    jr nc, .shortFrom
+    ld a, R_TOP
+.shortFrom
+    ld c, a
+    ld a, [wELast]
+    cp c
+    ret c
+.shortLine
+    call Visit
+    ld a, [wELast]
+    cp c
+    ret z
+    inc c
+    jr .shortLine
+.long
+    ; log2 dy, then dx: sign, log2 |dx|
+    call Log2                   ; hl = dy -> hl = log2 (256 a doubling)
+    ld a, l
+    ld [wELy], a
+    ld a, h
+    ld [wELy + 1], a
+    ld a, [wEX0]
+    ld c, a
+    ld a, [wEX1]
+    sub c
+    ld l, a
+    ld a, [wEX0 + 1]
+    ld c, a
+    ld a, [wEX1 + 1]
+    sbc c
+    ld h, a                     ; hl = dx
+    xor a
+    ld [wENeg], a
+    bit 7, h
+    jr z, .dxPos
+    inc a
+    ld [wENeg], a
+    call NegHLr
+.dxPos
+    ld a, h
+    or l
+    jr nz, .dxSome
+    ld [wELs], a                ; (straight down: a slope of 0)
+    ld a, $80
+    ld [wELs + 1], a
+    jr .dxLogged
+.dxSome
+    call Log2
+    ld a, [wELy]                ; log |dx| - log dy
+    ld c, a
+    ld a, l
+    sub c
+    ld [wELs], a
+    ld a, [wELy + 1]
+    ld c, a
+    ld a, h
+    sbc c
+    ld [wELs + 1], a
+.dxLogged
+    ; near the screen (both ends -88..407 pixels): the RAM walk, x 9.7 (+96 pixels)
+    ld hl, wEX0
+    call .nearScreen
+    jp nc, .slow
+    ld hl, wEX1
+    call .nearScreen
+    jp nc, .slow
+    ld bc, 12 * 256             ; slope = 2^(log |dx| - log dy + 12): 9.7 pixels a line
+    call SlopeExp
+    ld a, h                     ; (no steeper than 32767)
+    or a
+    jr nz, .sat16
+    ld a, d
+    bit 7, a
+    jr z, .slope16
+.sat16
+    ld de, $7FFF
+.slope16
+    call .signed                ; de = the slope, signed
+    ld a, e
+    ld [RamWalk.slope + 1], a
+    ld a, d
+    ld [RamWalk.slope + 2], a
+    ld bc, 12 * 256 - 8 * 256   ; the first line's x: x0 + frac * slope (frac / 256 of a line)
+    call FracExp
+    call .signed                ; de = the offset
+    ld a, [wEX0]                ; + (x0 + 768) * 16
+    add LOW(768)
+    ld l, a
+    ld a, [wEX0 + 1]
+    adc HIGH(768)
+    ld h, a
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, de
+    ld a, [wEFirst]
+    ld c, a
+    cp R_TOP
+    jr nc, .fromTop
+    ld a, [RamWalk.slope + 1]   ; (the vanishing edges start at 39: a step down)
+    ld e, a
+    ld a, [RamWalk.slope + 2]
+    ld d, a
+    add hl, de
+    ld c, R_TOP
+.fromTop
+    ld a, [wELast]
+    inc a
+    cp c
+    ret z
+    ret c
+    ld b, a
+    ld a, [wRMode]
+    or a
+    ld a, b
+    jr nz, .write
+    ld [RamWalk.last + 1], a
+    jp RamWalk
+.write                          ; (one side of a road that only runs away: just its x)
+    ld [RamWrite.last + 1], a
+    ld a, [wRMode]
+    add SPAN_L - 1
+    ld b, a
+    ld a, [RamWalk.slope + 1]
+    ld e, a
+    ld a, [RamWalk.slope + 2]
+    ld d, a
+    jp RamWrite
+.nearScreen                     ; hl -> x (13.3): carry if -88..391 pixels
+    ld a, [hl+]
+    ld h, [hl]
+    ld l, a
+    ld de, 704
+    add hl, de
+    ld a, h
+    cp 15
+    ret
+.signed                         ; de = -de if dx was negative
+    ld a, [wENeg]
+    or a
+    ret z
+    xor a
+    sub e
+    ld e, a
+    sbc a
+    sub d
+    ld d, a
+    ret
+.slow
+    ; far off the screen: 16.8 x, a 24-bit slope, a line at a time
+    ld bc, 13 * 256             ; slope = 2^(log |dx| - log dy + 13): 16.8 pixels a line
+    call SlopeExp
+    ld a, e
+    ld [wESlope], a
+    ld a, d
+    ld [wESlope + 1], a
+    ld a, h
+    ld [wESlope + 2], a
+    ld a, [wENeg]
+    or a
+    jr z, .slowPos
+    ld hl, wESlope
+    scf
+    REPT 3
+        ld a, [hl]
+        cpl
+        adc 0
+        ld [hl+], a
+    ENDR
+.slowPos
+    ld bc, 13 * 256 - 8 * 256
+    call FracExp                ; h:d:e = the first line's offset, unsigned
+    ld a, e
+    ld [wEX], a
+    ld a, d
+    ld [wEX + 1], a
+    ld a, h
+    ld [wEX + 2], a
+    ld a, [wENeg]
+    or a
+    jr z, .offPos
+    ld hl, wEX
+    scf
+    REPT 3
+        ld a, [hl]
+        cpl
+        adc 0
+        ld [hl+], a
+    ENDR
+.offPos
+    ld a, [wEX0]
+    ld l, a
+    ld a, [wEX0 + 1]
+    ld h, a
+    ld c, 0
+    bit 7, h
+    jr z, .x0p
+    dec c
+.x0p
+    REPT 5                      ; 13.3 -> 16.8
+        add hl, hl
+        rl c
+    ENDR
+    ld a, [wEX]
+    add l
+    ld [wEX], a
+    ld a, [wEX + 1]
+    adc h
+    ld [wEX + 1], a
+    ld a, [wEX + 2]
+    adc c
+    ld [wEX + 2], a
+    ; and down the lines (those above the ground only step: the vanishing edges start at 39)
+    ld a, [wEFirst]
+    ld c, a
+.line
+    ld a, c
+    cp R_TOP
+    jr c, .step
+    ld a, [wEX + 2]             ; x's pixel: 0 if negative, 160 if past 160
+    or a
+    jr z, .inRange
+    rla
+    ld a, 0
+    jr c, .code
+    ld a, 160
+    jr .code
+.inRange
+    ld a, [wEX + 1]
+    cp 161
+    jr c, .code
+    ld a, 160
+.code
+    ld e, a
+    call Visit
+.step
+    ld a, [wELast]
+    cp c
+    ret z
+    inc c
+    ld hl, wEX                  ; x += slope
+    ld a, [wESlope]
+    add [hl]
+    ld [hl+], a
+    ld a, [wESlope + 1]
+    adc [hl]
+    ld [hl+], a
+    ld a, [wESlope + 2]
+    adc [hl]
+    ld [hl], a
+    jr .line
+
+; hl = v (1..65535) -> hl = log2 v, 256 a doubling (RLog: 8 bits of fraction)
+Log2:
+    ld b, 15
+    bit 7, h
+    jr nz, .normed
+.shift
+    dec b
+    add hl, hl
+    bit 7, h
+    jr z, .shift
+.normed
+    ld a, h
+    sub 128
+    add LOW(RLog)
+    ld l, a
+    ld a, HIGH(RLog)
+    adc 0
+    ld h, a
+    ld l, [hl]
+    ld h, b
+    ret
+
+; bc = L (signed, 256 a doubling) -> h:d:e = floor(2^(L / 256)), 24 bits (saturating)
+Exp2:
+    ld a, c
+    add a
+    ld l, a
+    ld a, 0
+    adc HIGH(RExp)
+    ld h, a
+    ld e, [hl]
+    inc hl
+    ld d, [hl]                  ; de = 2^(f / 256) * 32768
+    ld h, 0
+    ld a, b
+    bit 7, a
+    jr nz, .tiny
+    sub 15
+    ret z
+    jr c, .right
+    cp 9
+    jr nc, .sat
+.left
+    sla e
+    rl d
+    rl h
+    dec a
+    jr nz, .left
+    ret
+.right
+    cpl
+    inc a
+.rShift
+    srl d
+    rr e
+    dec a
+    jr nz, .rShift
+    ret
+.tiny
+    ld de, 0
+    ret
+.sat
+    ld de, $FFFF
+    ld h, $FF
+    ret
+
+; h:d:e = 2^(wELs + bc): the slope, unsigned, scaled by bc
+SlopeExp:
+    ld a, [wELs]
+    add c
+    ld c, a
+    ld a, [wELs + 1]
+    adc b
+    ld b, a
+    jr Exp2
+
+; h:d:e = frac * the slope (frac = how far the first line is below the edge's top, 1/256 of a
+; line), scaled by bc: 2^(log2 frac + wELs + bc).  0 if the top is on a line.
+FracExp:
+    ld a, [wEY0]
+    cpl
+    inc a
+    jr z, .zero
+    push bc
+    ld l, a
+    ld h, 0
+    call Log2
+    pop bc
+    add hl, bc
+    ld a, [wELs]
+    add l
+    ld c, a
+    ld a, [wELs + 1]
+    adc h
+    ld b, a
+    jr Exp2
+.zero
+    ld de, 0
+    ld h, 0
+    ret
+
+; hl = x (13.3, signed) -> a = its pixel, 0..160
+XCode:
+    bit 7, h
+    jr nz, .left
+    ld a, h
+    cp 5                        ; 160 * 8 = $500
+    jr nc, .right
+    ld a, l
+    srl h
+    rra
+    srl h
+    rra
+    srl h
+    rra
+    ret
+.left
+    xor a
+    ret
+.right
+    ld a, 160
+    ret
+
+; line c, x e (0..160): by wRMode.  Quads (0): the first quad to reach a line takes it; the
+; quad after the one that has it widens it; any other (further on, beside it) leaves it.  One
+; side of a road that runs away (1 left, 2 right): its x, the outermost if it comes twice.
+; Keeps c, e.
+Visit:
+    ld a, [wRMode]
+    or a
+    jr z, .quads
+    ld b, SPAN_L
+    dec a
+    jr nz, .rightSide
+    ld a, [bc]
+    cp e
+    ret c
+    ld a, e
+    ld [bc], a
+    ret
+.rightSide
+    inc b
+    ld a, [bc]
+    cp e
+    ret nc
+    ld a, e
+    ld [bc], a
+    ret
+.quads
+    ld b, SPAN_T
+    ld a, [wRQ]
+    ld d, a
+    ld a, [bc]
+    cp d
+    jr z, .widen
+    inc a
+    cp d
+    jr z, .widen
+    dec a
+    ret nz
+    ld a, d                     ; first
+    ld [bc], a
+    dec b
+    ld a, e
+    ld [bc], a
+    dec b
+    ld [bc], a
+    ret
+.widen
+    ld a, d
+    ld [bc], a
+    dec b                       ; R
+    ld a, [bc]
+    cp e
+    jr nc, .rKept
+    ld a, e
+    ld [bc], a
+.rKept
+    dec b                       ; L
+    ld a, [bc]
+    cp e
+    ret c
+    ret z
+    ld a, e
+    ld [bc], a
+    ret
+
+; The quick walks, run from RAM so that the quad, slope and last line are in their instructions:
+; hl = x (9.7, +96 pixels), c = the first line.  Each line: its pixel (0..160), then as Visit
+; (RamWalk), or just stored (RamWrite: b = the page, de = the slope).  RenderInit copies them.
+RamWalkRom:
+LOAD "ram walk", WRAM0[SPAN_T * 256 + R_BOTTOM + 1]
+RamWalk:
+.line
+    ld a, l
+    add a
+    ld a, h
+    adc a                       ; a = x + 96 (carry: 256 or more)
+    jr c, .right
+    sub 96
+    jr nc, .code
+    xor a
+    jr .code
+.right
+    ld a, 160
+.code
+    ld e, a
+    ld b, SPAN_T
+    ld a, [bc]
+.q1
+    cp 0
+    jr z, .widen
+.q0
+    cp 0
+    jr z, .widen
+    or a
+    jr nz, .next
+.q2
+    ld a, 0
+    ld [bc], a
+    dec b
+    ld a, e
+    ld [bc], a
+    dec b
+    ld [bc], a
+    jr .next
+.widen
+.q3
+    ld a, 0
+    ld [bc], a
+    dec b                       ; R
+    ld a, [bc]
+    cp e
+    jr nc, .rKept
+    ld a, e
+    ld [bc], a
+.rKept
+    dec b                       ; L
+    ld a, [bc]
+    cp e
+    jr c, .next
+    ld a, e
+    ld [bc], a
+.next
+.slope
+    ld de, 0
+    add hl, de
+    inc c
+    ld a, c
+.last
+    cp 0
+    jr nz, .line
+    ret
+RamWrite:
+.line
+    ld a, l
+    add a
+    ld a, h
+    adc a
+    jr c, .right
+    sub 96
+    jr nc, .code
+    xor a
+    jr .code
+.right
+    ld a, 160
+.code
+    ld [bc], a
+    add hl, de
+    inc c
+    ld a, c
+.last
+    cp 0
+    jr nz, .line
+    ret
+ENDL
+RamWalkRomEnd:
+    ASSERT RamWalk + (RamWalkRomEnd - RamWalkRom) <= SPAN_T * 256 + 256
+
+; At power on: the quick walks into RAM.
+RenderInit:
+    ld de, RamWalkRom
+    ld hl, RamWalk
+    ld bc, RamWalkRomEnd - RamWalkRom
+    jp Copy
+
+; ---------------------------------------------------------------------------------------------
+; Each ground line's SCX and SCY from its span: the picture's line whose road is as wide, slid
+; to where the span is.  A span that runs off one side is matched to a road at least 8 pixels
+; wider than what shows, so that edge of it stays off screen.  (No road on it: left > right.)
+Finalize:
+    ldh a, [hBuiltScx]
+    ld d, a                     ; d = the SCX page (SCY's follows)
+    ld c, R_TOP
+.line
+    ld b, SPAN_R
+    ld a, [bc]
+    ld e, a                     ; e = R
+    dec b
+    ld a, [bc]                  ; L
+    cp e
+    jr z, .some
+    jr nc, .none
+.some
+    or a
+    jr z, .leftOff
+    ld b, a                     ; b = L
+    ld a, e
+    cp 160
+    jr z, .leftOnly
+    sub b                       ; both edges: as wide as R - L
+.byWidth                        ; a = width, b = L: line, and SCX = its road's left - L
+    ld l, a
+    ld h, HIGH(RWLine)
+    ld a, [hl]
+    sub c
+    ld e, a
+    inc h
+    ld a, [hl]
+    sub b
+.put                            ; a = SCX, e = SCY
+    ld h, d
+    ld l, c
+    ld [hl], a
+    inc h
+    ld [hl], e
+    inc c
+    ld a, c
+    cp R_BOTTOM + 1
+    jr nz, .line
+    ret
+.leftOnly
+    ld a, 168
+    sub b
+    jr .byWidth
+.leftOff
+    ld a, e
+    cp 160
+    jr z, .full
+    add 8                       ; only the right edge: SCX = its road's right - R
+    ld l, a
+    ld h, HIGH(RWLine)
+    ld a, [hl]
+    sub c
+    ld b, a
+    inc h
+    inc h
+    ld a, [hl]
+    sub e
+    ld e, b
+    jr .put
+.full
+    ld a, R_FULL_LINE
+    sub c
+    ld e, a
+    xor a
+    jr .put
+.none                           ; no road: the picture's line for its depth, past the verge
+    ld a, c
+    sub R_TOP
+    ld l, a
+    ld h, HIGH(ROffLine)
+    ld a, [hl]
+    sub c
+    ld e, a
+    inc h
+    ld a, [hl]
+    jr .put
+
+; ---------------------------------------------------------------------------------------------
+; Multiplies.
+
+; hl = angle -> bc = byte offset of entry (angle + 32) >> 6 in a word table
+AngOff:
+    ld a, l
+    add 32
+    ld l, a
+    jr nc, .nc
+    inc h
+.nc
+    ld a, l
+    rlca
+    rlca
+    rlca
+    and %00000110
+    ld c, a
+    ld a, h
+    rlca
+    rlca
+    rlca
+    ld b, a
+    and %11111000
+    or c
+    ld c, a
+    ld a, b
+    and %00000111
+    ld b, a
+    ret
+
+; hl = angle, de = a 1280-word table -> bc = table[i], de = table[i + 256]
+TabPair:
+    push de
+    call AngOff
+    pop hl
+    add hl, bc
+    ld a, [hl+]
+    ld c, a
+    ld a, [hl]
+    ld b, a
+    ld de, 511
+    add hl, de
+    ld a, [hl+]
+    ld e, a
+    ld d, [hl]
+    ret
+
+; hl = floor(de * a / 256): de signed, a unsigned
+MulS16U8Hi:
+    ld [wMA], a
+    ld a, d
+    ld [wMD], a
+    ld a, [wMA]
+    call MulU8                  ; e * a
+    ld a, h
+    ld [wMLo], a
+    ld a, [wMD]
+    ld e, a
+    ld a, [wMA]
+    call MulU8                  ; d * a (d as unsigned)
+    ld a, [wMLo]
+    add l
+    ld l, a
+    jr nc, .nc
+    inc h
+.nc
+    ld a, [wMD]
+    bit 7, a
+    ret z
+    ld a, [wMA]                 ; d was negative: less a * 256
+    ld b, a
+    ld a, h
+    sub b
+    ld h, a
+    ret
+
+; wProd = de * bc, signed 16 x signed 16 -> 32
+MulS16x16:
+    xor a
+    ld [wMulSign], a
+    bit 7, d
+    jr z, .dePos
+    ld a, 1
+    ld [wMulSign], a
+    xor a
+    sub e
+    ld e, a
+    sbc a
+    sub d
+    ld d, a
+.dePos
+    bit 7, b
+    jr z, .bcPos
+    ld a, [wMulSign]
+    xor 1
+    ld [wMulSign], a
+    xor a
+    sub c
+    ld c, a
+    sbc a
+    sub b
+    ld b, a
+.bcPos
+    push bc
+    push de
+    ld a, c                     ; lo * lo
+    call MulU8                  ; (e kept)
+    ld a, l
+    ld [wProd], a
+    ld a, h
+    ld [wProd + 1], a
+    xor a
+    ld [wProd + 2], a
+    ld [wProd + 3], a
+    pop de
+    pop bc
+    push bc
+    push de
+    ld a, b                     ; e * b
+    call MulU8
+    ld de, wProd + 1
+    call .add16
+    pop de
+    pop bc
+    push bc
+    push de
+    ld e, d                     ; d * c
+    ld a, c
+    call MulU8
+    ld de, wProd + 1
+    call .add16
+    pop de
+    pop bc
+    ld e, d                     ; d * b
+    ld a, b
+    call MulU8
+    ld de, wProd + 2
+    call .add16
+    ld a, [wMulSign]
+    or a
+    ret z
+    ld hl, wProd                ; negate the 32 bits
+    ld b, 4
+    scf
+.neg
+    ld a, [hl]
+    cpl
+    adc 0
+    ld [hl+], a
+    dec b
+    jr nz, .neg
+    ret
+.add16                          ; [de] += hl, carrying on up to wProd + 3
+    ld a, [de]
+    add l
+    ld [de], a
+    inc de
+    ld a, [de]
+    adc h
+    ld [de], a
+    ret nc
+.carry
+    inc de
+    ld a, e
+    cp LOW(wProd + 4)
+    ret z
+    ld a, [de]
+    inc a
+    ld [de], a
+    ret nz
+    jr .carry
+
+; hl = wProd >> 14 (16 bits)
+Prod14:
+    ld a, [wProd + 1]
+    ld l, a
+    ld a, [wProd + 2]
+    ld h, a
+    ld a, [wProd + 3]
+    ld c, a
+    ; (bytes 1..3) << 2, take the top two: = prod >> 14
+    REPT 2
+        sla l
+        rl h
+        rl c
+    ENDR
+    ld l, h
+    ld h, c
+    ret
+
+; ---------------------------------------------------------------------------------------------
+SECTION "render tables", ROMX, BANK[RENDER_BANK], ALIGN[8]
+RSM:     INCBIN "build/r_sm.bin"          ; (page aligned: these five are looked up by page)
+RWLine:  INCBIN "build/r_wline.bin"
+RWLeft:  INCBIN "build/r_wleft.bin"
+RWRight: INCBIN "build/r_wright.bin"
+ROffLine: INCBIN "build/r_offline.bin"
+ROffScx: INCBIN "build/r_offscx.bin"
+    ASSERT RWLeft == RWLine + 256 && RWRight == RWLine + 512 && ROffScx == ROffLine + 256
+RSin64:  INCBIN "build/r_sin64.bin"
+RNrm:    INCBIN "build/r_nrm.bin"
+RTan:    INCBIN "build/r_tan.bin"
+RDT:     INCBIN "build/r_dt.bin"
+RRecip:  INCBIN "build/r_recip.bin"
+RLog:    INCBIN "build/r_log.bin"
+    ds ALIGN[8]
+RExp:    INCBIN "build/r_exp.bin"

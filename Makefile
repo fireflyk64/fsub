@@ -15,6 +15,10 @@ build/consts.inc: tools/gen_gfx.py
 build/cgb.inc: tools/gen_cgb.py build/consts.inc
 	python3 tools/gen_cgb.py build
 
+# fsub2's road: the renderer's tables and the extra lines of the picture (render.asm)
+build/render.inc: tools/gen_render.py tools/gen_gfx.py build/consts.inc
+	python3 tools/gen_render.py build
+
 # the driving: F-Zero's, scaled to fsub (see tools/FZERO_DYNAMICS.md)
 build/physics.inc: tools/gen_physics.py
 	@mkdir -p build
@@ -39,7 +43,7 @@ build/port.asm: music/port.uge tools/uge.py
 	@mkdir -p build
 	python3 tools/uge.py $< $@ --name port_song --bank 9
 
-build/fzero.o: fzero.asm build/consts.inc build/cgb.inc build/physics.inc build/tracks.bin $(wildcard include/*)
+build/fzero.o: fzero.asm render.asm build/consts.inc build/cgb.inc build/render.inc build/physics.inc build/tracks.bin $(wildcard include/*)
 	rgbasm -I include -o $@ fzero.asm
 
 build/%.o: build/%.asm
