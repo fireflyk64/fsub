@@ -24,6 +24,11 @@ build/physics.inc: tools/gen_physics.py
 	@mkdir -p build
 	python3 tools/gen_physics.py $@
 
+# the course map at the top of the screen: each track's shape, squashed
+build/minimap.bin: tools/gen_minimap.py tools/gen_tracks.py tools/gen_gfx.py
+	@mkdir -p build
+	python3 tools/gen_minimap.py $@
+
 # the tracks themselves
 build/tracks.bin: tools/gen_tracks.py fzero.asm
 	@mkdir -p build
@@ -43,7 +48,7 @@ build/port.asm: music/port.uge tools/uge.py
 	@mkdir -p build
 	python3 tools/uge.py $< $@ --name port_song --bank 9
 
-build/fzero.o: fzero.asm render.asm build/consts.inc build/cgb.inc build/render.inc build/physics.inc build/tracks.bin $(wildcard include/*)
+build/fzero.o: fzero.asm render.asm build/consts.inc build/cgb.inc build/render.inc build/physics.inc build/tracks.bin build/minimap.bin $(wildcard include/*)
 	rgbasm -I include -o $@ fzero.asm
 
 build/%.o: build/%.asm

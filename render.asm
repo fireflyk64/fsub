@@ -21,7 +21,7 @@
 ; pixels, y 8.8 lines.
 
 DEF RENDER_BANK EQU 11
-DEF R_TOP       EQU HORIZON         ; ground lines on screen
+DEF R_TOP       EQU SKY_END         ; ground lines on screen (above: the far city)
 DEF R_BOTTOM    EQU HUD_LINE - 1
 DEF SPAN_L      EQU $CC             ; per line (index = line): the span's left x, 0..160
 DEF SPAN_R      EQU $CD             ; ...its right x
@@ -673,8 +673,8 @@ ProjectOnRoad:
     dec h
     jr nz, .dShift
 .dDone
-    or a
-    jp z, .hidden
+    cp SKY_END - HORIZON + 1    ; (on ground the far city stands in front of: hidden)
+    jp c, .hidden
     cp VISIBLE_D + 1
     jp nc, .hidden
     ld [wPOT], a                ; (d)
@@ -3451,7 +3451,7 @@ Finalize:
     jr .put
 .none                           ; no road: the picture's line for its depth, past the verge
     ld a, c
-    sub R_TOP
+    sub HORIZON                 ; (ROffLine: from d = 1)
     ld l, a
     ld h, HIGH(ROffLine)
     ld a, [hl]

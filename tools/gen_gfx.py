@@ -19,15 +19,20 @@ import os
 import sys
 
 W = 256                 # tilemap width in pixels
-HORIZON = 40            # first ground line; lines 0..39 are sky
+HORIZON = 40            # the ground's horizon: ground d = 1 is this line
 GROUND = 104            # ground lines the perspective is built for, d = 1 (horizon) .. 104
 VISIBLE = 96            # ...of which the last 8 are behind the status bar
 HUD_LINE = HORIZON + VISIBLE    # first line of the status bar (a window over the picture)
-SKY_STATIC = 32         # sky lines 0..31 share one palette and scroll: no HBlank work there
+MAP_LINES = 16          # lines 0..15: the course map (its last line blank: see fzero.asm StatISR)
+SKY_END = 48            # first ground line on screen.  Lines 40..47 are the far city, standing
+                        # on the ground's furthest lines (d 1..8: further than the road is walked)
+SKY_STATIC = SKY_END    # no line work above the ground: each sky tile row has its own palette
+MAP_TILE = 52           # the course map's 40 tiles, VRAM bank 1 (after the recoloured objects)
+BAND_TILE = MAP_TILE + 40   # the far city's row, up to 32 tiles, VRAM bank 1
 CX = 128                # vanishing point, map pixel
 DEPTH = 16640.0         # z(d) = DEPTH / d, in world units (1 unit = 1 pixel on the bottom line)
 VIEW_X = 48             # SCX when the road is straight: shows map x 48..207
-STAR_ROWS = 16          # top lines hold only stars (and scroll at half rate)
+STAR_ROWS = 16          # the skyline's buildings stand no taller than up to here
 MAX_BEND = 80           # pixels the horizon end of the road can slide either way; past 48
                         # the far rows wrap round the 256-pixel map, which only shows as
                         # one more street in the distant city
@@ -315,15 +320,149 @@ SKYLINES = {
 }
 
 
+def band_future():
+    """The far city of the future: blocks standing shoulder to shoulder, strips of light."""
+    rows = [[0] * W for _ in range(8)]
+    x = i = 0
+    while x < W:
+        w = min((6, 8, 10, 12, 16, 9, 7, 14)[hash8(i * 7 + 3) % 8], W - x)
+        h = 3 + hash8(i * 11 + 1) % 6               # 3..8 tall
+        style = hash8(i * 5 + 9) % 3
+        top = 8 - h
+        for r in range(top, 8):
+            for lx in range(w):
+                c = 1
+                if style == 0 and (r - top) % 2 == 1 and lx % 2 == 1 and 0 < lx < w - 1:
+                    c = 2 if hash8(x + lx + r * 41 + i) % 4 else 1          # lit windows
+                elif style == 1 and r - top in (1, 4) and 0 < lx < w - 1:
+                    c = 2                                                   # strips of light
+                elif style == 2 and r > top and lx % 3 != 1:
+                    c = 3                                                   # glass
+                rows[r][x + lx] = c
+        if h < 7 and w > 5 and hash8(i * 3 + 1) % 2:  # a mast with a light on it
+            mx = x + w // 2
+            rows[top - 1][mx] = 1
+            if top >= 2:
+                rows[top - 2][mx] = 2
+        x += w
+        i += 1
+    for x in range(W):                              # street lights along the bottom
+        rows[7][x] = 2 if x % 6 == 2 else (3 if rows[7][x] == 0 else rows[7][x])
+    return rows
+
+
+def band_oldtown():
+    """The old port: houses with pitched roofs and a few lit windows, church towers, cranes."""
+    rows = [[0] * W for _ in range(8)]
+    x = i = 0
+    while x < W:
+        kind = hash8(i * 13 + 7) % 10
+        if kind == 0 and x + 5 <= W:                # a church tower
+            for r in range(0, 8):
+                for lx in range(4):
+                    rows[r][x + lx] = 1
+            rows[0][x] = rows[0][x + 3] = 0
+            rows[2][x + 1] = 2
+            x += 5
+        elif kind == 1 and x + 9 <= W:              # a harbour crane
+            for r in range(1, 8):
+                rows[r][x + 2] = 1
+            for lx in range(9):
+                rows[1][x + lx] = 1
+            rows[2][x + 8] = 1
+            rows[7][x + 1] = rows[7][x + 3] = 1
+            x += 9
+        else:                                       # a house
+            w = min((5, 7, 9, 7)[hash8(i * 17 + 5) % 4], W - x)
+            body = 3 + hash8(i * 19 + 2) % 2
+            c = (w - 1) / 2.0
+            for r in range(8):
+                hb = 7 - r
+                for lx in range(w):
+                    if hb < body:
+                        v = 1
+                        if hb in (1, 2) and lx in (1, w - 2) and hash8(x + lx * 3 + hb + i) % 3:
+                            v = 2
+                        rows[r][x + lx] = v
+                    elif abs(lx - c) <= (w / 2.0) - (hb - body + 1):
+                        rows[r][x + lx] = 1
+            x += w
+        i += 1
+    for x in range(W):                              # the quay
+        rows[7][x] = 3 if rows[7][x] == 0 or x % 4 == 0 else rows[7][x]
+    return rows
+
+
+def band_ocean():
+    """Open sea to the horizon: ripples longer and closer together nearer, glints, two ships."""
+    rows = [[3] * W for _ in range(8)]
+    for r in range(8):
+        dash = 1 + r // 2
+        for x in range(W):
+            h = hash8(x * 7 + r * 131)
+            if r == 0:
+                rows[r][x] = 0 if h % 3 else 3                  # haze along the horizon
+            elif h % (9 - r) == 0:
+                for k in range(dash):
+                    rows[r][(x + k) % W] = 0
+            elif h % 97 == 1:
+                rows[r][x] = 2                                  # glints
+    for sx in (40, 170):                                        # ships
+        for lx in range(7):
+            rows[1][sx + lx] = 1
+        rows[0][sx + 2] = rows[0][sx + 3] = 1
+        rows[0][sx + 5] = 2
+    return rows
+
+
+def band_plains():
+    """Far fields: a line of trees, then strips of field divided by hedges, a farm or two."""
+    rows = [[0] * W for _ in range(8)]
+    x = i = 0
+    while x < W:                                    # the tree line: clumps and gaps
+        w = 3 + hash8(i * 5 + 1) % 7
+        h = 1 + hash8(i * 7 + 2) % 3
+        gap = hash8(i * 3 + 4) % 3 == 0
+        for lx in range(min(w, W - x)):
+            for r in range(3 - (0 if gap else h), 3):
+                edge = lx in (0, w - 1) and r == 3 - h
+                rows[r][x + lx] = 0 if gap or edge else 3
+        x += w
+        i += 1
+    bounds = sorted({hash8(k * 23 + 9) for k in range(10)})
+    for r in range(3, 8):
+        for x in range(W):
+            plot = sum(1 for b in bounds if b <= x)
+            if x in bounds and r > 3:
+                rows[r][x] = 1                                  # hedges between plots
+            elif r == 3:
+                rows[r][x] = 3
+            else:
+                rows[r][x] = 2 if (plot + r // 3) % 2 else (3 if (x + r) % 2 else 2)
+    for fx in (60, 196):                                        # farms
+        for r in range(1, 4):
+            for lx in range(5):
+                rows[r][fx + lx] = 1
+        rows[0][fx + 1] = rows[0][fx + 2] = rows[0][fx + 3] = 1
+        rows[2][fx + 2] = 2
+    return rows
+
+
+BAND_ART = {"future": band_future, "oldtown": band_oldtown, "ocean": band_ocean,
+            "plains": band_plains}
+
+# The sky's tile rows and the palette each has (fzero.asm VBlankISR sets them, from the line
+# buffer's lines 0..3): the course map (palette 1), rows 2-3 (0), row 4 with the glow low down
+# (2), and the far city's row (3).  Sky colour numbers: 0 sky, 1 building, 2 lights, 3 stars
+# and rim light.  In row 4 the sky's pixels are drawn in whichever colour has the shade the
+# glow has on that line; the far city's row is its own art, coloured by ROW_PALS.
+GLOW = {"night": {32: 3, 33: 3, 34: 0, 35: 0, 36: 0, 37: 0, 38: 2, 39: 2},
+        "day": {32: 0, 33: 0, 34: 2, 35: 0, 36: 2, 37: 2, 38: 2, 39: 2}}
+
+
 def sky_pixels(skyline):
-    px = [[0] * W for _ in range(HORIZON)]
-    # Stars: three one-pixel patterns reused all over the upper sky (cheap in tiles).
-    spots = ((2, 1), (6, 3), (3, 4))
-    for i in range(40):
-        tx, ty, kind = hash8(i * 13 + 5) % 32, hash8(i * 29 + 1) % 2, i % 3
-        ox, oy = spots[kind]
-        if not any(px[ty * 8 + r][tx * 8 + c] for r in range(8) for c in range(8)):
-            px[ty * 8 + oy][tx * 8 + ox] = 3
+    """Lines 0..SKY_END-1 of a skyline's picture (lines 0..15, the course map's, are blank)."""
+    px = [[0] * W for _ in range(SKY_END)]
     x = 0
     stamps = SKYLINES[skyline]
     assert sum(w for w, _ in stamps) == W
@@ -337,29 +476,34 @@ def sky_pixels(skyline):
                     c = 3                         # lit left edge
                 px[HORIZON - 1 - hb][x + lx] = c
         x += w
+    # Stars: three one-pixel patterns reused all over the sky the buildings leave (cheap in tiles).
+    spots = ((2, 1), (6, 3), (3, 4))
+    for i in range(40):
+        tx, ty, kind = hash8(i * 13 + 5) % 32, MAP_LINES // 8 + hash8(i * 29 + 1) % 2, i % 3
+        ox, oy = spots[kind]
+        if not any(px[ty * 8 + r][tx * 8 + c] for r in range(8) for c in range(8)):
+            px[ty * 8 + oy][tx * 8 + ox] = 3
+    glow = GLOW.get(SKY_MOOD[skyline])
+    if glow:
+        for y, c in glow.items():
+            px[y] = [c if v == 0 else v for v in px[y]]
+    px[HORIZON:SKY_END] = BAND_ART[skyline]()
     return px
 
 
 SKY_MOOD = {"future": "night", "oldtown": "night", "ocean": "day", "plains": "bright"}
+ROW_PALS = {"night": (bgp(2, 3, 0, 0), bgp(1, 3, 0, 2), bgp(0, 3, 1, 2)),
+            "day": (bgp(1, 3, 0, 2),) * 3,
+            "bright": (bgp(0, 3, 1, 2),) * 3}
+MAP_BGP = bgp(3, 2, 1, 0)       # the course map: black, the course dark grey, rivals light grey,
+                                # you white
 
 
 def sky_bgp(mood="night"):
-    """BGP for lines 0..39.  Lines 0..SKY_STATIC are one palette; below that the sky changes
-    toward the horizon.  night: dark sky, black shapes, white lights and stars, a glow low
-    down.  day: light grey sky going white.  bright: white sky."""
-    out = []
-    for y in range(HORIZON):
-        if mood == "day":
-            sky = 1 if y <= SKY_STATIC or (y < 37 and y % 2) else 0
-            out.append(bgp(sky, 3, 0, 2))
-        elif mood == "bright":
-            out.append(bgp(0, 3, 1, 2))
-        elif y <= SKY_STATIC:
-            out.append(bgp(2, 3, 0, 0))
-        else:
-            sky = 2 if y < 35 and y % 2 else (1 if y < 38 else 0)
-            out.append(bgp(sky, 3, 0, 2))
-    return out
+    """BGP for the sky rows: rows 2-3, row 4 (the glow) and row 5 (the far city).  night: dark
+    sky, black shapes, white lights and stars, a glow low down.  day: light grey sky going
+    white.  bright: white sky."""
+    return list(ROW_PALS[mood])
 
 
 # ----------------------------------------------------------------------------------------
@@ -710,9 +854,11 @@ def field_pal_tables():
     return tabs
 
 
-def sky_flash():
-    """Two brighter skies for the flash when a boost fires: white, then light grey."""
-    return [bgp(0, 3, 1, 2)] * HORIZON + [bgp(1, 3, 0, 2)] * HORIZON
+def sky_flash(mood):
+    """Two brighter skies for the flash when a boost fires: white, then light grey.  In the glow
+    everything but the buildings goes; in the far city, its sky."""
+    band = ROW_PALS[mood][2] & ~3
+    return [bgp(0, 3, 1, 2), bgp(0, 3, 0, 0), band] + [bgp(1, 3, 0, 2), bgp(1, 3, 1, 1), band | 1]
 
 
 def darker(v, n):
@@ -825,14 +971,14 @@ def hud_glyph(name):
     return bytes(data)
 
 
-def cut_tiles(pixels, ty0, ty1, bends):
+def cut_tiles(pixels, ty0, ty1, bends, sky=False):
     """Tile rows ty0..ty1-1 of a picture -> tile data per map slot (None = never on screen)."""
     slots = []
     for ty in range(ty0, ty1):
         for tx in range(32):
-            need = False
+            need = sky
             for y in range(ty * 8, ty * 8 + 8):
-                if y < HORIZON:
+                if need or y < HORIZON:
                     need = True
                     break
                 if y >= HUD_LINE:                 # behind the status bar
@@ -906,8 +1052,14 @@ def build():
            for name, t in glyphs.items()}
 
     skies = {}
+    map_rows = MAP_LINES // 8
+    map_ids = [MAP_TILE + r * 20 + c % 20 for r in range(map_rows) for c in range(32)]
     for name in SKYLINE_NAMES:
-        slots = cut_tiles(sky_pixels(name), 0, SKY_ROWS, bends)
+        px = sky_pixels(name)
+        slots = cut_tiles(px[MAP_LINES:], map_rows, SKY_ROWS, bends)
+        band = cut_tiles(px[HORIZON:], SKY_ROWS, SKY_END // 8, bends, sky=True)
+        band_tiles = sorted(set(band))
+        assert len(band_tiles) <= 32, f"{name}: far city has {len(band_tiles)} tiles"
         reach = set(blk8000) | set(blk8800)
         new = sorted(set(slots) - reach)
         merged = 0
@@ -929,8 +1081,10 @@ def build():
         if len(new) > len(sky_slots):
             sys.exit(f"skyline {name}: {len(new)} tiles, only {len(sky_slots)} slots")
         ids = {t: sky_slots[i] for i, t in enumerate(new)}
-        skies[name] = (new, [ids[t] if t in ids else top_id(t) for t in slots])
-        print(f"gen_gfx: skyline {name}: {len(new)} tiles")
+        skymap = map_ids + [ids[t] if t in ids else top_id(t) for t in slots] + \
+            [BAND_TILE + band_tiles.index(t) for t in band]
+        skies[name] = (new, skymap, band_tiles)
+        print(f"gen_gfx: skyline {name}: {len(new)} tiles, far city {len(band_tiles)}")
     return {"bends": bends, "blocks": (blk8000, blk9000, blk8800), "tilemap": tilemap,
             "hud": hud, "sky_slots": sky_slots, "skies": skies}
 
@@ -949,6 +1103,7 @@ RESULT_ROW, RESULT_COL, RESULT_W, RESULT_H = 10, 12, 8, 4      # tile rows 10-13
 RESULT_BAR = 0
 RESULT_TEXTS = ["1ST", "2ND", "3RD", "4TH", "5TH", "6TH", "7TH", "8TH", "OUT"]
 SCRN0, SCRN1 = 0x9800, 0x9C00
+HUD_MAP = SCRN0                 # the status bar: the window's row 0 (the sky has $9C00)
 RESULT_MARGIN = 1                                              # pixels clear at the near edge
 FONT4 = {     # 4x5, chunky: the letters are only 30-odd lines tall and 60 pixels across
     "1": ".##. ###. .##. .##. ####", "2": "###. ...# .##. #... ####", "3": "###. ...# .##. ...# ###.",
@@ -1024,14 +1179,14 @@ def result_scripts(art):
             use_shared[t] = use_shared.get(t, 0) + 1
         elif i in lower_rows:
             use_low[t] = use_low.get(t, 0) + 1
-    for _, skymap in art["skies"].values():
+    for _, skymap, _band in art["skies"].values():
         for t in skymap:
             if t >= 128:
                 use_shared[t] = use_shared.get(t, 0) + 1
     # Borrowed first: shared sky slots no skyline (nor the menu's lettering) ever fills, so
     # nothing on screen uses them; then, if those run out, the status bar's tiles (the bar
     # blank meanwhile).
-    used_sky = max([len(new) for new, _ in art["skies"].values()] + [len(MENU_CHARS)])
+    used_sky = max([len(new) for new, _, _band in art["skies"].values()] + [len(MENU_CHARS)])
     idle_sky = [t for t in art["sky_slots"][used_sky:] if t >= 128]
     bar = [hud[n] for n in HUD_ORDER if n != "BLANK"]
     assert all(t < 128 and t not in use_low for t in bar), "a status bar tile is ground too"
@@ -1076,12 +1231,12 @@ def result_scripts(art):
                 borrowed.append(record(vram(s_), new))
         out = b"".join(borrowed)
         if set(bar) & set(spare) - set(free):          # (the bar's tiles borrowed: blank it first)
-            out = record(SCRN1, [hud["BLANK"]] * 20) + out
+            out = record(HUD_MAP, [hud["BLANK"]] * 20) + out
         for r in range(RESULT_H):
             out += record(SCRN0 + (RESULT_ROW + r) * 32 + RESULT_COL, ids[r * RESULT_W:(r + 1) * RESULT_W])
         scripts.append(out + b"".join(in_place) + bytes((0, 0, 0)))
     global RESULT_BAR
-    RESULT_BAR = int(any(sc[:2] == bytes((SCRN1 & 255, SCRN1 >> 8)) for sc in scripts))
+    RESULT_BAR = int(any(sc[:2] == bytes((HUD_MAP & 255, HUD_MAP >> 8)) for sc in scripts))
     table, at = bytearray(), 2 * len(scripts)
     for sc in scripts:
         table += bytes((at & 255, at >> 8))
@@ -1104,12 +1259,13 @@ def main():
     put("map.bin", art["tilemap"])                # tile rows 5..17: the ground
     put("result.bin", result_scripts(art))        # the places painted on the road (Finale)
     for name in SKYLINE_NAMES:
-        tiles, skymap = art["skies"][name]
+        tiles, skymap, band = art["skies"][name]
         lo, hi = slot_blobs(tiles, sky_slots)
         put(f"sky_{name}_8000.bin", lo)
         put(f"sky_{name}_8800.bin", hi)
         put(f"sky_{name}_map.bin", skymap)
-        put(f"sky_{name}_bgp.bin", with_fades(sky_bgp(SKY_MOOD[name])) + sky_flash())
+        put(f"sky_{name}_bgp.bin", with_fades(sky_bgp(SKY_MOOD[name])) + sky_flash(SKY_MOOD[name]))
+        put(f"sky_{name}_band.bin", b"".join(band) + bytes(16 * (32 - len(band))))
     lo, hi = slot_blobs([menu_glyph(c) for c in MENU_CHARS], sky_slots)
     put("font_8000.bin", lo)
     put("font_8800.bin", hi)
@@ -1132,6 +1288,10 @@ def main():
         f.write(f"DEF HORIZON EQU {HORIZON}\nDEF GROUND_LINES EQU {GROUND}\n")
         f.write(f"DEF VISIBLE_D EQU {VISIBLE}\nDEF HUD_LINE EQU {HUD_LINE}\n")
         f.write(f"DEF SKY_STATIC EQU {SKY_STATIC}\nDEF HUD_BGP EQU {HUD_BGP}\n")
+        f.write(f"DEF SKY_END EQU {SKY_END}\nDEF MAP_LINES EQU {MAP_LINES}\n")
+        f.write(f"DEF MAP_TILE EQU {MAP_TILE}\nDEF BAND_TILE EQU {BAND_TILE}\nDEF MAP_BGP EQU {MAP_BGP}\n")
+        f.write(f"DEF SKY_PALS EQU 3   ; sky palettes a table has: rows 2-3, the glow, the far city\n")
+        f.write("MACRO MAP_FADES\n    db " + ", ".join(str(darker(MAP_BGP, n)) for n in range(3)) + ", $FF\nENDM\n")
         f.write(f"DEF BEND_LEVELS EQU {LEVELS}\nDEF VIEW_X EQU {VIEW_X}\n")
         f.write(f"DEF SPLIT_LINE EQU {SPLIT_ROW * 8}\nDEF CAR_TILE EQU {128 - OBJ_RESERVE}\n")
         f.write(f"DEF SHEAR_MAX EQU {SHEAR_MAX}\nDEF ROAD_HALF EQU {ROAD}\n")
@@ -1158,9 +1318,11 @@ def main():
         phase = row_phase()
         f.write("MACRO FILL_ALL_BANDS\n")
         for k, (lo, hi, name, coarse) in enumerate(BANDS):
+            if hi < SKY_END - HORIZON + 1:
+                continue                          # (behind the far city)
             f.write("    LINK_PUMP\n")
             f.write(f"    FILL_BAND {k}, {1 if coarse else 0}\n")
-            for d in range(lo, min(hi, VISIBLE) + 1):
+            for d in range(max(lo, SKY_END - HORIZON + 1), min(hi, VISIBLE) + 1):
                 f.write(f"    FILL_LINE {phase[HORIZON + d - 1]}\n")
         f.write("ENDM\n")
         f.write("MACRO BAND_TABLES  ; \\1 = prefix of a scenery's palette tables, far band first\n    db "

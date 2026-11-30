@@ -84,9 +84,10 @@ DEF FINISH_BRAKE EQU $0020      ; past the flag the camera comes to a stop (a se
 DEF NUM_TRACKS  EQU 4
 DEF SKY_FONT    EQU 4           ; the menu's lettering, loaded where a skyline goes
 DEF MENU_LCDC   EQU LCDCF_ON | LCDCF_BGON | LCDCF_BG8000 | LCDCF_BG9C00
-DEF LCDC_COMMON EQU LCDCF_ON | LCDCF_BGON | LCDCF_OBJON | LCDCF_OBJ16 | LCDCF_BG9800 | LCDCF_WINON | LCDCF_WIN9C00
-DEF LCDC_UPPER  EQU LCDC_COMMON | LCDCF_BG8000
-DEF LCDC_LOWER  EQU LCDC_COMMON | LCDCF_BG8800
+DEF LCDC_COMMON EQU LCDCF_ON | LCDCF_BGON | LCDCF_OBJON | LCDCF_OBJ16 | LCDCF_WINON | LCDCF_WIN9800
+DEF LCDC_UPPER  EQU LCDC_COMMON | LCDCF_BG8000 | LCDCF_BG9C00  ; the course map and the sky
+DEF LCDC_LOWER  EQU LCDC_COMMON | LCDCF_BG8800 | LCDCF_BG9800  ; the ground
+DEF HUD_MAP     EQU _SCRN0      ; the status bar: the window's row 0 (the sky is the other map)
 DEF SPEED_MAX   EQU $08
 DEF CAR_X       EQU 72          ; screen position when centred
 DEF CAR_Y       EQU 118
@@ -209,21 +210,24 @@ SECTION "vblank vector", ROM0[$40]
     jp VBlankISR
 
 ; HBlank of line LY: load the registers for line LY+1.  This is the most expensive thing in
-; the program (it runs once a scanline), so:
-;  - It does not run at all for the top of the sky.  VBlank arms only the LY=LYC interrupt,
-;    for line SKY_STATIC-1; lines above that all use what VBlank loaded for line 0.  That
-;    first call then switches the interrupt over to HBlank for the rest of the frame.
-;  - The two once-a-frame jobs (that switch, and changing tile block at the horizon: the sky is
-;    drawn from the $8000 block, the ground from the $8800 one) are found with one mask test:
-;    lines 32 and 40 have three low zero bits (as do a few more, which do nothing).  At the
-;    status bar (line 136, likewise) it switches back: its 8 lines share one palette.
+; the program (it runs once a scanline), so it runs only for the ground:
+;  - Above it there is no line work at all.  The course map (lines 0..15, BG palette 1) and the
+;    sky (lines 16..47) are tiles of the second map, each tile row in a palette of its own that
+;    VBlank sets.  One LY=LYC call at line 15 turns the sky with the car (SCX: the map stays put;
+;    its last line is blank, so it does not matter that the change lands on it), and one at
+;    line 47 waits for that line's HBlank, loads line 48 and switches the interrupt over to
+;    HBlank for the rest of the frame.
+;  - Those, the switch to the ground (the first map, tiles from the $8800 block) at line 48,
+;    and the status bar at line 136 are found with one mask test: those lines have three low
+;    zero bits (as do a few more, which do nothing).  At the status bar it switches back to
+;    LY=LYC: its 8 lines share one palette.
 ; A Game Boy Color has no BGP: the line's BGP value picks its four colours from wPalPages,
 ; and they are written into BG palette 0.  Everything must land before the next line is
 ; drawn (palette RAM shuts while a line is drawn), and on a line crowded with sprites the
 ; HBlank is short, so the order is: SCX, SCY, the two colours that change line to line (2 and
 ; 3), then 0 and 1, which almost never do (if they miss, the line keeps the last line's).
 ; It is placed right at the vector (and runs on through the unused vectors after it).
-    ASSERT SKY_STATIC == 32 && HORIZON == 40 && HUD_LINE == 136
+    ASSERT SKY_STATIC == SKY_END && SKY_END == 48 && MAP_LINES == 16 && HUD_LINE == 136
 SECTION "stat vector", ROM0[$48]
 StatISR:
     push af
@@ -303,23 +307,33 @@ StatISR:
     reti
 .event
     ld a, l
-    cp HORIZON
-    jr z, .split
-    cp SKY_STATIC
-    jr z, .hblank
+    cp SKY_END
+    jr z, .ground
     cp HUD_LINE
+    jr z, .hud
+    cp MAP_LINES
     jr nz, .regs
+    ldh a, [hFront]             ; LY=LYC, line 15: from the next line the sky, which turns
+    ld h, a
+    inc h
+    ld a, [hl]                  ; (line 16's SCX)
+    ldh [rSCX], a
+    ld a, SKY_END - 1
+    ldh [rLYC], a
+    jr .same
+.hud
     ld a, STATF_LYC             ; the status bar's lines are all alike: this one's, then none
     ldh [rSTAT], a              ; till next frame
-    jr .regs
-.hblank
-    ld a, STATF_MODE00          ; first call of the frame (from LY=LYC): from here on, HBlank
-    ldh [rSTAT], a
-    jr .regs
-.split                          ; the ground takes its tiles from the $8800 block
-    ld a, LCDC_LOWER
+    jp .regs
+.ground                         ; LY=LYC, the start of line 47 (the far city's last): wait for
+    ldh a, [rSTAT]              ; its HBlank, and load line 48 from here.  (Asking for HBlank
+    and STATF_LCD               ; interrupts while the line is drawn does not give this line's:
+    jr nz, .ground              ; the first would be line 48's, too late.)
+    ld a, STATF_MODE00          ; from here on, HBlank (asked for in HBlank: the next line's is
+    ldh [rSTAT], a              ; the first)
+    ld a, LCDC_LOWER            ; the ground: the first map, tiles from the $8800 block
     ldh [rLCDC], a
-    jr .regs
+    jp .regs
 
 SECTION "header", ROM0[$100]
     jp EntryPoint
@@ -387,7 +401,7 @@ ENDC
     push bc
     push de
     ld hl, wHud                 ; and the status bar, if it changed
-    ld de, _SCRN1
+    ld de, HUD_MAP
     ld b, 20
 .hud
     ld a, [hl+]
@@ -423,25 +437,50 @@ ENDC
     ldh a, [hObjPalDirty]       ; sprite palettes changed (a fade, a new race)?
     or a
     call nz, CopyObjPalettes
+    push bc
+    push de
+    ld a, [wMapJob + 1]         ; a pixel of the course map to change (UpdateMap)?
+    or a
+    call nz, MapPixel
+    xor a                       ; line 0 has no HBlank before it.  The course map does not
+    ldh [rSCX], a               ; turn (the sky does, from line 16: StatISR)
     ldh a, [hFront]
+    ld d, a
+    ld e, 0                     ; de = the BGP page: its lines 0..3 are the palettes above the
+    inc a                       ; ground (BuildLines)
+    inc a
     ld h, a
-    ld l, 0
-    inc h                       ; line 0 has no HBlank before it
-    ld a, [hl]
-    ldh [rSCX], a
-    inc h
+    ld l, e
     ld a, [hl]
     ldh [rSCY], a
-    dec h
-    dec h
-    ld a, [hl]
-    ldh [hLastBgp], a           ; (the line interrupt writes only what changes from it)
-    call SetBgPalette0
+    ld a, [de]                  ; line 0: the course map's, BG palette 1
+    ld hl, wSkyPals
+    ld b, 1 * 8
+    call SkyPalette
+    inc e
+    ld a, [de]                  ; line 1: the sky's (rows 2-3), palette 0.  The line interrupt
+    ldh [hLastBgp], a           ; writes only what changes from it
+    ld b, 0
+    call SetBgPaletteN
+    inc e
+    ld a, [de]                  ; line 2: the glow (row 4), palette 2
+    ld hl, wSkyPals + 1
+    ld b, 2 * 8
+    call SkyPalette
+    inc e
+    ld a, [de]                  ; line 3: the far city (row 5), palette 3
+    ld hl, wSkyPals + 2
+    ld b, 3 * 8
+    call SkyPalette
+    pop de
+    pop bc
     ld a, LCDC_UPPER
     ldh [rLCDC], a
-    ld a, STATF_LYC             ; no HBlank interrupts until the sky's last few lines.
-    ldh [rSTAT], a              ; (If this write raises a stray one on a DMG, it finds copies
-    ld a, 1                     ; of line 0's values in the buffer entries past the screen.)
+    ld a, MAP_LINES - 1         ; no line interrupts until the end of the course map
+    ldh [rLYC], a
+    ld a, STATF_LYC
+    ldh [rSTAT], a
+    ld a, 1
     ldh [hVBlank], a
     pop af
     ldh [rSVBK], a
@@ -572,7 +611,7 @@ EntryPoint:
     ldh [rWY], a
     ld a, 7
     ldh [rWX], a
-    ld a, SKY_STATIC - 1
+    ld a, MAP_LINES - 1
     ldh [rLYC], a
     ; fall through into the menu (the screen is still off)
 
@@ -606,6 +645,16 @@ Menu:
     call SetBgPalette0
     ld a, SKY_FONT
     call LoadSky
+    ld a, 1                     ; (a race left the sky's palettes and bank in the map's
+    ldh [rVBK], a               ; attributes)
+    ld hl, _SCRN1
+    ld b, SKY_END / 8 * 32
+    xor a
+.plain
+    ld [hl+], a
+    dec b
+    jr nz, .plain
+    ldh [rVBK], a
     ld hl, _SCRN1
     ld bc, 32 * 18
 .clear
@@ -830,7 +879,7 @@ StartRace:
     ldh [hGen], a
     call LoadCar
     call LoadTrackData
-    ld hl, _SCRN1               ; a clean status bar
+    ld hl, HUD_MAP              ; a clean status bar
     ld b, 32
     ld a, HUD_BLANK
 .clearHud
@@ -939,7 +988,76 @@ LoadTrackData:
     ld a, 3
     ldh [hSkyStale], a
     ld a, [wTrkSkyline]
+    call LoadSky
     ; fall through
+
+; The course map (gen_minimap.py) and the far city's row of tiles, into VRAM bank 1, and each
+; of the sky's tile rows' palette.  No dots on the map yet.  The screen must be off.
+LoadCourseMap:
+    ld a, 1
+    ldh [rVBK], a
+    ld a, BANK(SkyBands)
+    ld [rROMB0], a
+    ld a, [wTrkSkyline]
+    add a                       ; 512 bytes each
+    add HIGH(SkyBands)
+    ld d, a
+    ld e, 0
+    ld hl, _VRAM8000 + BAND_TILE * 16
+    ld bc, 32 * 16
+    call Copy
+    ld a, BANK(CourseMaps)
+    ld [rROMB0], a
+    ldh a, [hTrackNo]
+    ld b, a
+    add a
+    add b
+    add a                       ; 6 pages each
+    add HIGH(CourseMaps)
+    ld [wMapPage], a
+    add 3
+    ld d, a
+    ld e, 0
+    ld hl, _VRAM8000 + MAP_TILE * 16
+    ld bc, 40 * 16
+    call Copy
+    ld hl, _SCRN1
+    ld de, SkyRowAttrs
+    ld c, SKY_END / 8
+.attrRow
+    ld a, [de]
+    inc de
+    ld b, 32
+.attr
+    ld [hl+], a
+    dec b
+    jr nz, .attr
+    dec c
+    jr nz, .attrRow
+    xor a
+    ldh [rVBK], a
+    ld hl, wMapOn
+    ld b, 8
+.off
+    ld [hl+], a
+    dec b
+    jr nz, .off
+    ld [wMapBeforeOn], a
+    ld [wMapJob + 1], a
+    ld a, 15
+    ld [wMapStep], a
+    ld a, MAP_BGP ^ $FF         ; (so that VBlank sets each palette the first time)
+    ld [wSkyPals], a
+    ld a, [wSkyBgp + 1]
+    cpl
+    ld [wSkyPals + 1], a
+    ld a, [wSkyBgp + 2]
+    cpl
+    ld [wSkyPals + 2], a
+    ret
+
+SkyRowAttrs:                    ; palette (and VRAM bank 1: OAMF_BANK1) of each sky tile row
+    db 1 | OAMF_BANK1, 1 | OAMF_BANK1, 0, 0, 2, 3 | OAMF_BANK1
 
 ; Load skyline a (or the menu's lettering) into the sky's tile slots, with its part of the
 ; tilemap and its sky palettes if it has them.  The screen must be off.
@@ -958,7 +1076,7 @@ LoadSky:
     call .piece
     ld de, _VRAM8800 + SKY_8800_FIRST * 16
     call .piece
-    ld de, _SCRN0
+    ld de, _SCRN1               ; (the sky's map: the course map's rows, then the sky's)
     call .piece
     ld de, wSkyBgp
 .piece                          ; (source, length) at hl, destination de
@@ -1098,6 +1216,7 @@ ENDC
     ldh [hReady], a
     call DriveSound             ; (after: the car's sounds do not change the picture)
     call UpdateHud              ; (after: the status bar is copied on its own, when it is built)
+    call UpdateMap
     call SongBank
     call hUGE_dosound
     call LinkPump
@@ -1167,24 +1286,32 @@ BuildLines:
     jp .bgpReady
 .lit
     ld d, b
-    ld e, HORIZON
+    ld e, SKY_END
     FILL_ALL_BANDS
     ldh a, [hSkyStale]
     or a
     jp z, .bgpDone
     dec a
     ldh [hSkyStale], a
+    ld h, b                     ; lines 0..3: the palettes above the ground (VBlankISR)
+    ld l, 0
+    ldh a, [hFadeLevel]         ; the course map's: it only fades
+    add LOW(MapFades)
+    ld e, a
+    ld d, HIGH(MapFades)
+    ld a, [de]
+    ld [hl+], a
     ldh a, [hRoof]
     or a
     jr nz, .roofed
-    ld de, wSkyBgp              ; sky fades toward the horizon glow
+    ld de, wSkyBgp              ; the sky's three rows'
     ldh a, [hFadeLevel]         ; (its darker copies follow it too)
     or a
     jr z, .flashing
-    ld de, wSkyBgp + HORIZON
+    ld de, wSkyBgp + SKY_PALS
     dec a
     jr z, .skyTable
-    ld de, wSkyBgp + HORIZON * 2
+    ld de, wSkyBgp + SKY_PALS * 2
     jr .skyTable
 .flashing
     ldh a, [hFlash]             ; a boost has just fired: the sky flashes white, then grey
@@ -1193,34 +1320,30 @@ BuildLines:
     ld de, wSkyFlash
     cp 5
     jr nc, .skyTable
-    ld de, wSkyFlash + HORIZON
+    ld de, wSkyFlash + SKY_PALS
 .skyTable
-    ld h, b
-    ld l, 0
     ld a, [wHitFlash]           ; a hit: the city flashes in negative
     and 2
     jr nz, .skyNegative
-    call CopySky
-    jp .bgpDone
+    REPT SKY_PALS
+        ld a, [de]
+        inc de
+        ld [hl+], a
+    ENDR
+    jr .bgpDone
 .skyNegative
-    ld a, [de]
-    cpl
-    ld [hl+], a
-    inc de
-    ld a, l
-    cp HORIZON
-    jr nz, .skyNegative
-    jp .bgpDone
+    REPT SKY_PALS
+        ld a, [de]
+        cpl
+        inc de
+        ld [hl+], a
+    ENDR
+    jr .bgpDone
 .roofed
-    ld h, b                     ; underground: everything above the road is black
-    ld l, 0
-    ld a, $FF
-.roof
-    ld [hl+], a
-    ld a, l
-    cp HORIZON
-    ld a, $FF
-    jr nz, .roof
+    ld a, $FF                   ; underground: everything above the road is black
+    REPT SKY_PALS
+        ld [hl+], a
+    ENDR
 .bgpDone
     call RoadFeatures           ; finish line, recharge strip, dash and jump plates
 
@@ -1255,18 +1378,14 @@ BuildLines:
         ld [hl+], a
     ENDR
 
-    ; SCX: the sky all turns together.  Only line 0 and the lines from SKY_STATIC are ever
-    ; loaded, so only those are written.
+    ; SCX: the sky all turns together.  StatISR loads it from line 16's (the course map's
+    ; lines are not turned, and below the sky the road's own are loaded).
     inc b
     ld h, b
     ldh a, [hSkyX + 1]
     ld [hl], a                  ; (l is 152 here; harmless)
-    ld l, 0
+    ld l, MAP_LINES
     ld [hl], a
-    ld l, SKY_STATIC
-    REPT HORIZON - SKY_STATIC
-        ld [hl+], a
-    ENDR
     ld l, 144
     REPT 8
         ld [hl+], a
@@ -5150,8 +5269,10 @@ Songs:
 
 ; hl = BGP page of a buffer (SCX and SCY pages follow it)
 InitLines:
+    ld a, MAP_BGP               ; lines 0..3: the palettes above the ground (VBlankISR)
+    ld [hl+], a
     ld de, wSkyBgp
-    ld b, HORIZON
+    ld b, SKY_PALS
 .sky
     ld a, [de]
     ld [hl+], a
@@ -5358,7 +5479,7 @@ Unpaint:
     dec c
     jr nz, .row
     ld hl, wHud                 ; the bar as it was
-    ld de, _SCRN1
+    ld de, HUD_MAP
     ld b, 20
 .hud
     ld a, [hl+]
@@ -6971,16 +7092,146 @@ RankNeeded5:
 
 ; hl = de * a, both signed (|a| small: one add per bit).  Keeps bc.
 PUSHS                           ; (in a section of their own: a small one fits in a gap of ROM0)
-SECTION "sky copy", ROM0
-; The sky's lines' palettes, HORIZON bytes from de to hl: unrolled (BuildLines, when the sky
-; changes: in a boost's flash, in a heavy frame, every cycle counts).
-CopySky:
-    REPT HORIZON
-        ld a, [de]
-        inc de
-        ld [hl+], a
-    ENDR
+SECTION "course map code", ROM0
+; The course map: one car a frame, you then the rivals in turn, so each car's dot is new every
+; 16 frames.  On a car's first frame its dot is drawn where it is now; on its second, the dot
+; it had before goes back to being course (unless that is where it still is).  A dot is one
+; pixel, which VBlank writes (MapPixel).  Leaves CourseMaps' bank in.
+UpdateMap:
+    ld a, [wMapJob + 1]
+    or a
+    ret nz                      ; (the last one not written yet)
+    ld a, [wMapStep]
+    inc a
+    and 15
+    ld [wMapStep], a
+    srl a                       ; a = the car (0 you, 1..7 the rivals); carry: its second frame
+    ld c, a
+    ld b, 0
+    ld hl, wMapAt
+    add hl, bc
+    jr c, .putBack
+    ld a, [hl]                  ; the dot it had becomes the one before
+    ld [wMapBefore], a
+    ld de, wMapOn - wMapAt
+    push hl
+    add hl, de
+    ld a, [hl]
+    ld [wMapBeforeOn], a
+    ld a, c
+    or a
+    jr nz, .rival
+    ldh a, [hPos + 1]           ; you: the car is PLAYER_Z ahead of the camera
+    add LOW(PLAYER_Z)
+    ld e, a
+    ldh a, [hPos + 2]
+    adc HIGH(PLAYER_Z)
+    ld d, a
+    ld c, 3                     ; (white)
+    jr .place
+.rival
+    add a                       ; rival record a - 1: its distance at +1
+    add a
+    add a
+    sub 7
+    ld e, a
+    ld d, HIGH(wRivals)
+    ld a, [de]
+    inc e
+    push af
+    ld a, [de]
+    ld d, a
+    pop af
+    ld e, a
+    ld c, 2                     ; (light grey)
+    ld a, d
+    cp HIGH(HIDDEN)
+    jr nz, .place
+    ld a, e
+    cp LOW(HIDDEN)
+    jr nz, .place
+    ld [hl], 0                  ; not in the race: no dot (the one before is put back)
+    pop hl
     ret
+.place
+    ld [hl], 1                  ; (wMapOn)
+    ld a, e                     ; de / 64: the lap's step it is at
+    rlca
+    rlca
+    and 3
+    ld e, a
+    ld a, d
+    add a
+    add a
+    or e
+    ld e, a
+    pop hl
+    ld [hl], a                  ; (wMapAt)
+    jr StageMapPixel
+.putBack
+    ld a, [wMapBeforeOn]
+    or a
+    ret z
+    ld a, [wMapBefore]
+    ld e, a
+    ld a, [hl]
+    cp e
+    jr nz, .moved
+    ld bc, wMapOn - wMapAt
+    add hl, bc
+    ld a, [hl]
+    or a
+    ret nz                      ; still there
+.moved
+    ld c, 1                     ; (the course's colour)
+    ; fall through
+
+; e = a step of the lap, c = a colour: that pixel of the course map, for VBlank to write.
+StageMapPixel:
+    ld a, BANK(CourseMaps)
+    ld [rROMB0], a
+    ld a, [wMapPage]
+    ld d, a
+    ld a, [de]                  ; its address
+    ld [wMapJob], a
+    inc d
+    ld a, [de]
+    ld h, a
+    inc d
+    ld a, [de]                  ; its bit
+    ld b, a
+    cpl
+    ld [wMapJob + 2], a
+    xor a
+    bit 0, c
+    jr z, .low
+    ld a, b
+.low
+    ld [wMapJob + 3], a
+    xor a
+    bit 1, c
+    jr z, .high
+    ld a, b
+.high
+    ld [wMapJob + 4], a
+    ld a, h
+    ld [wMapJob + 1], a         ; (last: VBlank takes it once this is set)
+    ret
+
+SECTION "course maps", ROMX, ALIGN[8]
+CourseMaps:                     ; gen_minimap.py: per track 6 pages
+    INCBIN "build/minimap.bin"
+
+SECTION "sky bands", ROMX, ALIGN[8]
+SkyBands:                       ; the far city's row of tiles, per skyline (512 bytes each)
+    INCBIN "build/sky_future_band.bin"
+    INCBIN "build/sky_oldtown_band.bin"
+    INCBIN "build/sky_ocean_band.bin"
+    INCBIN "build/sky_plains_band.bin"
+
+SECTION "map fades", ROM0, ALIGN[2]
+MapFades:                       ; the course map's palette at each fade level (3: all black)
+    MAP_FADES
 
 SECTION "quick multiply code", ROM0
 ; At boot: the physics tables into RAM (they are kept in a ROMX bank: ROM0 is full), and the
@@ -7346,6 +7597,17 @@ wObjOam:
     ds OBJ_SPRITES * 4 * OBJ_SLOTS  ; road objects
     ds 160 - 16 - OBJ_SPRITES * 4 * OBJ_SLOTS   ; rivals
 
+SECTION "course map", WRAM0
+wMapAt:     ds 8                ; each car's dot on the course map: the lap's step it is at
+wMapOn:     ds 8                ; ...and whether it is drawn
+wMapBefore: db                  ; the dot the car being done had before
+wMapBeforeOn: db
+wMapStep:   db                  ; 0..15: the car (/ 2) and which of its two frames
+wMapPage:   db                  ; the track's tables in CourseMaps
+wMapJob:    ds 5                ; for VBlank: address (high 0: none), the bit clear, the
+                                ; colour's low and high bit planes
+wSkyPals:   ds 3                ; what BG palettes 1, 2 and 3 were last set to
+
 SECTION "rivals", WRAM0[$C800]
 wRivals: ds NUM_RIVALS * 8
 wOrder:  ds NUM_RIVALS          ; rival numbers, far to near
@@ -7426,8 +7688,8 @@ wPaintCount: db                 ; bytes in wPaintBuf for VBlank to copy (0: none
 wPaintDst:  ds 2                ; ...to where
 wPaintBuf:  ds 32
 wScenePages: ds 21              ; palette table pages: 3 sceneries x 7 distance bands
-wSkyBgp:    ds HORIZON * 3      ; the sky's palettes, and two darker copies
-wSkyFlash:  ds HORIZON * 2      ; two brighter ones for the boost flash
+wSkyBgp:    ds SKY_PALS * 3     ; the sky's palettes (rows 2-3, 4, 5), and two darker copies
+wSkyFlash:  ds SKY_PALS * 2     ; two brighter ones for the boost flash
 
 SECTION "quick multiply", WRAMX[$D000], BANK[1]  ; (a DMG's second 4K of work RAM: always there)
 QsqLo:        ds 512    ; n * n / 4 for n = 0..511, low bytes (InitMaths): MulU8's
@@ -7584,31 +7846,70 @@ SECTION "cgb helpers", ROM0
 ; or the screen off).  Keeps de.
 SetBgPalette0:
     push bc
+    ld b, 0
+    call SetBgPaletteN
+    pop bc
+    ret
+
+; a = a BGP value, b = a BG palette's number * 8: that palette becomes its four colours.
+; Keeps de.
+SetBgPaletteN:
     ld l, a
     ld h, HIGH(wPalPages)
     ld c, LOW(rBCPS)
-    ld a, BCPSF_AUTOINC | 4     ; (the pages hold colours 2, 3, 0, 1)
+    ld a, b
+    or BCPSF_AUTOINC | 4        ; (the pages hold colours 2, 3, 0, 1)
     ldh [c], a
     inc c
-    ld b, 4
-.c23
-    ld a, [hl]
-    ldh [c], a
-    inc h
-    dec b
-    jr nz, .c23
+    REPT 4
+        ld a, [hl]
+        ldh [c], a
+        inc h
+    ENDR
     dec c
-    ld a, BCPSF_AUTOINC
+    ld a, b
+    or BCPSF_AUTOINC
     ldh [c], a
     inc c
-    ld b, 4
-.c01
+    REPT 4
+        ld a, [hl]
+        ldh [c], a
+        inc h
+    ENDR
+    ret
+
+; VBlank: a = the BGP value one of the sky's palettes (b = its number * 8) should have, hl =
+; what it was last set to.  Set it if that has changed.  Keeps de.
+SkyPalette:
+    cp [hl]
+    ret z
+    ld [hl], a
+    jr SetBgPaletteN
+
+; VBlank: one pixel of the course map (wMapJob, UpdateMap staged it).  Keeps de.
+MapPixel:
+    ld h, a
+    ld a, [wMapJob]
+    ld l, a
+    ld a, 1                     ; (its tiles are in VRAM bank 1)
+    ldh [rVBK], a
+    ld a, [wMapJob + 2]         ; the pixel's bit, clear
+    ld b, a
+    ld a, [wMapJob + 3]         ; its colour's low bit
+    ld c, a
     ld a, [hl]
-    ldh [c], a
-    inc h
-    dec b
-    jr nz, .c01
-    pop bc
+    and b
+    or c
+    ld [hl+], a
+    ld a, [wMapJob + 4]         ; ...and high bit
+    ld c, a
+    ld a, [hl]
+    and b
+    or c
+    ld [hl], a
+    xor a
+    ldh [rVBK], a
+    ld [wMapJob + 1], a         ; done
     ret
 
 ; a = an OBP0 value: the player's sprite palette (0) becomes it, from the next VBlank.

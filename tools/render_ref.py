@@ -18,7 +18,7 @@ from gen_render import (AFTER, DT, EXP, LOD1, LOD2, LOG, MAXV, NRM, SIN64, SM, T
                         ZNEAR, FULL_LINE, project)
 
 PLAYER_Z = 175
-TOP, BOTTOM = 40, 135           # ground lines on screen (136 on: the status bar)
+TOP, BOTTOM = 48, 135           # ground lines on screen (above: the far city; 136 on: the status bar)
 
 
 def s16(v):
