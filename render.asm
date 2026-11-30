@@ -48,12 +48,20 @@ DEF V_RY EQU 20
 DEF V_LB EQU 22                     ; (1: that edge point is behind the near plane)
 DEF V_RB EQU 26
 DEF V_SIZE EQU 32
-DEF R_DEADLINE  EQU 106             ; Render starts nothing new from this line (the picture
-                                    ; must be copied and the frame handed over before VBlank);
-                                    ; it carries on after the frame is handed over (RenderLate)
-DEF R_LATE      EQU 136             ; ...and then until this one, and on in the next frame
+DEF R_DEADLINE  EQU 118             ; Render's work ends by this line (the sprites still to be
+                                    ; placed and the frame handed over before VBlank); it carries
+                                    ; on after the frame is handed over (RenderLate)
+DEF R_LATE      EQU 146             ; ...until this one (a little into VBlank: the next frame
+                                    ; starts that much later), and on in the next frame
 DEF ROAD_STAMP  EQU 200             ; (a line buffer's SCX page: the picture of the road it has)
-DEF R_FINALIZE  EQU 30              ; (lines of time Finalize may take)
+; What a piece of work may take, in lines (a ground line leaves the main loop about 150 cycles):
+; nothing is started that would not end by the deadline.
+DEF R_FINALIZE  EQU 32              ; Finalize
+DEF R_T_START   EQU 18              ; a picture's start: Setup, its first vertex
+DEF R_T_STEP    EQU 12              ; a step of the walk, and a vertex
+DEF R_T_INIT    EQU 5               ; RoadInit
+DEF R_T_UNIT    EQU 8               ; an edge's setting up (clipping too); its lines are timed
+                                    ; as they go (TimeLines)
 DEF R_SAMPLES   EQU 15              ; samples of the course at most (8 bytes each: along, u, z,
 DEF S_DS EQU 0                      ; the heading on to the next), in the parts of wRoadScx's
 DEF S_U  EQU 2                      ; and wRoadScy's pages that are not lines
@@ -95,6 +103,7 @@ wRSub:   db         ; ...the edge of it
 wRLine:  db         ; ...the line Finalize has got to, and where this call of it stops
 wRLineEnd: db
 wRoadGen: db        ; pictures of the road finished (wRoadScx, wRoadScy hold the last)
+wRBusy:  db         ; (tools) Render is running
 wRLate:  db         ; Render is running after the frame was handed over (the deadline R_LATE)
 wRAbort: db         ; an edge would not fit before the deadline: its unit is put off
 wRKeep:  ds 5       ; (RoadUnit: wRUnit, wRSub, wRMode, wRStage, wRQ as they were)
@@ -175,6 +184,7 @@ RenderLate:
 Render:
     ld a, 2
     ldh [rSVBK], a
+    ld [wRBusy], a              ; (tools: Render is running)
     ld a, [wRPhase]
     or a
     jr z, .start
@@ -184,8 +194,11 @@ Render:
     jr z, .roadInit
     dec a
     jr z, .road
-    jr .lines
+    jp .lines
 .start                          ; the course, walked into wVerts (with this frame's car)
+    ld b, R_T_START
+    call DeadlineIn
+    jp c, .yield
     call Setup
     xor a
     ld [wRNS], a
@@ -203,7 +216,8 @@ Render:
     ld [wRPhase], a
     call EmitV
 .walk
-    call Deadline
+    ld b, R_T_STEP
+    call DeadlineIn
     jp c, .yield
     call Advance
     jr z, .walk
@@ -222,13 +236,15 @@ Render:
     ld a, 2
     ld [wRPhase], a
 .roadInit
-    call Deadline
+    ld b, R_T_INIT
+    call DeadlineIn
     jp c, .yield
     call RoadInit
     ld a, 3
     ld [wRPhase], a
 .road                           ; the road, an edge at a time, into the spans
-    call Deadline
+    ld b, R_T_UNIT
+    call DeadlineIn
     jp c, .yield
     call RoadUnit
     jr c, .yield                ; (put off: it would not fit)
@@ -265,11 +281,12 @@ Render:
     ld [wRShownSCar + 1], a
     xor a
     ld [wRPhase], a
-    call Deadline               ; time left: on with the next one, from this frame's car
-    jp nc, .start
+    jp .start                   ; on with the next one, from this frame's car, if there is time
 .yield
     ld a, 1
     ldh [rSVBK], a
+    xor a
+    ld [wRBusy], a
     ret
 
 ; hl -> the sample buffer being made
@@ -513,17 +530,22 @@ Sra3:
 ; a = how many lines the quick walk has time for before the deadline (a third of a line
 ; each with quads, a sixth for one side's x; 255 in VBlank).  Keeps c, e.
 TimeLines:
+    ldh a, [rLY]
+    ld d, a
     ld a, [wRLate]
     or a
-    ld b, R_DEADLINE - 3
-    jr z, .limit
-    ld b, R_LATE - 3
-.limit
-    ldh a, [rLY]
+    jr nz, .late
+    ld a, d
     cp 144
-    jr nc, .lots
-    ld d, a
-    ld a, b
+    jr nc, .lots                ; (VBlank: the frame's work only starting)
+    ld a, R_DEADLINE - 3
+    jr .left
+.late
+    ld a, d
+    cp 60
+    jr c, .none                 ; (round through VBlank into the next frame)
+    ld a, R_LATE - 3
+.left
     sub d
     jr c, .none
     ld b, a                     ; lines of time
@@ -551,50 +573,30 @@ TimeLines:
     xor a
     ret
 
-; carry if b lines from now is past the deadline (see Deadline)
+; carry if what would take b lines from now would not end by the deadline: R_DEADLINE, or
+; after the frame is handed over (RenderLate) R_LATE.  Not in VBlank before the frame's work
+; (its start), but past VBlank into the next frame after it.
 DeadlineIn:
-    ld a, [wRLate]
-    or a
-    ld c, R_DEADLINE
-    jr z, .limit
-    ld c, R_LATE
-.limit
-    ldh a, [rLY]
-    cp 144
-    jr nc, .early
-    add b
-    jr c, .over
-    cp c
-    ccf
-    ret
-.over
-    scf
-    ret
-.early
-    and a
-    ret
-
-; carry if it is time to stop: the line is R_DEADLINE or later (but not in VBlank, when the
-; frame's work is just starting)
-Deadline:
     ld a, [wRLate]
     or a
     jr nz, .late
     ldh a, [rLY]
     cp 144
     jr nc, .early
-    cp R_DEADLINE
+    add b
+    cp R_DEADLINE + 1
     ccf
     ret
 .early
     and a
     ret
-.late                           ; (after the frame is handed over: until R_LATE, never into VBlank
-    ldh a, [rLY]                ; and the next frame)
-    cp R_LATE
-    ccf
+.late
+    ldh a, [rLY]
+    cp 60
     ret c
-    cp 60                       ; (wrapped round through VBlank?)
+    add b
+    cp R_LATE + 1
+    ccf
     ret
 
 ; The back buffer (hBuiltScx) gets the last finished picture of the road, if it has not got it
@@ -2488,7 +2490,7 @@ WalkScreen:
     ret
 .slow
     ; far off the screen: 16.8 x, a 24-bit slope, a line at a time (all of it before the
-    ; deadline: a third of a line each)
+    ; deadline: 3/4 of a line each, as a quad's visits take)
     ld a, [wEFirst]
     ld c, a
     ld a, [wELast]
@@ -2496,8 +2498,7 @@ WalkScreen:
     srl a
     ld c, a
     srl a
-    add c
-    srl a                       ; (3/8)
+    add c                       ; (3/4)
     add 4
     ld b, a
     call DeadlineIn
@@ -2920,37 +2921,34 @@ Finalize:
     ld d, a
     ld c, R_TOP
 .line
-    ld b, SPAN_R
+    ld b, SPAN_L
     ld a, [bc]
-    ld e, a                     ; e = R
-    dec b
-    ld a, [bc]                  ; L
-    cp e
-    jr z, .some
-    jr nc, .none
-.some
+    ld e, a                     ; e = L
+    inc b
+    ld a, [bc]                  ; R
+    sub e
+    jr c, .none                 ; (left > right: no road)
+    ld l, a                     ; l = R - L
+    ld a, e
     or a
     jr z, .leftOff
-    ld b, a                     ; b = L
-    ld a, e
+    ld a, [bc]
     cp 160
     jr z, .leftOnly
-    sub b                       ; both edges: as wide as R - L
-.byWidth                        ; a = width, b = L: line, and SCX = its road's left - L
-    ld l, a
+.byWidth                        ; l = width, e = L: line, and SCX = its road's left - L
     ld h, HIGH(RWLine)
     ld a, [hl]
     sub c
-    ld e, a
+    ld b, a
     inc h
     ld a, [hl]
-    sub b
-.put                            ; a = SCX, e = SCY
+    sub e
+.put                            ; a = SCX, b = SCY
     ld h, d
     ld l, c
     ld [hl], a
     inc h
-    ld [hl], e
+    ld [hl], b
     inc c
     ld a, c
     cp R_BOTTOM + 1
@@ -2958,28 +2956,31 @@ Finalize:
     ret
 .leftOnly
     ld a, 168                   ; (only the left edge: the line's own depth's road if it is
-    sub b                       ; wide enough, else the narrowest that is)
-    ld e, a
-    ld l, c
-    ld h, HIGH(ROwnW)
-    ld a, [hl]
-    cp e
-    jr nc, .byWidth
-    ld a, e
-    jr .byWidth
-.leftOff
-    ld a, e
-    cp 160
-    jr z, .full
-    add 8                       ; only the right edge: SCX = its road's right - R
+    sub e                       ; wide enough, else the narrowest that is)
     ld b, a
     ld l, c
     ld h, HIGH(ROwnW)
     ld a, [hl]
     cp b
-    jr nc, .ownWide
+    jr nc, .ownL
     ld a, b
-.ownWide
+.ownL
+    ld l, a
+    jr .byWidth
+.leftOff
+    ld a, [bc]
+    cp 160
+    jr z, .full
+    ld e, a                     ; only the right edge: SCX = its road's right - R
+    add 8
+    ld b, a
+    ld l, c
+    ld h, HIGH(ROwnW)
+    ld a, [hl]
+    cp b
+    jr nc, .ownR
+    ld a, b
+.ownR
     ld l, a
     ld h, HIGH(RWLine)
     ld a, [hl]
@@ -2989,12 +2990,11 @@ Finalize:
     inc h
     ld a, [hl]
     sub e
-    ld e, b
     jr .put
 .full
     ld a, R_FULL_LINE
     sub c
-    ld e, a
+    ld b, a
     xor a
     jr .put
 .none                           ; no road: the picture's line for its depth, past the verge
@@ -3004,7 +3004,7 @@ Finalize:
     ld h, HIGH(ROffLine)
     ld a, [hl]
     sub c
-    ld e, a
+    ld b, a
     inc h
     ld a, [hl]
     jr .put
