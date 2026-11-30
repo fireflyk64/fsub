@@ -54,6 +54,8 @@ DEF R_DEADLINE  EQU 118             ; Render's work ends by this line at the lat
                                     ; handed over (RenderLate)
 DEF R_LATE      EQU 146             ; ...until this one (a little into VBlank: the next frame
                                     ; starts that much later), and on in the next frame
+DEF R_CADENCE   EQU 2               ; a new picture is shown this many frames after the last at
+                                    ; the soonest: an even 30 a second, not 30 to 60 by turns
 DEF ROAD_STAMP  EQU 200             ; (a line buffer's SCX page: the picture of the road it has)
 ; What a piece of work may take, in lines (a ground line leaves the main loop about 150 cycles):
 ; nothing is started that would not end by the deadline.
@@ -104,6 +106,7 @@ wRSub:   db         ; ...the edge of it
 wRLine:  db         ; ...the line Finalize has got to, and where this call of it stops
 wRLineEnd: db
 wRoadGen: db        ; pictures of the road finished (wRoadScx, wRoadScy hold the last)
+wRShowFrame: db     ; the frame (hFrame) the last of them was finished in (R_CADENCE)
 wRBusy:  db         ; (tools) Render is running
 wRDeadline: db      ; the line Render's work before the sprites ends by (SpriteTime: R_DEADLINE
 wSpriteLines: db    ; at most); what the sprites took lately, in lines
@@ -122,11 +125,9 @@ wRNS:    db         ; samples so far
 wRShownNS: db       ; ...in the picture on screen
 wRShown: db         ; which sample buffer that is (0, 1)
 wPOX:    db         ; (ProjectOnRoad) across the road
-wPOT:    db         ; ...how far past its sample
-wPOS:    db         ; ...64 sin, 64 cos of the heading on from it
-wPOC:    db
-wPOU:    ds 2       ; ...its point in camera space
-wPOZ:    ds 2
+wPOS:    db         ; ...64 sin, 64 cos of the heading on from its sample (x's sign on them);
+wPOC:    db         ; then k - 2 (z = m 2^k)
+wPOT:    db         ; ...its line's depth d
 wELy:    ds 2       ; (WalkScreen) log2 of the edge's height
 wELs:    ds 2       ; ...log2 of its slope (less 12): width over height
 wENeg:   db         ; ...it runs leftward down the screen
@@ -260,11 +261,18 @@ Render:
     ld a, [wRLate]              ; frame's buffer (so not after it is handed over)
     or a
     jp nz, .yield
+    ldh a, [hFrame]             ; not sooner than R_CADENCE frames after the last picture: it
+    ld hl, wRShowFrame          ; waits, finished, for its frame
+    sub [hl]
+    cp R_CADENCE
+    jp c, .yield
     ld b, R_FINALIZE
     call DeadlineIn
     jp c, .yield
     call Finalize
 .done                           ; (tools: a picture is finished here)
+    ldh a, [hFrame]
+    ld [wRShowFrame], a
     ld hl, wRoadGen
     inc [hl]
     ld a, [hl]
@@ -324,176 +332,361 @@ Sample:
     ld [wRSP + 1], a
     ret
 
+; bc = a x e, unsigned bytes, by quarter squares (as MulU8, in line).  Keeps d, e.
+MACRO QMUL
+    ld b, a
+    add e
+    ld l, a
+    ld a, HIGH(QsqLo)
+    adc 0
+    ld h, a
+    ld c, [hl]                  ; q(a + e)
+    inc h
+    inc h
+    ld a, b
+    ld b, [hl]
+    sub e
+    jr nc, .qPos\@
+    cpl
+    inc a
+.qPos\@
+    ld l, a
+    ld h, HIGH(QsqLo)
+    ld a, c
+    sub [hl]                    ; - q(|a - e|)
+    ld c, a
+    ld h, HIGH(QsqHi)
+    ld a, b
+    sbc [hl]
+    ld b, a
+ENDM
+
+; bc = a (signed) x e (unsigned).  Keeps e; d is lost.
+MACRO SMUL
+    ld d, a
+    bit 7, a
+    jr z, .sPos\@
+    cpl
+    inc a
+.sPos\@
+    QMUL
+    bit 7, d
+    jr z, .sDone\@
+    xor a
+    sub c
+    ld c, a
+    sbc a
+    sub b
+    ld b, a
+.sDone\@
+ENDM
+
 ; Where a thing on the road shows, in the picture on screen: de = its place along the race
 ; (units), b = across the road (signed units).  Carry if it does not show; else c = its ground
 ; line's depth d (1 at the horizon, up to 96) and b = its screen x.  (UpdateRivals, UpdateObject)
+; Its point: the last sample at or before it, then t on along the heading there and x across;
+; then as Project would put it, but only to the whole line and pixel.
 ProjectOnRoad:
     ld a, 2
     ldh [rSVBK], a
     ld a, b
     ld [wPOX], a
-    ld a, [wRShownSCar]         ; along the road from the car
-    ld c, a
-    ld a, e
-    sub c
-    ld e, a
-    ld a, [wRShownSCar + 1]
-    ld c, a
-    ld a, d
-    sbc c
-    ld d, a
-    ld hl, SAMPLES0             ; the samples on screen
-    ld a, [wRShown]
-    or a
-    jr z, .buf
-    ld hl, SAMPLES1
-.buf
-    ld a, [wRShownNS]
+    ld a, [wRShownNS]           ; the samples on screen (none yet: nothing shows)
     or a
     jp z, .hidden
     ld b, a
-    ld a, e                     ; before the first: not on screen
-    sub [hl]
-    inc l
-    ld a, d
-    sbc [hl]
-    dec l
-    bit 7, a
-    jp nz, .hidden
-.find                           ; the last sample at or before it (in order along the road)
-    dec b
-    jr z, .found
-    ld a, l
-    add 8
-    ld l, a
+    ld hl, wRShownSCar          ; along the road from the car
     ld a, e
     sub [hl]
+    ld e, a
+    inc hl
+    ld a, d
+    sbc [hl]
+    ld d, a
+    ld a, [wRShown]
+    add HIGH(SAMPLES0)
+    ld h, a
+    ld l, LOW(SAMPLES0)
+    ld a, e                     ; how far past the first, / 64: the samples are on the 64s from
+    sub [hl]                    ; the car and 64 or more apart, so the one wanted is no later
+    ld c, a                     ; than that one
     inc l
     ld a, d
     sbc [hl]
-    dec l
     bit 7, a
-    jr z, .find
-    ld a, l
-    sub 8
+    jp nz, .hidden              ; (before the first: behind the camera)
+    cp 64
+    jr nc, .last
+    sla c
+    rla
+    sla c
+    rla
+    cp b
+    jr c, .guess
+.last
+    ld a, b
+    dec a
+.guess
+    ld b, a
+    inc b                       ; (that many to look back through)
+    add a
+    add a
+    add a
+    add LOW(SAMPLES0)
     ld l, a
-.found
-    ld a, e                     ; t = how far past it (no more than 255)
+.back
+    ld a, e
     sub [hl]
-    ld [wPOT], a
+    ld c, a                     ; (t, how far past it)
     inc l
     ld a, d
     sbc [hl]
-    jp nz, .hidden
+    jr z, .found
+    rla
+    jp nc, .hidden              ; 256 or more past it (past the picture's end, or a gap)
+    ld a, l
+    sub 9
+    ld l, a
+    dec b
+    jr nz, .back
+    jp .hidden
+.found
     inc l                       ; -> its u
     push hl
-    ld a, l
+    ld a, l                     ; 64 sin, 64 cos of the heading on from it (a 256th of a turn)
     add S_A - S_U
     ld l, a
     ld a, [hl+]
-    ld h, [hl]
-    ld l, a
-    call AngOff
-    push bc
-    ld hl, RSin64
-    add hl, bc
-    call Word8
-    ld [wPOS], a                ; 64 sin of the heading on
-    pop bc
-    ld hl, RSin64 + 512         ; (cos: 256 on)
-    add hl, bc
-    call Word8
-    ld [wPOC], a                ; 64 cos
-    pop hl
-    ld a, [hl+]
-    ld [wPOU], a
-    ld a, [hl+]
-    ld [wPOU + 1], a
-    ld a, [hl+]
-    ld [wPOZ], a
+    add 128
     ld a, [hl]
-    ld [wPOZ + 1], a
-    ; along: + t (sin, cos) (13.3: x 64 / 8)
-    ld a, [wPOT]
-    ld e, a
+    adc 0
+    ld l, a
+    ld h, HIGH(RSin8)
+    ld e, c                     ; (e = t)
+    ld a, [hl]
+    ld [wPOS], a
+    ld a, l
+    add 64
+    ld l, a
+    ld a, [hl]
+    ld [wPOC], a
+    ; along: t (sin, cos); across: x (cos, -sin).  (x 64: / 8 to 13.3 below)
+    SMUL                        ; t cos
+    push bc
     ld a, [wPOS]
-    call MulS8
-    call Sra3
-    ld de, wPOU
-    call AddToVar
-    ld a, [wPOT]
-    ld e, a
-    ld a, [wPOC]
-    call MulS8
-    call Sra3
-    ld de, wPOZ
-    call AddToVar
-    ; across: + x (cos, -sin)
-    ld a, [wPOX]
+    SMUL                        ; t sin
+    push bc
+    ld a, [wPOX]                ; |x|, its sign onto sin and cos
     bit 7, a
     jr z, .xPos
     cpl
     inc a
-.xPos
-    ld e, a
-    ld a, [wPOC]
-    call MulS8
-    call .xSign
-    call Sra3
-    ld de, wPOU
-    call AddToVar
-    ld a, [wPOX]
-    bit 7, a
-    jr z, .xPos2
-    cpl
-    inc a
-.xPos2
     ld e, a
     ld a, [wPOS]
-    call MulS8
-    call .xSign
-    call Sra3
-    ld de, wPOZ
-    call SubFromVar
-    ; on screen?
-    ld a, [wPOZ]
-    ld l, a
-    ld a, [wPOZ + 1]
-    ld h, a
-    call InFront
-    jr c, .hidden
-    ld a, [wPOU]
-    ld e, a
-    ld a, [wPOU + 1]
-    ld d, a
-    call Project
-    ld a, [wPY + 1]             ; d = its line - 39
-    sub 39
-    jr c, .hidden
-    jr z, .hidden
-    cp VISIBLE_D + 1
-    jr nc, .hidden
-    ld c, a
-    ld a, [wPX]                 ; x: 13.3 -> pixels, -16..175 or not shown
-    ld l, a
-    ld a, [wPX + 1]
-    ld h, a
-    call Sra3
-    ld a, h
-    or a
-    jr z, .xHigh
+    cpl
     inc a
+    ld [wPOS], a
+    ld a, [wPOC]
+    cpl
+    inc a
+    ld [wPOC], a
+    jr .xKnown
+.xPos
+    ld e, a
+.xKnown
+    ld a, [wPOC]
+    SMUL                        ; x cos
+    pop hl
+    add hl, bc                  ; t sin + x cos
+    push hl
+    ld a, [wPOS]
+    SMUL                        ; x sin
+    pop de
+    pop hl
+    ld a, l                     ; t cos - x sin
+    sub c
+    ld l, a
+    ld a, h
+    sbc b
+    ld h, a
+    sra d
+    rr e
+    sra d
+    rr e
+    sra d
+    rr e
+    sra h
+    rr l
+    sra h
+    rr l
+    sra h
+    rr l
+    ld b, h
+    ld c, l
+    pop hl                      ; + its point
+    ld a, [hl+]
+    add e
+    ld e, a
+    ld a, [hl+]
+    adc d
+    ld d, a                     ; de = u
+    ld a, [hl+]
+    add c
+    ld c, a
+    ld a, [hl]
+    adc b
+    ld h, a
+    ld l, c                     ; hl = z
+    ; in front of the near plane?
+    bit 7, h
+    jp nz, .hidden
+    ld a, l
+    sub LOW(R_ZN)
+    ld a, h
+    sbc HIGH(R_ZN)
+    jp c, .hidden
+    ; z = m 2^k (m 256..511), as Project: c = k - 2, a = m's low byte
+    ld a, h
+    cp 8
+    jr c, .k2
+    cp 16
+    jr c, .k3
+    cp 32
+    jr c, .k4
+    cp 64
+    jr c, .k5
+    ld a, l
+    rlca
+    rlca
+    and 3
+    ld c, a
+    ld a, h
+    add a
+    add a
+    or c
+    ld c, 4
+    jr .normed
+.k5
+    ld a, l
+    rlca
+    rlca
+    rlca
+    and 7
+    ld c, a
+    ld a, h
+    add a
+    add a
+    add a
+    or c
+    ld c, 3
+    jr .normed
+.k4
+    ld a, l
+    swap a
+    and $0F
+    ld c, a
+    ld a, h
+    swap a
+    and $F0
+    or c
+    ld c, 2
+    jr .normed
+.k3
+    ld a, l
+    rrca
+    rrca
+    rrca
+    and $1F
+    ld c, a
+    ld a, h
+    rrca
+    rrca
+    rrca
+    and $E0
+    or c
+    ld c, 1
+    jr .normed
+.k2
+    ld a, l
+    rrca
+    rrca
+    and $3F
+    ld c, a
+    ld a, h
+    rrca
+    rrca
+    and $C0
+    or c
+    ld c, 0
+.normed
+    ld l, a
+    ld h, HIGH(RDTH)            ; its line: 39 + DT[m] >> (k - 2), the whole of it
+    ld a, [hl]
+    inc h
+    ld b, [hl]                  ; (RSM: SM[m], for x)
+    inc c
+    dec c
+    jr z, .dDone
+    ld h, c
+.dShift
+    srl a
+    dec h
+    jr nz, .dShift
+.dDone
+    or a
+    jp z, .hidden
+    cp VISIBLE_D + 1
+    jp nc, .hidden
+    ld [wPOT], a                ; (d)
+    ld a, c
+    ld [wPOC], a                ; (k - 2)
+    ; x = 80 + (u SM >> 8) >> k
+    ld a, e
+    ld e, b                     ; (e = SM)
+    QMUL                        ; u's low byte x SM: its high byte
+    push bc
+    ld a, d
+    QMUL                        ; u's high byte (as unsigned) x SM
+    pop hl
+    ld a, c
+    add h
+    ld c, a
+    jr nc, .xNc
+    inc b
+.xNc
+    bit 7, d
+    jr z, .xUnsigned
+    ld a, b                     ; (u < 0: less SM x 256)
+    sub e
+    ld b, a
+.xUnsigned
+    sra b
+    rr c
+    sra b
+    rr c
+    ld a, [wPOC]
+    or a
+    jr z, .xShifted
+.xShift
+    sra b
+    rr c
+    dec a
+    jr nz, .xShift
+.xShifted
+    ld a, c                     ; 80 + that, -16..175 or not shown
+    add 96
+    ld c, a
+    ld a, b
+    adc 0
     jr nz, .hidden
-    ld a, l
-    cp -16
-    jr c, .hidden
-    jr .xOk
-.xHigh
-    ld a, l
-    cp 176
+    ld a, c
+    cp 192
     jr nc, .hidden
+    sub 16
+    ld b, a
+    ld a, [wPOT]
+    ld c, a
 .xOk
-    ld b, l
     ld a, 1
     ldh [rSVBK], a
     and a
@@ -502,32 +695,6 @@ ProjectOnRoad:
     ld a, 1
     ldh [rSVBK], a
     scf
-    ret
-.xSign                          ; hl = -hl if x was negative
-    ld a, [wPOX]
-    bit 7, a
-    ret z
-    jp NegHLr
-
-; hl -> a word of 512 sin: a = it / 8 (64 sin), rounded
-Word8:
-    ld a, [hl+]
-    ld h, [hl]
-    ld l, a
-    ld de, 4
-    add hl, de
-    call Sra3
-    ld a, l
-    ret
-
-; hl >>= 3, signed
-Sra3:
-    sra h
-    rr l
-    sra h
-    rr l
-    sra h
-    rr l
     ret
 
 ; a = how many lines the quick walk has time for before the deadline (a third of a line
@@ -647,9 +814,14 @@ RenderReset:
     xor a
     ld [wSpriteLines], a
     ld [wRShownNS], a           ; (nothing on screen to place sprites by yet)
+    ld [wRShown], a             ; (0 or 1: work RAM starts out as anything on a real console)
     ld [wRLate], a
     ld [wRPhase], a
     ld [wRoadGen], a
+    ldh a, [hFrame]             ; (the first picture shows as soon as it is done)
+    sub R_CADENCE
+    ld [wRShowFrame], a
+    xor a
     ld [HIGH(wLinesA + 256) * 256 + ROAD_STAMP], a
     ld [HIGH(wLinesB + 256) * 256 + ROAD_STAMP], a
     ret
@@ -993,8 +1165,19 @@ RoadUnit1:
     jr c, .tagTop
     dec a
     call VertexA
-    ld de, V_LY
+    ld de, V_LB                 ; (a point behind the camera is below the screen: the other's
+    add hl, de                  ; y, or none at all)
+    ld a, [hl]
+    ld de, V_RB - V_LB
     add hl, de
+    ld b, [hl]
+    ld de, V_LY - V_RB
+    add hl, de                  ; -> the left point's y
+    or a
+    jr nz, .leftBehind
+    inc b
+    dec b
+    jr nz, .onlyLeft
     ld a, [hl+]
     ld c, a
     ld b, [hl]                  ; bc = the left point's y
@@ -1010,6 +1193,17 @@ RoadUnit1:
     jr nc, .leftHigher
     ld b, h
     ld c, l
+    jr .leftHigher
+.leftBehind
+    inc b
+    dec b
+    jr nz, .tagTop              ; (both: c = R_BOTTOM + 1, none)
+    ld de, V_RY - V_LY
+    add hl, de
+.onlyLeft
+    ld a, [hl+]
+    ld c, a
+    ld b, [hl]
 .leftHigher
     ld a, c                     ; ceil
     add $FF
@@ -3192,7 +3386,8 @@ SECTION "render tables", ROMX, BANK[RENDER_BANK], ALIGN[8]
 RDTL:    INCBIN "build/r_dtl.bin"         ; (page aligned: these are looked up by page)
 RDTH:    INCBIN "build/r_dth.bin"
 RSM:     INCBIN "build/r_sm.bin"
-    ASSERT RDTH == RDTL + 256 && RSM == RDTL + 512
+RSin8:   INCBIN "build/r_sin8.bin"         ; 64 sin of i / 256 of a turn (cos: 64 on), page aligned
+    ASSERT RDTH == RDTL + 256 && RSM == RDTL + 512 && LOW(RSin8) == 0
 RWLine:  INCBIN "build/r_wline.bin"
 RWLeft:  INCBIN "build/r_wleft.bin"
 RWRight: INCBIN "build/r_wright.bin"

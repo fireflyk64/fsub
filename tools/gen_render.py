@@ -193,7 +193,7 @@ def main():
     bytes_("r_dth.bin", [v >> 8 for v in DT])
     bytes_("r_sm.bin", SM)
     words("r_recip.bin", RECIP)
-    bytes_("r_sin8.bin", sin_table(64))
+    bytes_("r_sin8.bin", [int(round(64 * math.sin(2 * math.pi * i / 256))) for i in range(256)])  # ProjectOnRoad: a 256th of a turn
     bytes_("r_log.bin", LOG)
     def log2v(v):
         e = 15

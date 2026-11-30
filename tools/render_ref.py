@@ -267,7 +267,8 @@ def spans(bends, s_car, x_car, facing):
         if pre == n:
             return sp, verts
         last = pts[pre - 1]                     # its lines are quad 1's: from the higher of
-        top = (min(scr(last[0])[1], scr(last[1])[1]) + 255) >> 8   # its last points down
+        ys = [scr(p)[1] for p in last if p[1] >= zn]    # its last points down (one behind the
+        top = (min(ys) + 255) >> 8 if ys else BOTTOM + 1  # camera is below the screen)
         for y in range(TOP, BOTTOM + 1):
             sp.T[y] = 1 if y >= top else 0
     sp.mode = 0

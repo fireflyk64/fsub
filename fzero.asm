@@ -1020,6 +1020,9 @@ SpriteTime:
 .noWrap
     sub b                       ; lines taken
     ld b, a
+IF DEF(PROF)
+    ld [wSprRaw], a
+ENDC
     ld a, [wSpriteLines]
     or a
     jr z, .fall
@@ -1077,10 +1080,18 @@ MainLoop:
     call BuildRoad              ; (the picture of the road on screen places the sprites below)
     ldh a, [rLY]                ; (how long the sprites take: the road leaves them that, above)
     ldh [hSpriteFrom], a
+IF DEF(PROF)
+    ld a, 1
+    ld [wSprBusy], a
+ENDC
     call UpdateRivals
     call UpdateObject           ; (after the rivals: a boost pad's palette wins on its lines)
     call PlayerSprites
     call LinkPump
+IF DEF(PROF)
+    xor a
+    ld [wSprBusy], a
+ENDC
     call SpriteTime
     ldh a, [hBuiltScx]          ; everything for this frame is staged: let VBlank show it
     dec a
@@ -1594,20 +1605,12 @@ UpdateRivals:
     jr c, .resting
     call .move
     jr .next
-.resting                        ; not its frame: count it, and repaint where it was
+.resting                        ; not its frame: just count it (its sprites stay put)
     inc l
     ld a, [hl+]
     ld c, a
     ld b, [hl]
     call .aheadOfUs
-    ld a, l
-    add 4
-    ld l, a
-    ld a, [hl+]                 ; paint
-    ld l, [hl]                  ; the line its sprite sits on, 0 if out of sight
-    inc l
-    dec l
-    call nz, .restPaint
 .next
     LINK_PUMP
     ldh a, [hRivalIdx]
@@ -1636,80 +1639,6 @@ UpdateRivals:
     ldh a, [hRankCount]
     inc a
     ldh [hRankCount], a
-    ret
-
-; .paint for a resting frame: with its lift off a ramp, if it is flying
-.restPaint
-    ld e, a
-    ld a, [wFlying]
-    or a
-    ld a, e
-    jr z, .paint
-    push af
-    call .hopOf
-    pop af
-    ; fall through
-
-; .paint for a car wHop up in the air over line l: its lines, lifted (its size is the line's)
-.paintLifted
-    ret                         ; (a Game Boy Color: each rival has its own sprite palette)
-    ld d, a
-    ldh a, [hFadeLevel]
-    or a
-    ret nz
-    ldh a, [hBuiltScx]
-    inc a
-    ld h, a
-    ld a, [wHop]
-    ld e, a
-    ld a, l
-    sub e
-    ld e, a
-    ld a, l
-    ld l, e
-    jr .paintSized
-
-; a = paint, l = bottom line of the car: give its lines that OBP1
-.paint
-    ret                         ; (a Game Boy Color: each rival has its own sprite palette)
-    ld d, a
-    ldh a, [hFadeLevel]         ; (not while fading: see below)
-    or a
-    ret nz
-    ldh a, [hBuiltScx]
-    inc a
-    ld h, a
-    ld a, l                     ; a small car far up the road covers few lines
-.paintSized
-    cp HORIZON - 1 + RIVAL_D8
-    jr c, .paint6
-    cp HORIZON - 1 + RIVAL_D12
-    jr c, .paint10
-    cp HORIZON - 1 + RIVAL_D16
-    jr c, .paint14
-    ld a, d
-    REPT 4
-        ld [hl], a
-        dec l
-    ENDR
-.paint14
-    ld a, d
-    REPT 4
-        ld [hl], a
-        dec l
-    ENDR
-.paint10
-    ld a, d
-    REPT 4
-        ld [hl], a
-        dec l
-    ENDR
-.paint6
-    ld a, d
-    REPT 6
-        ld [hl], a
-        dec l
-    ENDR
     ret
 
 ; wHop = how high the rival in hRivalRec flies off a ramp, with l the line it is over: less
@@ -1979,10 +1908,8 @@ UpdateRivals:
     inc l
     inc l
     inc l
-    ld a, [hl+]
-    ldh [hRLane], a
     ld a, [hl]
-    ldh [hRPaint], a
+    ldh [hRLane], a
     srl b
     rr c
     srl b
@@ -2064,46 +1991,28 @@ UpdateRivals:
     ld d, a
     call OnRoad
     jp c, .hide                 ; (round a corner, out of sight)
-    ld a, c                     ; c = its ground line's depth, b = its screen x
-    add HORIZON - 1
-    ld l, a
-
     ld a, [wFlying]             ; off a ramp, in the air: how high (wHop; 0 while nobody flies)
     or a
-    call nz, .hopOf
-
-    ; --- its paint on the lines it covers; remember the line for its resting frames.
-    ; During a fade it borrows the player's palette, which is being darkened anyway.
-    ld e, l
-    ld h, HIGH(wRivals)
-    ldh a, [hRivalRec]
-    add 7
+    jr z, .grounded
+    ld a, c                     ; (c = its ground line's depth, b = its screen x)
+    add HORIZON - 1
     ld l, a
-    ld [hl], e
-    ldh a, [hRivalRec]          ; rival r has sprite palette r + 1 (InitRace)
-    rrca
+    call .hopOf
+.grounded
+    ldh a, [hRivalRec]          ; rival r has sprite palette r + 1 (InitRace); during a fade it
+    rrca                        ; borrows the player's, which is being darkened anyway
     rrca
     rrca
     inc a
     or ~OAMF_PALMASK
-    ldh [hAttrMask], a
+    ld e, a
     ldh a, [hFadeLevel]
     or a
-    jr z, .paintIt
-    ld a, ~OAMF_PALMASK         ; (fading: the player's palette, which is darkening)
+    ld a, e
+    jr z, .attr
+    ld a, ~OAMF_PALMASK
+.attr
     ldh [hAttrMask], a
-.paintIt
-    ld l, e
-    ld a, [wHop]
-    or a
-    ldh a, [hRPaint]
-    jr nz, .liftIt
-    call .paint
-    jr .painted
-.liftIt
-    call .paintLifted
-.painted
-
     ld a, [wHop]
     ld e, a
     ld a, c
@@ -7475,6 +7384,11 @@ wRemote: ds LINK_N              ; the last good one
 SECTION "note table", WRAM0
 wNoteTable:: ds 144
 
+IF DEF(PROF)
+SECTION "prof marker", WRAM0
+wSprBusy: db
+wSprRaw:  db
+ENDC
 SECTION "fzero hram", HRAM
 hFront:       db    ; high byte of the buffer the interrupts read
 hReady:       db    ; high byte of a finished buffer, 0 if none
