@@ -42,9 +42,10 @@ def mul_t(t4, v):
     return (t4 * v) >> 8
 
 
-def walk(bends, s_car, x_car, facing):
+def walk(bends, s_car, x_car, facing, maxv=MAXV):
     """The course near and ahead of the car, in camera space: [(u, z, angle)], and whether the
-    last heading runs on to the horizon."""
+    last heading runs on to the horizon.  maxv: vertices at most (render.asm stops sooner when
+    a picture is running out of time: TimeForVertex)."""
     f = s16(facing)
     theta = f + ((f * 85) >> 8)                 # 1/192 turn 8.8 -> 1/65536 turn (x 4/3)
     phi_car = (-theta) & 0xFFFF
@@ -92,7 +93,7 @@ def walk(bends, s_car, x_car, facing):
             verts.append((pu, pz, phi))
             if pre == len(verts) - 1 and runs_on(verts):
                 pre += 1
-        if far or len(verts) >= MAXV or len(verts) >= pre + AFTER:
+        if far or len(verts) >= maxv or len(verts) >= pre + AFTER:
             break
     return verts, pre
 
@@ -229,8 +230,8 @@ def exp2(L):
     return EXP[f] << (e - 15)
 
 
-def spans(bends, s_car, x_car, facing):
-    verts, pre = walk(bends, s_car, x_car, facing)
+def spans(bends, s_car, x_car, facing, maxv=MAXV):
+    verts, pre = walk(bends, s_car, x_car, facing, maxv)
     pts = [edges(v) for v in verts]
     zn = ZNEAR * 8
     sp = Spans()

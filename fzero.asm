@@ -88,6 +88,15 @@ DEF LCDC_COMMON EQU LCDCF_ON | LCDCF_BGON | LCDCF_OBJON | LCDCF_OBJ16 | LCDCF_WI
 DEF LCDC_UPPER  EQU LCDC_COMMON | LCDCF_BG8000 | LCDCF_BG9C00  ; the course map and the sky
 DEF LCDC_LOWER  EQU LCDC_COMMON | LCDCF_BG8800 | LCDCF_BG9800  ; the ground
 DEF HUD_MAP     EQU _SCRN0      ; the status bar: the window's row 0 (the sky is the other map)
+
+MACRO STAGE                     ; (PROF builds: which part of the main loop runs, for the tools)
+IF DEF(PROF)
+    push af
+    ld a, \1
+    ld [wLoopPart], a
+    pop af
+ENDC
+ENDM
 DEF SPEED_MAX   EQU $08
 DEF CAR_X       EQU 72          ; screen position when centred
 DEF CAR_Y       EQU 118
@@ -174,6 +183,8 @@ DEF LINK_TIMEOUT  EQU 180       ; frames without a good packet before giving up
 DEF REMOTE        EQU %10000000 ; lane byte: placed by the other console, not moved here
 DEF FREE_X        EQU %01000000 ; lane byte: not in a lane; x is in the skill byte
 DEF HIDDEN        EQU -30000    ; a distance no car is ever seen at
+DEF FACING_CONE   EQU 26        ; the car points no more than this off the road (steps, 192 a
+                                ; turn: 49 degrees).  (FACING_MAX, 90, is a square-on hit.)
 DEF OBJ_SPRITES EQU 5           ; OAM entries kept for each road object
 DEF OBJ_SLOTS   EQU 2           ; road objects that can be out at once
 DEF LANE_EDGE   EQU -9          ; left of this, the car is in the tunnel's lane
@@ -1124,10 +1135,40 @@ EngineApply:
     ldh [rAUD2ENV], a
     ret
 
-; How many lines the sprites took this frame (from hSpriteFrom).  The road's work before them
-; (BuildRoad) ends that much before VBlank, and the copy of a picture's lines (RenderCopy) and
-; a little more: wRDeadline.  With what they took lately (falling back a line a frame: the
-; rivals move every other frame).
+; The picture of the road in the back buffer (wRHeld) goes on screen at the end of this frame:
+; its lines (the ground's stripes, the sky) as at its moment, the rivals placed on it, and the
+; buffer handed over.
+ShowPicture:
+    STAGE 4
+    ldh a, [rLY]                ; (how long this takes: the road leaves that much, above)
+    ldh [hSpriteFrom], a
+IF DEF(PROF)
+    ld a, 1
+    ld [wSprBusy], a
+ENDC
+    call BuildLines
+    call LinkPump
+    call DrawRivals
+    call UpdateObject           ; (after the rivals: a boost pad's palette wins on its lines)
+    call PlayerSprites
+IF DEF(PROF)
+    xor a
+    ld [wSprBusy], a
+ENDC
+    call SpriteTime
+    ldh a, [hBuiltScx]          ; everything for this picture is staged: let VBlank show it
+    dec a
+    ldh [hReady], a
+    ldh a, [hFrame]
+    ld [wRLastShow], a
+    xor a
+    ld [wRHeld], a
+    STAGE 3
+    ret
+
+; How many lines showing a picture took (from hSpriteFrom).  In a frame that may show one, the
+; road's work before it (BuildRoad) ends that much before VBlank and a little more:
+; wRSprDeadline.  With what it took lately (falling back a line a time).
 SpriteTime:
     ldh a, [hSpriteFrom]
     ld b, a
@@ -1141,7 +1182,12 @@ SpriteTime:
 IF DEF(PROF)
     ld [wSprRaw], a
 ENDC
+    ld a, [wSprDecay]           ; (falling back a line every fourth show)
+    inc a
+    and 3
+    ld [wSprDecay], a
     ld a, [wSpriteLines]
+    jr nz, .fall
     or a
     jr z, .fall
     dec a
@@ -1164,7 +1210,7 @@ ENDC
 .least
     ld a, 70
 .set
-    ld [wRDeadline], a
+    ld [wRSprDeadline], a
     ret
 
 MainLoop:
@@ -1187,45 +1233,78 @@ MainLoop:
     xor a                       ; (the VBlank is taken here, not at the top of the loop: one
     ldh [hVBlank], a            ; that came while the last frame's tail was still running -- the
     ei                          ; music, after the frame was handed over -- starts this frame at
+    STAGE 1
     call UpdateKeys             ; once, a few lines late, rather than a whole frame later)
     call LinkIdle
     call Drive
     call LinkPump
     call LinkApply
     call Finale
-    call BuildLines
+    call UpdateScene
+    call UpdateRivals           ; (their moves and bumps; they are drawn with a picture)
+    call UpdateObject           ; (the road objects' bumps, patches and ramps: every frame)
     call LinkPump
-    call BuildRoad              ; (the picture of the road on screen places the sprites below)
-    ldh a, [rLY]                ; (how long the sprites take: the road leaves them that, above)
-    ldh [hSpriteFrom], a
-IF DEF(PROF)
-    ld a, 1
-    ld [wSprBusy], a
-ENDC
-    call UpdateRivals
-    call UpdateObject           ; (after the rivals: a boost pad's palette wins on its lines)
-    call PlayerSprites
-    call LinkPump
-IF DEF(PROF)
+    ; A new picture of the road is shown R_CADENCE frames after the last, never sooner: in the
+    ; frames between, the one on screen stays (with its sprites) and the road has the frame.
     xor a
-    ld [wSprBusy], a
-ENDC
-    call SpriteTime
-    ldh a, [hBuiltScx]          ; everything for this frame is staged: let VBlank show it
-    dec a
-    ldh [hReady], a
+    ld [wRShowNow], a
+    ldh a, [hFrame]
+    ld hl, wRLastShow
+    sub [hl]
+    cp R_CADENCE
+    ld a, R_HOLD_DEADLINE
+    jr c, .road
+    ld a, [wRHeld]
+    or a
+    jr nz, .show                ; one finished already: show it, then on with the next
+    inc a                       ; (one may be finished in time: Render comes back as soon as it
+    ld [wRShowNow], a           ; is, and leaves room for showing it)
+    ld a, [wRSprDeadline]
+.road
+    ld [wRDeadline], a
+    STAGE 3
+    call BuildRoad
+    ld a, [wRShowNow]
+    or a
+    jr z, .shown
+    ld a, [wRHeld]
+    or a
+    jr z, .shown
+    ld a, [wSpriteLines]        ; (time still to show it before VBlank?  Else it goes up at the
+    add 4                       ; start of the next frame: shown a frame late, not a frame late
+    ld b, a                     ; and then the next one a frame early)
+    ldh a, [rLY]
+    cp 144
+    jr nc, .shown
+    add b
+    jr c, .shown
+    cp 144
+    jr nc, .shown
+.show
+    call ShowPicture
+    xor a
+    ld [wRShowNow], a
+    ld a, R_HOLD_DEADLINE       ; and on with the next picture
+    ld [wRDeadline], a
+    STAGE 3
+    call BuildRoad
+.shown
+    STAGE 5
     call DriveSound             ; (after: the car's sounds do not change the picture)
     call UpdateHud              ; (after: the status bar is copied on its own, when it is built)
     call UpdateMap
+    STAGE 6
     call SongBank
     call hUGE_dosound
     call LinkPump
     ldh a, [rLY]                ; load meter: the line on which this frame's work ended
     ldh [hLoad], a              ; (144 = started, wraps through 153 to 0; must stay < 144)
+    STAGE 7
     ld a, RENDER_BANK           ; and the time left before VBlank on the next picture of the
     ld [rROMB0], a              ; road (render.asm)
     call RenderLate
-    jr MainLoop
+    STAGE 0
+    jp MainLoop
 
 ; ---------------------------------------------------------------------------------------
 ; Filling the BGP buffer.  FILL_BAND picks a distance band's palette table and how far we
@@ -1258,8 +1337,40 @@ MACRO FILL_LINE
     inc e
 ENDM
 
+; As at the moment the picture being shown is of: the car's place (the ground's stripes, what
+; is painted across the road) and the sky's turn, borrowed for the while.
 BuildLines:
-    call UpdateScene
+    ld hl, wShowSwap
+    ld de, wRShowPos
+    ld c, LOW(hPos)
+    call .swap3
+    ld c, LOW(hPosCoarse)
+    call .swap1
+    ld c, LOW(hSkyX + 1)
+    call .swap1
+    call .build
+    ld hl, wShowSwap            ; (and back)
+    ld de, wShowSwap
+    ld c, LOW(hPos)
+    call .swap3
+    ld c, LOW(hPosCoarse)
+    call .swap1
+    ld c, LOW(hSkyX + 1)
+    jr .swap1
+.swap3                          ; [hl] <- HRAM c.., HRAM c.. <- [de], 3 bytes (or 1)
+    call .swap1
+    call .swap1
+.swap1
+    ldh a, [c]
+    ld b, a
+    ld a, [de]
+    inc de
+    ldh [c], a
+    ld a, b
+    ld [hl+], a
+    inc c
+    ret
+.build
     ldh a, [hFront]
     xor HIGH(wLinesA) ^ HIGH(wLinesB)
     ld b, a                     ; b = the buffer not on screen
@@ -1404,7 +1515,6 @@ BuildRoad:
     ld a, RENDER_BANK
     ld [rROMB0], a
     call Render                 ; (as far as it gets this frame)
-    call RenderCopy             ; the last finished picture of the road, into this buffer
 .rendered                       ; (tools: the road is ready here)
     ld a, GFX_BANK
     ld [rROMB0], a
@@ -2023,7 +2133,7 @@ UpdateRivals:
     call .aheadOfUs
     ld a, b
     cp 8
-    jp nc, .hide                ; behind the camera, or beyond the horizon
+    ret nc                      ; behind the camera, or beyond the horizon
     inc l
     inc l
     inc l
@@ -2039,9 +2149,9 @@ UpdateRivals:
     ld h, HIGH(DistToLine)
     ld a, [hl]                  ; ground line d
     cp VISIBLE_D + 1
-    jp nc, .hide
+    ret nc
     cp RIVAL_D4
-    jp c, .hide
+    ret c
     ld c, a
 
     ; --- touching the player?  same depth, overlapping across the road, both on the ground
@@ -2092,20 +2202,23 @@ UpdateRivals:
     ld a, SFX_CRUNCH
     call Sfx
 .noHit
+    ret
 
-    ; --- where it shows: its place along the race and across the road, through the picture
-    ; of the road on screen (render.asm ProjectOnRoad)
+    ; --- where it shows (DrawRivals): its place along the race and across the road, through
+    ; the picture of the road being shown (render.asm ProjectOnRoad).  Along: as far ahead of
+    ; the car (as it is now) as it is, from where the car is in that picture.
+.draw
     call .acrossRoad            ; e = its x across the road
     ld b, e
     ld h, HIGH(wRivals)
     ldh a, [hRivalRec]
     inc a
     ld l, a
-    ldh a, [hPos + 1]
+    ld a, [wRDrawCam]
     add [hl]
     ld e, a
     inc l
-    ldh a, [hPos + 2]
+    ld a, [wRDrawCam + 1]
     adc [hl]
     ld d, a
     call OnRoad
@@ -2213,6 +2326,66 @@ UpdateRivals:
     ld e, a
     dec c
     jr nz, .spare
+    ret
+
+; ---------------------------------------------------------------------------------------
+; Every rival's sprites, with the picture of the road about to be shown (ShowPicture): all
+; together, so that they move as the road does.
+DrawRivals:
+    ld a, [wRShownSCar]         ; (where that picture's camera was: its car, less PLAYER_Z)
+    sub LOW(PLAYER_Z)
+    ld [wRDrawCam], a
+    ld a, [wRShownSCar + 1]
+    sbc HIGH(PLAYER_Z)
+    ld [wRDrawCam + 1], a
+    xor a
+.each
+    ldh [hRivalIdx], a
+    ld e, a
+    ld d, 0
+    ld hl, wOrder
+    add hl, de
+    ld a, [hl]
+    add a
+    add a
+    add a
+    ldh [hRivalRec], a
+    inc a
+    ld l, a
+    ld h, HIGH(wRivals)
+    ld a, [hl+]
+    ld c, a
+    ld a, [hl+]                 ; bc = whole units ahead of the camera
+    ld b, a
+    cp 8
+    jr nc, .hide                ; behind the camera, or beyond the horizon
+    inc l
+    inc l
+    ld a, [hl]
+    ldh [hRLane], a
+    srl b
+    rr c
+    srl b
+    rr c
+    srl b
+    rr c
+    ld l, c
+    ld h, HIGH(DistToLine)
+    ld a, [hl]                  ; ground line d
+    cp VISIBLE_D + 1
+    jr nc, .hide
+    cp RIVAL_D4
+    jr c, .hide
+    call UpdateRivals.draw
+    jr .next
+.hide
+    call UpdateRivals.hide
+.next
+    LINK_PUMP
+    ldh a, [hRivalIdx]
+    inc a
+    cp NUM_RIVALS
+    jr nz, .each
     ret
 
 ; ---------------------------------------------------------------------------------------
@@ -6113,8 +6286,8 @@ Steer:
     ; fsub2, F-Zero's turning (the road is seen turning now, so this is just steering): the
     ; road turns under the car, where it points and where it goes stay where they were (a car
     ; not steered round a corner runs on into its outside); the d-pad turns it.  Never more than
-    ; FACING_MAX (90 degrees) off the road: no driving back the way it came.  Let go and it
-    ; keeps pointing where it pointed.
+    ; FACING_CONE (49 degrees) off the road: past about 55 the road's near end, beside and
+    ; behind the camera, no longer draws right.  Let go and it keeps pointing where it pointed.
     ld a, [wFacing]
     ld l, a
     ld a, [wFacing + 1]
@@ -6848,19 +7021,19 @@ SwingView:
     pop bc
     ret
 
-; hl = an angle (8.8 steps) no more than FACING_MAX either way.  Keeps bc, de.
+; hl = an angle (8.8 steps) no more than FACING_CONE either way.  Keeps bc, de.
 ClampFacing:
     ld a, h
     bit 7, a
     jr nz, .left
-    cp FACING_MAX
+    cp FACING_CONE
     ret c
-    ld hl, FACING_MAX << 8
+    ld hl, FACING_CONE << 8
     ret
 .left
-    cp -FACING_MAX
+    cp -FACING_CONE
     ret nc
-    ld hl, -(FACING_MAX << 8)
+    ld hl, -(FACING_CONE << 8)
     ret
 
 ; fsub2: a = how square on the car hit the rail (steps): it loses that many 64ths of its speed
@@ -7131,29 +7304,33 @@ UpdateMap:
     ld c, 3                     ; (white)
     jr .place
 .rival
-    add a                       ; rival record a - 1: its distance at +1
+    add a                       ; rival record a - 1: how far ahead of the camera, at +1
     add a
     add a
     sub 7
     ld e, a
     ld d, HIGH(wRivals)
     ld a, [de]
+    ld c, a
     inc e
-    push af
     ld a, [de]
-    ld d, a
-    pop af
-    ld e, a
-    ld c, 2                     ; (light grey)
-    ld a, d
+    ld b, a
     cp HIGH(HIDDEN)
-    jr nz, .place
-    ld a, e
+    jr nz, .inRace
+    ld a, c
     cp LOW(HIDDEN)
-    jr nz, .place
+    jr nz, .inRace
     ld [hl], 0                  ; not in the race: no dot (the one before is put back)
     pop hl
     ret
+.inRace
+    ldh a, [hPos + 1]           ; its place along the race: the camera's, and that
+    add c
+    ld e, a
+    ldh a, [hPos + 2]
+    adc b
+    ld d, a
+    ld c, 2                     ; (light grey)
 .place
     ld [hl], 1                  ; (wMapOn)
     ld a, e                     ; de / 64: the lap's step it is at
@@ -7598,6 +7775,10 @@ wObjOam:
     ds OBJ_SPRITES * 4 * OBJ_SLOTS  ; road objects
     ds 160 - 16 - OBJ_SPRITES * 4 * OBJ_SLOTS   ; rivals
 
+SECTION "draw rivals", WRAM0
+wRDrawCam:  ds 2                ; where the camera of the picture being shown was (DrawRivals)
+wShowSwap:  ds 5                ; (BuildLines: hPos, hPosCoarse, hSkyX's whole part, meanwhile)
+
 SECTION "course map", WRAM0
 wMapAt:     ds 8                ; each car's dot on the course map: the lap's step it is at
 wMapOn:     ds 8                ; ...and whether it is drawn
@@ -7723,6 +7904,7 @@ IF DEF(PROF)
 SECTION "prof marker", WRAM0
 wSprBusy: db
 wSprRaw:  db
+wLoopPart: db                   ; which part of the main loop is running (STAGE)
 ENDC
 SECTION "object cache", WRAM0, ALIGN[4]
 wObjCache:   ds 16              ; where each road object slot last showed (ObjOnRoad)

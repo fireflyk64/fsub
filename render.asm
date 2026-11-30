@@ -56,6 +56,13 @@ DEF R_LATE      EQU 146             ; ...until this one (a little into VBlank: t
                                     ; starts that much later), and on in the next frame
 DEF R_CADENCE   EQU 2               ; a new picture is shown this many frames after the last at
                                     ; the soonest: an even 30 a second, not 30 to 60 by turns
+DEF R_MINV      EQU 5               ; vertices a picture has (if the road goes that far), time or
+                                    ; not; past that, each only if there is time (TimeForVertex):
+DEF R_V_STEP    EQU 12              ; ...lines of the screen its step of the walk takes,
+DEF R_V_EDGES   EQU 22              ; ...each vertex's edges,
+DEF R_V_FIXED   EQU 60              ; ...and the road's set-up and Finalize
+DEF R_HOLD_DEADLINE EQU 136         ; Render's deadline in a frame that shows nothing new (the
+                                    ; sound and the status bar after it; RenderLate on to R_LATE)
 DEF ROAD_STAMP  EQU 200             ; (a line buffer's SCX page: the picture of the road it has)
 ; What a piece of work may take, in lines (a ground line leaves the main loop about 150 cycles):
 ; nothing is started that would not end by the deadline.
@@ -105,12 +112,11 @@ wRUnit:  db         ; ...the vertex or quad it has got to
 wRSub:   db         ; ...the edge of it
 wRLine:  db         ; ...the line Finalize has got to, and where this call of it stops
 wRLineEnd: db
-wRoadGen: db        ; pictures of the road finished (wRoadScx, wRoadScy hold the last)
-wRShowFrame: db     ; the frame (hFrame) the last of them is shown at the end of (R_CADENCE)
-wRFinPage: db       ; the line buffer (SCX page) Finalize puts it into
+wRoadGen: db        ; pictures of the road finished
+wRFinPage: db       ; the line buffer (SCX page) Finalize puts one into
 wRBusy:  db         ; (tools) Render is running
-wRDeadline: db      ; the line Render's work before the sprites ends by (SpriteTime: R_DEADLINE
-wSpriteLines: db    ; at most); what the sprites took lately, in lines
+wRDeadline: db      ; the line Render's work ends by this frame (the main loop sets it)
+wSpriteLines: db    ; what showing a picture took lately, in lines (SpriteTime)
 wRLate:  db         ; Render is running after the frame was handed over (the deadline R_LATE)
 wRAbort: db         ; an edge would not fit before the deadline: its unit is put off
 wRKeep:  ds 5       ; (RoadUnit: wRUnit, wRSub, wRMode, wRStage, wRQ as they were)
@@ -154,6 +160,25 @@ wESlope: ds 3       ; 16.8 pixels a line
 wEX:     ds 3       ; 16.8: x on the line being visited
 wProd:   ds 4       ; (MulS16x16)
 wMulSign: db
+
+; Showing pictures (the main loop's side: fzero.asm ShowPicture).  A finished picture goes
+; straight into the back line buffer, if that is free, and waits there (wRHeld) until it may be
+; shown: R_CADENCE frames after the last.  Frames in between hold the picture on screen and do
+; nothing for it, so the road has all of them.  What the picture is of (the car's place, the
+; sky's turn) goes with it, so that the ground's stripes, the sky and the sprites drawn with it
+; are of the same moment.
+SECTION "render show", WRAM0
+wRHeld:      db     ; a finished picture is in the back buffer, waiting to be shown
+wRLastShow:  db     ; the frame (hFrame) at whose end the last was shown
+wRSprDeadline: db   ; Render's deadline in a frame that may show one (SpriteTime)
+wRShowNow:   db     ; this frame may show one: Render returns as soon as it has finished one
+wSprDecay:   db     ; (SpriteTime: shows till what showing takes falls back a line)
+wRPicPos:    ds 3   ; the picture being made: hPos when it was begun
+wRPicCoarse: db     ; ...hPosCoarse
+wRPicSky:    db     ; ...hSkyX's whole part
+wRShowPos:   ds 3   ; the last finished picture's (the one held, or on screen)
+wRShowCoarse: db
+wRShowSky:   db
 
 ; Render's own work RAM: bank 2 of WRAMX, switched in while it runs.  Bank 2 has its own copies
 ; of what interrupts and the multiplies read from bank 1 (wPalPages, the quarter squares), so
@@ -233,10 +258,16 @@ Render:
     ld a, [wRNV]
     cp R_MAXV
     jr nc, .walked
+    cp R_MINV                   ; past R_MINV, another only if there is time for it (else the
+    jr c, .detail               ; road runs on from the last to the horizon)
+    call TimeForVertex
+    jr c, .walked
+    ld a, [wRNV]
+.detail
     ld hl, wRPre                ; (and R_AFTER past where the road stops running away: the far
     sub [hl]                    ; side of a corner seen side on soon covers few lines)
     cp R_AFTER
-    jr c, .walk
+    jp c, .walk
 .walked
     ld a, 2
     ld [wRPhase], a
@@ -258,70 +289,38 @@ Render:
     ld [wRPhase], a
     ld a, R_TOP
     ld [wRLine], a
-.lines                          ; and the spans into lines, all at once, straight into this
-    ld a, [wRLate]              ; frame's buffer
+.lines                          ; and the spans into lines, all at once, straight into the
+    ld a, [wRHeld]              ; back buffer: once that is free (no picture waiting there, nor
+    or a                        ; handed over and not yet on screen)
+    jp nz, .yield
+    ldh a, [hReady]
     or a
-    jr nz, .linesLate
-    ldh a, [hFrame]             ; not sooner than R_CADENCE frames after the last picture: it
-    ld hl, wRShowFrame          ; waits, finished, for its frame
-    sub [hl]
-    cp R_CADENCE
-    jp c, .yield
+    jp nz, .yield
+    ld a, [wRLate]              ; (after the frame's work, with nothing handed over: the back
+    or a                        ; buffer is not needed before the next frame's, so on into
+    jr nz, .backFree            ; VBlank if it takes that long)
     ld b, R_FINALIZE
     call DeadlineIn
     jp c, .yield
-    ldh a, [hBuiltScx]
-    ld [wRFinPage], a
-    ldh a, [hFrame]
-    jr .finalize
-.linesLate                      ; after the frame is handed over: into the next frame's buffer,
-    ldh a, [rLY]                ; the one on screen until VBlank, once the screen is past the
-    cp 60                       ; ground (it shows at the end of the next frame).  Not once
-    jp c, .yield                ; round into the next frame.
-    cp HUD_LINE
-    jr nc, .pastGround
-    ldh a, [hLinked]            ; (linked: the main loop minds the cable while it waits)
-    or a
-    jp nz, .yield
-.toGround
-    ldh a, [rLY]
-    cp HUD_LINE
-    jr c, .toGround             ; (nothing else to do meanwhile: the picture waits)
-.pastGround
-    cp 144                      ; (before VBlank it must be handed over, and after VBlank have
-    ldh a, [hReady]             ; been taken: else the old buffer is shown again)
-    jr nc, .lateVBlank
-    or a
-    jp z, .yield
-    jr .lateOk
-.lateVBlank
-    or a
-    jp nz, .yield
-.lateOk
-    ldh a, [hFrame]
+.backFree
+    ldh a, [hFront]
+    xor HIGH(wLinesA) ^ HIGH(wLinesB)
     inc a
-    ld hl, wRShowFrame
-    sub [hl]
-    cp R_CADENCE
-    jp c, .yield
-    ldh a, [hBuiltScx]
-    xor (HIGH(wLinesA) + 1) ^ (HIGH(wLinesB) + 1)
     ld [wRFinPage], a
-    ldh a, [hFrame]
-    inc a
-.finalize
-    ld [wRShowFrame], a
     call Finalize
 .done                           ; (tools: a picture is finished here, into wRFinPage)
     ld hl, wRoadGen
     inc [hl]
-    ld a, [hl]
-    ld e, a
-    ld a, [wRFinPage]           ; (that buffer has it)
-    ld h, a
-    ld l, ROAD_STAMP
-    ld [hl], e
-    ld a, [wRShown]             ; its samples and its car go with it
+    ld a, 1
+    ld [wRHeld], a
+    ld hl, wRPicPos             ; its moment, its samples and its car go with it
+    ld de, wRShowPos
+    REPT 5
+        ld a, [hl+]
+        ld [de], a
+        inc de
+    ENDR
+    ld a, [wRShown]
     xor 1
     ld [wRShown], a
     ld a, [wRNS]
@@ -332,12 +331,96 @@ Render:
     ld [wRShownSCar + 1], a
     xor a
     ld [wRPhase], a
+    ld a, [wRShowNow]           ; (a frame that may show it: back to the main loop to do that
+    or a                        ; now, while there is time; it calls again after)
+    jp nz, .yield
     jp .start                   ; on with the next one, from this frame's car, if there is time
 .yield
     ld a, 1
     ldh [rSVBK], a
     xor a
     ld [wRBusy], a
+    ret
+
+; Carry if there is no time for another vertex in the picture being made: its step of the walk,
+; then every vertex's edges, the road's set-up and Finalize, before the deadline of the frame
+; it is to be shown at the end of (R_CADENCE after the last shown, or after the one waiting to
+; be).  Lines of the screen, from what the road's work has taken (gen notes: perf-notes.md).
+TimeForVertex:
+    ld a, [wRLastShow]
+    add R_CADENCE
+    ld b, a
+    ld a, [wRHeld]
+    or a
+    jr z, .target
+    ld a, b
+    add R_CADENCE
+    ld b, a
+.target
+    ldh a, [hFrame]
+    ld c, a
+    ld a, b
+    sub c
+    bit 7, a
+    jr nz, .none                ; (late already)
+    ld e, a                     ; frames from this one to that one
+    ld hl, 0
+    ld bc, 154
+.frames
+    ld a, e
+    or a
+    jr z, .counted
+    add hl, bc
+    dec e
+    jr .frames
+.counted
+    ld a, [wRSprDeadline]       ; to its deadline
+    ld c, a
+    ld b, 0
+    add hl, bc
+    ldh a, [rLY]                ; from where this frame has got to
+    ld c, a
+    cp 144
+    jr c, .now
+    ld a, [wRLate]
+    or a
+    jr nz, .now
+    ld a, c                     ; (VBlank, before this frame's work: its start)
+    sub 154
+    ld c, a
+    ld b, $FF
+    jr .left
+.now
+    ld b, 0
+.left
+    ld a, l
+    sub c
+    ld l, a
+    ld a, h
+    sbc b
+    ld h, a                     ; hl = lines left
+    bit 7, h
+    jr nz, .none
+    ld a, [wRNV]
+    inc a
+    ld e, a
+    ld bc, R_V_FIXED + R_V_STEP
+.need
+    ld a, c
+    add R_V_EDGES
+    ld c, a
+    jr nc, .noCarry
+    inc b
+.noCarry
+    dec e
+    jr nz, .need
+    ld a, l                     ; lines left - lines needed: carry if short
+    sub c
+    ld a, h
+    sbc b
+    ret
+.none
+    scf
     ret
 
 ; hl -> the sample buffer being made
@@ -813,44 +896,11 @@ DeadlineIn:
     ccf
     ret
 
-; The back buffer (hBuiltScx) gets the last finished picture of the road, if it has not got it
-; (no picture was finished this frame): from the buffer on screen, which has it.
-RenderCopy:
-    ldh a, [hBuiltScx]
-    ld d, a
-    ld e, ROAD_STAMP
-    ld a, [wRoadGen]
-    ld b, a
-    ld a, [de]
-    cp b
-    ret z
-    ld a, b
-    ld [de], a
-    ldh a, [hFront]
-    inc a
-    ld h, a
-    ld l, R_TOP
-    ld e, l
-    REPT R_BOTTOM - R_TOP + 1
-        ld a, [hl+]
-        ld [de], a
-        inc e
-    ENDR
-    inc d
-    inc h
-    ld l, R_TOP
-    ld e, l
-    REPT R_BOTTOM - R_TOP + 1
-        ld a, [hl+]
-        ld [de], a
-        inc e
-    ENDR
-    ret
-
 ; A new race: nothing drawn yet, nothing in the line buffers (InitLines' straight road shows).
 RenderReset:
     ld a, R_DEADLINE
     ld [wRDeadline], a
+    ld [wRSprDeadline], a
     xor a
     ld [wSpriteLines], a
     ld [wRShownNS], a           ; (nothing on screen to place sprites by yet)
@@ -858,12 +908,28 @@ RenderReset:
     ld [wRLate], a
     ld [wRPhase], a
     ld [wRoadGen], a
+    ld [wRHeld], a
     ldh a, [hFrame]             ; (the first picture shows as soon as it is done)
     sub R_CADENCE
-    ld [wRShowFrame], a
-    xor a
-    ld [HIGH(wLinesA + 256) * 256 + ROAD_STAMP], a
-    ld [HIGH(wLinesB + 256) * 256 + ROAD_STAMP], a
+    ld [wRLastShow], a
+    ld hl, wRPicPos             ; (its moment: now, till the first is begun)
+    ldh a, [hPos]
+    ld [hl+], a
+    ldh a, [hPos + 1]
+    ld [hl+], a
+    ldh a, [hPos + 2]
+    ld [hl+], a
+    ldh a, [hPosCoarse]
+    ld [hl+], a
+    ldh a, [hSkyX + 1]
+    ld [hl+], a
+    ld de, wRShowPos
+    ld hl, wRPicPos
+    REPT 5
+        ld a, [hl+]
+        ld [de], a
+        inc de
+    ENDR
     ret
 
 ; hl -> vertex a
@@ -1478,6 +1544,16 @@ SetQ:
 ; Where the walk starts: the vertex at the start of the sub-segment before the car's, in camera
 ; space, and the heading there.
 Setup:
+    ldh a, [hPos]               ; (the moment this picture is of)
+    ld [wRPicPos], a
+    ldh a, [hPos + 1]
+    ld [wRPicPos + 1], a
+    ldh a, [hPos + 2]
+    ld [wRPicPos + 2], a
+    ldh a, [hPosCoarse]
+    ld [wRPicCoarse], a
+    ldh a, [hSkyX + 1]
+    ld [wRPicSky], a
     ; the camera's heading off the road: the facing, 1/192 of a turn 8.8, as 1/65536 (x 4 / 3)
     ld a, [wFacing]
     ld e, a
