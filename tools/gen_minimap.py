@@ -241,22 +241,38 @@ def track_map(t):
     ox = X0 + ((X1 - X0) - (max(q[0] for q in pts) - min(q[0] for q in pts))) // 2 - min(q[0] for q in pts)
     oy = Y0 + ((Y1 - Y0) - (max(q[1] for q in pts) - min(q[1] for q in pts))) // 2 - min(q[1] for q in pts)
     img = [[0] * (COLS * 8) for _ in range(MAP_LINES)]
-    where = {}                                    # lap distance (every 64 units) -> pixel
-    for (d, n), (x0, y0), (_, L, pieces) in zip(zip(dirs, p), pts, lg2):
-        dx, dy = DIRS[d]
+    m = len(dirs)
+    cover = {}                                    # pixel -> the legs on it
+    for i, ((d, n), (x0, y0)) in enumerate(zip(zip(dirs, p), pts)):
         for k in range(n + 1):
-            img[oy + y0 + dy * k][ox + x0 + dx * k] = TRACK
+            cover.setdefault((ox + x0 + DIRS[d][0] * k, oy + y0 + DIRS[d][1] * k), set()).add(i)
+    rounded = set()                               # corners (leg i's start) cut off a pixel: a
+    for i in range(m):                            # turn of 90 degrees or more, where no other leg
+        turn = (dirs[i] - dirs[i - 1]) % 8        # needs the pixel
+        if min(turn, 8 - turn) >= 2 and cover[(ox + pts[i][0], oy + pts[i][1])] <= {i, (i - 1) % m}:
+            rounded.add(i)
+    for (x, y), on in cover.items():
+        if not any(i in rounded and (x, y) == (ox + pts[i][0], oy + pts[i][1]) for i in on):
+            img[y][x] = TRACK
+    where = {}                                    # lap distance (every 64 units) -> pixel, leg
+    for i, ((d, n), (x0, y0), (_, L, pieces)) in enumerate(zip(zip(dirs, p), pts, lg2)):
+        dx, dy = DIRS[d]
         total = pieces[-1][3]
         for s0, s1, a0, a1 in pieces:
             for st in range(int(math.ceil(s0 / 64)), int(math.ceil(s1 / 64))):
                 along = a0 + (a1 - a0) * (st * 64 - s0) / (s1 - s0)
                 k = min(n, int(along / total * n + 0.5))
-                where[st % 256] = (ox + x0 + dx * k, oy + y0 + dy * k)
+                if k == 0 and i in rounded:
+                    k = 1
+                if k == n and (i + 1) % m in rounded:
+                    k = n - 1
+                where[st % 256] = (ox + x0 + dx * k, oy + y0 + dy * k, d)
     assert len(where) == 256, len(where)
-    sx, sy = where[0]
-    for ddy in (-1, 1):
-        if Y0 <= sy + ddy <= Y1:
-            img[sy + ddy][sx] = START
+    sx, sy, sd = where[0]                         # the start line: a tick either side, across
+    for tx, ty in ((-DIRS[sd][1], DIRS[sd][0]), (DIRS[sd][1], -DIRS[sd][0])):
+        if Y0 <= sy + ty <= Y1 and not img[sy + ty][sx + tx]:
+            img[sy + ty][sx + tx] = START
+    where = {i: (x, y) for i, (x, y, _) in where.items()}
     return img, [where[i] for i in range(256)]
 
 
