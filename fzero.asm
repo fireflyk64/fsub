@@ -228,7 +228,6 @@ SECTION "stat vector", ROM0[$48]
 StatISR:
     push af
     push hl
-    push bc
     ldh a, [rLY]
     inc a
     ld l, a
@@ -249,6 +248,7 @@ StatISR:
     ldh a, [hLastBgp]
     xor l
     jr z, .same
+    push bc
     ld b, a
     ld a, l
     ldh [hLastBgp], a
@@ -270,7 +270,7 @@ StatISR:
     ldh [c], a
     ld a, b                     ; colours 0 and 1 too?
     and %00001111
-    jr z, .same
+    jr z, .palDone
     inc h
     dec c
     ld a, BCPSF_AUTOINC         ; colour 0
@@ -287,8 +287,9 @@ StatISR:
     inc h
     ld a, [hl]
     ldh [c], a
-.same
+.palDone
     pop bc
+.same
     pop hl
     pop af
     reti

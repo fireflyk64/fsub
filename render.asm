@@ -53,6 +53,7 @@ DEF R_DEADLINE  EQU 104             ; Render starts nothing new from this line (
                                     ; it carries on after the frame is handed over (RenderLate)
 DEF R_LATE      EQU 132             ; ...and then until this one, and on in the next frame
 DEF ROAD_STAMP  EQU 200             ; (a line buffer's SCX page: the picture of the road it has)
+DEF R_FINALIZE  EQU 30              ; (lines of time Finalize may take)
 DEF R_SAMPLES   EQU 15              ; samples of the course at most (8 bytes each: along, u, z,
 DEF S_DS EQU 0                      ; the heading on to the next), in the parts of wRoadScx's
 DEF S_U  EQU 2                      ; and wRoadScy's pages that are not lines
@@ -230,14 +231,23 @@ Render:
     ld [wRPhase], a
     ld a, R_TOP
     ld [wRLine], a
-.lines                          ; and the spans into lines
-    call Deadline
+.lines                          ; and the spans into lines, all at once, straight into this
+    ld a, [wRLate]              ; frame's buffer (so not after it is handed over)
+    or a
+    jr nz, .yield
+    ld b, R_FINALIZE
+    call DeadlineIn
     jr c, .yield
     call Finalize
-    jr nz, .lines
 .done                           ; (tools: a picture is finished here)
     ld hl, wRoadGen
     inc [hl]
+    ld a, [hl]
+    ld e, a
+    ldh a, [hBuiltScx]          ; (this buffer has it)
+    ld h, a
+    ld l, ROAD_STAMP
+    ld [hl], e
     ld a, [wRShown]             ; its samples and its car go with it
     xor 1
     ld [wRShown], a
@@ -602,7 +612,8 @@ Deadline:
     cp 60                       ; (wrapped round through VBlank?)
     ret
 
-; The back buffer (hBuiltScx) gets the last finished picture of the road, if it has not got it.
+; The back buffer (hBuiltScx) gets the last finished picture of the road, if it has not got it
+; (no picture was finished this frame): from the buffer on screen, which has it.
 RenderCopy:
     ldh a, [hBuiltScx]
     ld d, a
@@ -614,25 +625,25 @@ RenderCopy:
     ret z
     ld a, b
     ld [de], a
-    ld a, 2
-    ldh [rSVBK], a
-    ld e, R_TOP
-    ld hl, wRoadScx + R_TOP
+    ldh a, [hFront]
+    inc a
+    ld h, a
+    ld l, R_TOP
+    ld e, l
     REPT R_BOTTOM - R_TOP + 1
         ld a, [hl+]
         ld [de], a
         inc e
     ENDR
     inc d
-    ld e, R_TOP
-    ld hl, wRoadScy + R_TOP
+    inc h
+    ld l, R_TOP
+    ld e, l
     REPT R_BOTTOM - R_TOP + 1
         ld a, [hl+]
         ld [de], a
         inc e
     ENDR
-    ld a, 1
-    ldh [rSVBK], a
     ret
 
 ; A new race: nothing drawn yet, nothing in the line buffers (InitLines' straight road shows).
@@ -2474,14 +2485,11 @@ RenderInit:
 ; Each ground line's SCX and SCY from its span: the picture's line whose road is as wide, slid
 ; to where the span is.  A span that runs off one side is matched to a road at least 8 pixels
 ; wider than what shows, so that edge of it stays off screen.  (No road on it: left > right.)
-; 16 lines a call: nz while there are more.
+; All the lines, into this frame's buffer (hBuiltScx: SCX, then SCY's page).
 Finalize:
-    ld d, HIGH(wRoadScx)        ; (wRoadScy's page follows)
-    ld a, [wRLine]
-    ld c, a
-    add 16
-    ld [wRLine], a
-    ld [wRLineEnd], a
+    ldh a, [hBuiltScx]
+    ld d, a
+    ld c, R_TOP
 .line
     ld b, SPAN_R
     ld a, [bc]
@@ -2515,10 +2523,9 @@ Finalize:
     inc h
     ld [hl], e
     inc c
-    ld a, [wRLineEnd]
-    cp c
-    jr nz, .line
+    ld a, c
     cp R_BOTTOM + 1
+    jr nz, .line
     ret
 .leftOnly
     ld a, 168                   ; (only the left edge: the line's own depth's road if it is
