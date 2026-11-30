@@ -23,15 +23,14 @@
 DEF RENDER_BANK EQU 11
 DEF R_TOP       EQU HORIZON         ; ground lines on screen
 DEF R_BOTTOM    EQU HUD_LINE - 1
-DEF R_MAXV      EQU 14              ; vertices at most
 DEF SPAN_L      EQU $CC             ; per line (index = line): the span's left x, 0..160
 DEF SPAN_R      EQU $CD             ; ...its right x
 DEF SPAN_T      EQU $CE             ; ...the quad that last reached it (0: none)
 DEF R_ZN        EQU R_ZNEAR * 8
 DEF R_ZF        EQU R_ZFAR * 8
 DEF R_UM        EQU R_UMAX * 8
-DEF R_LOD1      EQU 730             ; past this ahead, corners in steps of 128 units (a step of 64
-DEF R_LOD2      EQU 1500            ; is under two lines there); past this, a chunk at a time
+; (R_LOD1, R_LOD2: past these ahead, corners in steps of 128 units, then a chunk at a time;
+; R_MAXV vertices at most: gen_render.py)
 
 DEF R_MONO      EQU 14564           ; 80 degrees: a road turned less than this off the view
                                     ; only runs away from it (see Render)
@@ -46,7 +45,14 @@ DEF V_LX EQU 14
 DEF V_LY EQU 16
 DEF V_RX EQU 18
 DEF V_RY EQU 20
+DEF V_LB EQU 22                     ; (1: that edge point is behind the near plane)
+DEF V_RB EQU 26
 DEF V_SIZE EQU 32
+DEF R_DEADLINE  EQU 104             ; Render starts nothing new from this line (the picture
+                                    ; must be copied and the frame handed over before VBlank);
+                                    ; it carries on after the frame is handed over (RenderLate)
+DEF R_LATE      EQU 132             ; ...and then until this one, and on in the next frame
+DEF ROAD_STAMP  EQU 200             ; (a line buffer's SCX page: the picture of the road it has)
 
 SECTION "span l", WRAM0[SPAN_L * 256 + R_TOP]
     ds R_BOTTOM - R_TOP + 1
@@ -66,8 +72,19 @@ wRNV:    db         ; vertices so far
 wRFar:   db         ; the walk has gone far enough
 wRChord: db         ; the edge being walked is a quad's end (skipped if under two lines)
 wRStep:  db         ; sub-segments in this step (1, 2 or 4: fewer vertices far off)
-wRMono:  db         ; the road only runs away from the view (no vertex turned 80 degrees)
+wRPre:   db         ; how many vertices from the first form a road that only runs away: each
+                    ; one's edge points higher up the screen than the last's (behind counts
+                    ; as below it)
+wRStage: db         ; (RoadUnit) 0 its left edge, 1 its right edge, 2 tags, 3 the rest by quads
+wRQBase: db         ; (the first quad's vertex)
 wRMode:  db         ; how an edge's lines are taken: 0 quads and tags, 1 left x, 2 right x
+wRPhase: db         ; Render's place: 0 start, 1 walk, 2 road set-up, 3 road, 4 lines
+wRUnit:  db         ; ...the vertex or quad it has got to
+wRSub:   db         ; ...the edge of it
+wRLine:  db         ; ...the line Finalize has got to, and where this call of it stops
+wRLineEnd: db
+wRoadGen: db        ; pictures of the road finished (wRoadScx, wRoadScy hold the last)
+wRLate:  db         ; Render is running after the frame was handed over (the deadline R_LATE)
 wELy:    ds 2       ; (WalkScreen) log2 of the edge's height
 wELs:    ds 2       ; ...log2 of its slope (less 12): width over height
 wENeg:   db         ; ...it runs leftward down the screen
@@ -99,47 +116,163 @@ wMulSign: db
 ; nothing notices the switch.
 SECTION "render verts", WRAMX[$D400], BANK[2]
 wVerts:  ds R_MAXV * V_SIZE
+SECTION "render result", WRAMX[$D600], BANK[2]
+wRoadScx: ds 256    ; the last finished picture: each ground line's SCX
+wRoadScy: ds 256    ; ...and SCY
 
 ; ---------------------------------------------------------------------------------------------
 SECTION "render", ROMX, BANK[RENDER_BANK]
 
-; Fill the back buffer's SCX and SCY for the ground lines.  BuildLines' tail: the SCX page
-; in hBuiltScx.
+; A picture of the road: each ground line's SCX and SCY, into wRoadScx and wRoadScy (then
+; RenderCopy puts them into the line buffers).  It takes as long as it takes: called once a
+; frame, it works on until R_DEADLINE and goes on from there next frame, so on a straight the
+; road is new every frame, and seen side on through a corner every second or third.
 ;
 ; Two ways to draw.  Mostly the road ahead only runs away from the camera (no vertex is turned
 ; 80 degrees or more off the view): then each of its edges crosses every line once, and a line's
 ; span is just where its left edge crosses it to where its right edge does.  Otherwise (a
 ; hairpin, a corner seen side on) quads are drawn near to far, a line taking the first to reach
 ; it and the ones after that join on (wRQ, the tags).
+; The time left after the frame is handed over, until R_LATE (or VBlank, whichever first).
+RenderLate:
+    ld a, 1
+    ld [wRLate], a
+    call Render
+    xor a
+    ld [wRLate], a
+    ret
+
 Render:
     ld a, 2
     ldh [rSVBK], a
-    call RenderWalk
-    call RenderRoad
-    call Finalize
-    ld a, 1
-    ldh [rSVBK], a
-    ret
-
-; The course, walked into wVerts.
-RenderWalk:
+    ld a, [wRPhase]
+    or a
+    jr z, .start
+    dec a
+    jr z, .walk
+    dec a
+    jr z, .roadInit
+    dec a
+    jr z, .road
+    jr .lines
+.start                          ; the course, walked into wVerts (with this frame's car)
     call Setup
     xor a
     ld [wRNV], a
     ld [wRFar], a
+    ld [wRPre], a
     inc a
-    ld [wRMono], a
+    ld [wRPhase], a
     call EmitV
 .walk
+    call Deadline
+    jr c, .yield
     call Advance
     jr z, .walk
     call EmitV
     ld a, [wRFar]
     or a
-    ret nz
+    jr nz, .walked
     ld a, [wRNV]
     cp R_MAXV
     jr c, .walk
+.walked
+    ld a, 2
+    ld [wRPhase], a
+.roadInit
+    call Deadline
+    jr c, .yield
+    call RoadInit
+    ld a, 3
+    ld [wRPhase], a
+.road                           ; the road, an edge at a time, into the spans
+    call Deadline
+    jr c, .yield
+    call RoadUnit
+    jr nz, .road
+    ld a, 4
+    ld [wRPhase], a
+    ld a, R_TOP
+    ld [wRLine], a
+.lines                          ; and the spans into lines
+    call Deadline
+    jr c, .yield
+    call Finalize
+    jr nz, .lines
+.done                           ; (tools: a picture is finished here)
+    ld hl, wRoadGen
+    inc [hl]
+    xor a
+    ld [wRPhase], a
+.yield
+    ld a, 1
+    ldh [rSVBK], a
+    ret
+
+; carry if it is time to stop: the line is R_DEADLINE or later (but not in VBlank, when the
+; frame's work is just starting)
+Deadline:
+    ld a, [wRLate]
+    or a
+    jr nz, .late
+    ldh a, [rLY]
+    cp 144
+    jr nc, .early
+    cp R_DEADLINE
+    ccf
+    ret
+.early
+    and a
+    ret
+.late                           ; (after the frame is handed over: until R_LATE, never into VBlank
+    ldh a, [rLY]                ; and the next frame)
+    cp R_LATE
+    ccf
+    ret c
+    cp 60                       ; (wrapped round through VBlank?)
+    ret
+
+; The back buffer (hBuiltScx) gets the last finished picture of the road, if it has not got it.
+RenderCopy:
+    ldh a, [hBuiltScx]
+    ld d, a
+    ld e, ROAD_STAMP
+    ld a, [wRoadGen]
+    ld b, a
+    ld a, [de]
+    cp b
+    ret z
+    ld a, b
+    ld [de], a
+    ld a, 2
+    ldh [rSVBK], a
+    ld e, R_TOP
+    ld hl, wRoadScx + R_TOP
+    REPT R_BOTTOM - R_TOP + 1
+        ld a, [hl+]
+        ld [de], a
+        inc e
+    ENDR
+    inc d
+    ld e, R_TOP
+    ld hl, wRoadScy + R_TOP
+    REPT R_BOTTOM - R_TOP + 1
+        ld a, [hl+]
+        ld [de], a
+        inc e
+    ENDR
+    ld a, 1
+    ldh [rSVBK], a
+    ret
+
+; A new race: nothing drawn yet, nothing in the line buffers (InitLines' straight road shows).
+RenderReset:
+    xor a
+    ld [wRLate], a
+    ld [wRPhase], a
+    ld [wRoadGen], a
+    ld [HIGH(wLinesA + 256) * 256 + ROAD_STAMP], a
+    ld [HIGH(wLinesB + 256) * 256 + ROAD_STAMP], a
     ret
 
 ; hl -> vertex a
@@ -172,28 +305,8 @@ EmitV:
     ld [hl+], a
     ld a, [wRPhi]
     ld [hl+], a
-    ld e, a
     ld a, [wRPhi + 1]
     ld [hl+], a
-    ld d, a
-    ; turned 80 degrees or more off the view?  then not a road that only runs away
-    bit 7, d
-    jr z, .absPos
-    xor a
-    sub e
-    ld e, a
-    sbc a
-    sub d
-    ld d, a
-.absPos
-    ld a, e
-    sub LOW(R_MONO)
-    ld a, d
-    sbc HIGH(R_MONO)
-    jr c, .runsAway
-    xor a
-    ld [wRMono], a
-.runsAway
     ld a, [wRPhi]
     ld l, a
     ld a, [wRPhi + 1]
@@ -239,11 +352,65 @@ EmitV:
     add hl, de
     call ProjectSlot
     pop hl
+    push hl
     ld de, V_RU
     add hl, de
     call ProjectSlot
+    pop hl
+    ; still a road that only runs away?  (the chain unbroken to here, both points in front, each
+    ; higher than the last vertex's or that one behind)
+    ld a, [wRNV]
+    ld b, a
+    ld a, [wRPre]
+    cp b
+    jr nz, .counted
+    or a
+    jr z, .chain                ; (the first vertex starts it)
+    ld bc, V_LY
+    call .higher
+    jr nc, .counted
+    ld bc, V_RY
+    call .higher
+    jr nc, .counted
+.chain
+    ld hl, wRPre
+    inc [hl]
+.counted
     ld hl, wRNV
     inc [hl]
+    ret
+.higher                         ; hl -> vertex, bc = a point's y: carry if it is in front and
+    push hl                     ; higher up than the last vertex's (or that is behind)
+    add hl, bc
+    ld a, [hl+]
+    ld e, a
+    ld d, [hl]
+    ld bc, V_LB - V_LY - 1      ; (its behind flag: V_LB - V_LY on from y, as V_RB - V_RY)
+    add hl, bc
+    ld a, [hl]
+    or a
+    jr nz, .no
+    ld bc, -V_SIZE
+    add hl, bc
+    ld a, [hl]                  ; the last vertex's: behind?
+    or a
+    jr nz, .yes
+    ld bc, V_LY - V_LB
+    add hl, bc
+    ld a, e                     ; y < its y?
+    sub [hl]
+    inc hl
+    ld a, d
+    sbc [hl]
+    pop hl
+    ret
+.yes
+    pop hl
+    scf
+    ret
+.no
+    pop hl
+    and a
     ret
 
 ; hl -> (u, z) of an edge point in a vertex: its (x, y) eight bytes on, if it is in front
@@ -274,14 +441,24 @@ ProjectSlot:
     ld a, [wPY]
     ld [hl+], a
     ld a, [wPY + 1]
-    ld [hl], a
+    ld [hl+], a
+    inc hl                      ; (in front: its flag, 16 on from u, 0)
+    inc hl
+    inc hl
+    inc hl
+    ld [hl], 0
     ret
 .behind
-    pop hl
+    pop hl                      ; (4 on from u)
+    ld bc, 12
+    add hl, bc
+    ld [hl], 1
     ret
 
-; The road, from wVerts into the spans.
-RenderRoad:
+; The road from wVerts into the spans, an edge at a time: set up, then RoadUnit until z.  The
+; part that only runs away (wRPre vertices) a side at a time, just each edge's x on every line;
+; the rest (if any) by quads, the lines the first part reached counting as quad 1's.
+RoadInit:
     ld hl, SPAN_L * 256 + R_TOP ; no line has any yet: left 255, right 0
     ld a, $FF
     REPT R_BOTTOM - R_TOP + 1
@@ -292,94 +469,142 @@ RenderRoad:
     REPT R_BOTTOM - R_TOP + 1
         ld [hl+], a
     ENDR
-    ld a, [wRMono]
-    or a
-    jr z, .quads
-    ; it only runs away: the left edge's x on each line it crosses, then the right edge's
+    ld [wRUnit], a
+    ld [wRSub], a
+    ld [wRStage], a
+    ld a, [wRPre]
+    cp 2
     ld a, 1
+    jr nc, .sides
+    ld a, 2                     ; (no part that runs away: all by quads)
+    ld [wRStage], a
+    xor a
+.sides
     ld [wRMode], a
+    ret
+
+; One edge of the road: nz while there are more.
+RoadUnit:
+    ld a, [wRStage]
+    cp 2
+    jr c, .side
+    jp z, .tags
+    jp .quad
+.side
+    ; the part that runs away: side wRMode (1 left, 2 right), edge wRUnit to the next vertex;
+    ; if it is the whole road, from its last vertex on to the vanishing point
     ld bc, V_LU
-    call .side
+    dec a
+    jr nz, .sideKnown
+    ld bc, V_RU
+.sideKnown
+    ld a, [wRUnit]
+    ld d, a
+    inc a
+    ld [wRUnit], a
+    ld hl, wRPre
+    cp [hl]
+    ld a, d
+    jr z, .sideEnd
+    call VertexA
+    add hl, bc
+    push hl
+    ld de, V_SIZE
+    add hl, de
+    ld d, h
+    ld e, l
+    pop hl
+    call WalkCam
+    or 1
+    ret
+.sideEnd
+    ld a, [wRNV]
+    cp [hl]
+    jr nz, .sideDone            ; (more road after it: the quads have that)
+    ld a, d
+    call VertexA
+    add hl, bc
+    ld d, h
+    ld e, l
+    call Vanish
+.sideDone
+    xor a                       ; that side done: the other
+    ld [wRUnit], a
+    ld hl, wRStage
+    inc [hl]
     ld a, 2
     ld [wRMode], a
-    ld bc, V_RU
-.side                           ; bc = the edge's offset in a vertex: from one vertex to the next
+    ld a, [hl]
+    cp 2
+    jr nz, .more
+    ld a, [wRNV]                ; both sides done: the whole road?
+    ld hl, wRPre
+    cp [hl]
+    ret z
+.more
+    or 1
+    ret
+.tags                           ; the rest by quads: the lines the part before reached are quad 1's
     xor a
-.sideNext
-    push af
-    push bc
-    call VertexA
-    add hl, bc
-    push hl
-    ld de, V_SIZE
-    add hl, de
-    ld d, h
-    ld e, l
-    pop hl
-    call WalkCam
-    pop bc
-    pop af
+    ld [wRMode], a
+    ld a, 3
+    ld [wRStage], a
+    ld hl, SPAN_L * 256 + R_TOP
+.tag
+    ld a, [hl]
+    inc a                       ; (left 255 and right 0: nothing)
+    jr nz, .tagged
+    inc h
+    ld a, [hl]
+    dec h
+    or a
+.tagged
+    ld a, 0
+    jr z, .tagIt
     inc a
-    ld e, a
+.tagIt
+    inc h
+    inc h
+    ld [hl], a
+    dec h
+    dec h
+    inc l
+    ld a, l
+    cp R_BOTTOM + 1
+    jr nz, .tag
+    ld a, [wRPre]               ; quads from the last vertex of that part (or the first)
+    or a
+    jr z, .fromFirst
+    dec a
+.fromFirst
+    ld [wRUnit], a
+    ld [wRQBase], a
+    xor a
+    ld [wRSub], a
+    ld a, 2
+    call SetQ
+    or 1
+    ret
+.quad                           ; quad wRUnit (vertex to the next): its left side, right side,
+    ld a, [wRUnit]              ; far end; then from the last vertex on to the vanishing point
     inc a
     ld hl, wRNV
     cp [hl]
-    ld a, e
-    jr c, .sideNext
-    ; and on to the vanishing point
-    ld a, [wRNV]
+    jr z, .quadVanish
     dec a
     call VertexA
-    push hl
-    add hl, bc
-    ld d, h
-    ld e, l
-    pop hl
-    jp Vanish
-.quads
-    xor a
-    ld [wRMode], a
-    ld hl, SPAN_T * 256 + R_TOP ; no quad has reached any line yet
-    REPT R_BOTTOM - R_TOP + 1
-        ld [hl+], a
-    ENDR
-    inc a
-    call SetQ
-    xor a
-.quad                           ; quad a: vertex a to vertex a + 1
-    push af
-    add 2
-    call SetQ
-    pop af
-    push af
-    call VertexA
-    push hl
+    ld a, [wRSub]
+    or a
     ld de, V_LU
-    add hl, de
-    push hl
-    ld de, V_SIZE
-    add hl, de
-    ld d, h
-    ld e, l
-    pop hl
-    call WalkCam                ; its left side
-    pop hl
-    push hl
+    jr z, .quadSide
+    dec a
     ld de, V_RU
-    add hl, de
-    push hl
-    ld de, V_SIZE
-    add hl, de
-    ld d, h
-    ld e, l
-    pop hl
-    call WalkCam                ; its right side
-    pop hl
-    ld de, V_SIZE + V_LU
+    jr z, .quadSide
+    ld de, V_SIZE + V_LU        ; (the far end: left point to right point)
     add hl, de
     ld d, h
     ld e, l
-    inc de                      ; (the far end: left point to right point)
+    inc de
     inc de
     inc de
     inc de
@@ -388,34 +613,46 @@ RenderRoad:
     call WalkCam
     xor a
     ld [wRChord], a
-    pop af
-    inc a
-    ld e, a
-    inc a
-    ld hl, wRNV
-    cp [hl]
-    ld a, e
-    jr c, .quad
-    ld a, [wRQ]
+    ld [wRSub], a
+    ld a, [wRQ]                 ; on to the next quad
     inc a
     call SetQ
-    ld a, [wRNV]
+    ld hl, wRUnit
+    inc [hl]
+    or 1
+    ret
+.quadSide
+    add hl, de
+    push hl
+    ld de, V_SIZE
+    add hl, de
+    ld d, h
+    ld e, l
+    pop hl
+    call WalkCam
+    ld hl, wRSub
+    inc [hl]
+    or 1
+    ret
+.quadVanish
     dec a
     call VertexA
-    push hl
+    ld a, [wRSub]
     ld de, V_LU
-    add hl, de
-    ld d, h
-    ld e, l
-    pop hl
-    push hl
-    call Vanish
-    pop hl
+    or a
+    jr z, .vanishSide
     ld de, V_RU
+.vanishSide
     add hl, de
     ld d, h
     ld e, l
-    ; fall through
+    call Vanish
+    ld hl, wRSub
+    inc [hl]
+    ld a, [hl]
+    cp 2
+    ret                         ; (z when both are done)
+
 ; The last vertex's heading runs on to its vanishing point on the horizon (unless it points
 ; more than 70 degrees off the camera's: then the road just ends).  de -> an edge point of the
 ; last vertex: the edge from it to there.
@@ -1698,10 +1935,14 @@ RenderInit:
 ; Each ground line's SCX and SCY from its span: the picture's line whose road is as wide, slid
 ; to where the span is.  A span that runs off one side is matched to a road at least 8 pixels
 ; wider than what shows, so that edge of it stays off screen.  (No road on it: left > right.)
+; 16 lines a call: nz while there are more.
 Finalize:
-    ldh a, [hBuiltScx]
-    ld d, a                     ; d = the SCX page (SCY's follows)
-    ld c, R_TOP
+    ld d, HIGH(wRoadScx)        ; (wRoadScy's page follows)
+    ld a, [wRLine]
+    ld c, a
+    add 16
+    ld [wRLine], a
+    ld [wRLineEnd], a
 .line
     ld b, SPAN_R
     ld a, [bc]
@@ -1735,9 +1976,10 @@ Finalize:
     inc h
     ld [hl], e
     inc c
-    ld a, c
-    cp R_BOTTOM + 1
+    ld a, [wRLineEnd]
+    cp c
     jr nz, .line
+    cp R_BOTTOM + 1
     ret
 .leftOnly
     ld a, 168

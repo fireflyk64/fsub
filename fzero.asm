@@ -828,6 +828,9 @@ StartRace:
     call InitLines
     ld a, HIGH(wLinesA)
     ldh [hFront], a
+    ld a, RENDER_BANK
+    ld [rROMB0], a
+    call RenderReset
     ldh a, [hMode]
     cp MODE_PRACTICE
     ld a, 0
@@ -1020,6 +1023,7 @@ MainLoop:
     call UpdateObject           ; (after the rivals: a boost pad's palette wins on its lines)
     call PlayerSprites
     call LinkPump
+    call BuildRoad
     ldh a, [hBuiltScx]          ; everything for this frame is staged: let VBlank show it
     dec a
     ldh [hReady], a
@@ -1030,6 +1034,9 @@ MainLoop:
     call LinkPump
     ldh a, [rLY]                ; load meter: the line on which this frame's work ended
     ldh [hLoad], a              ; (144 = started, wraps through 153 to 0; must stay < 144)
+    ld a, RENDER_BANK           ; and the time left before VBlank on the next picture of the
+    ld [rROMB0], a              ; road (render.asm)
+    call RenderLate
     jr MainLoop
 
 ; ---------------------------------------------------------------------------------------
@@ -1199,9 +1206,17 @@ BuildLines:
     ; the ground: the course's true shape, seen from behind the car (render.asm)
     ld a, b
     ldh [hBuiltScx], a          ; sprites look up where the road is on each line
+    ld a, GFX_BANK
+    ld [rROMB0], a
+    ret
+
+; The road (render.asm): on with the picture until the line deadline, and the last finished one
+; into this frame's buffer.  Last thing in the frame before it is handed over: it has the rest.
+BuildRoad:
     ld a, RENDER_BANK
     ld [rROMB0], a
-    call Render
+    call Render                 ; (as far as it gets this frame)
+    call RenderCopy             ; the last finished picture of the road, into this buffer
 .rendered                       ; (tools: the road is ready here)
     ld a, GFX_BANK
     ld [rROMB0], a

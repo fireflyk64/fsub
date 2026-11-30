@@ -14,11 +14,10 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
-from gen_render import (DT, EXP, LOD1, LOD2, LOG, NRM, SIN64, SM, TAN, UMAX, ZFAR,  # noqa: E402
+from gen_render import (DT, EXP, LOD1, LOD2, LOG, MAXV, NRM, SIN64, SM, TAN, UMAX, ZFAR,  # noqa: E402
                         ZNEAR, FULL_LINE, project)
 
 PLAYER_Z = 175
-MAXV = 14                       # vertices at most
 TOP, BOTTOM = 40, 135           # ground lines on screen (136 on: the status bar)
 
 
@@ -239,14 +238,45 @@ def spans(bends, s_car, x_car, facing):
         if vanish and e[1] >= zn:
             sp.edge(scr(e), vp)
 
-    mono = all(min(v[2], 65536 - v[2]) < 14564 for v in verts)
-    if mono:                                    # it only runs away: each edge's x, line by line
+    # the part that only runs away: each vertex's edge points higher than the last's (behind
+    # counts as below)
+    pre = 1
+    for i in range(1, len(pts)):
+        ok = True
+        for side in (0, 1):
+            p, q = pts[i][side], pts[i - 1][side]
+            if p[1] < zn:
+                ok = False
+            elif q[1] >= zn and not scr(p)[1] < scr(q)[1]:
+                ok = False
+        if not ok:
+            break
+        pre += 1
+    n = len(pts)
+    sp.pre = pre
+    if pre >= 2:                                # that part: each edge's x, line by line
         for side in (0, 1):
             sp.mode = 1 + side
-            for i in range(len(pts) - 1):
+            for i in range(pre - 1):
                 walk_cam(pts[i][side], pts[i + 1][side])
-            to_vp(pts[-1][side])
-        return sp, verts
+            if pre == n:
+                to_vp(pts[-1][side])
+        if pre == n:
+            return sp, verts
+        for y in range(TOP, BOTTOM + 1):        # its lines are quad 1's
+            sp.T[y] = 1 if sp.L[y] != 255 or sp.R[y] != 0 else 0
+    sp.mode = 0
+    start = max(pre - 1, 0)
+    sp.q = 2
+    for i in range(start, n - 1):
+        (l0, r0), (l1, r1) = pts[i], pts[i + 1]
+        walk_cam(l0, l1)
+        walk_cam(r0, r1)
+        walk_cam(l1, r1, chord=True)
+        sp.q += 1
+    for e in pts[-1]:
+        to_vp(e)
+    return sp, verts
     sp.q = 1
     for i in range(len(pts) - 1):
         sp.q = i + 2
