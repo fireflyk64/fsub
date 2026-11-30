@@ -215,15 +215,15 @@ SECTION "vblank vector", ROM0[$40]
 ;    first call then switches the interrupt over to HBlank for the rest of the frame.
 ;  - The two once-a-frame jobs (that switch, and changing tile block at the horizon: the sky is
 ;    drawn from the $8000 block, the ground from the $8800 one) are found with one mask test:
-;    lines 32 and 40 have three low zero bits (as do a few more, which do nothing).
+;    lines 32 and 40 have three low zero bits (as do a few more, which do nothing).  At the
+;    status bar (line 136, likewise) it switches back: its 8 lines share one palette.
 ; A Game Boy Color has no BGP: the line's BGP value picks its four colours from wPalPages,
 ; and they are written into BG palette 0.  Everything must land before the next line is
 ; drawn (palette RAM shuts while a line is drawn), and on a line crowded with sprites the
 ; HBlank is short, so the order is: SCX, SCY, the two colours that change line to line (2 and
 ; 3), then 0 and 1, which almost never do (if they miss, the line keeps the last line's).
 ; It is placed right at the vector (and runs on through the unused vectors after it).
-    ASSERT SKY_STATIC == 32 && HORIZON == 40
-    ASSERT LOW(rBCPD) == LOW(rBCPS) + 1
+    ASSERT SKY_STATIC == 32 && HORIZON == 40 && HUD_LINE == 136
 SECTION "stat vector", ROM0[$48]
 StatISR:
     push af
@@ -248,48 +248,56 @@ StatISR:
     ldh a, [hLastBgp]
     xor l
     jr z, .same
-    push bc
-    ld b, a
+    and %00001111               ; (colours 0 and 1 too?  The flags last past the loads.)
     ld a, l
     ldh [hLastBgp], a
     ld h, HIGH(wPalPages)
-    ld c, LOW(rBCPS)
+    jr nz, .all
     ld a, BCPSF_AUTOINC | 4     ; palette 0, colour 2
-    ldh [c], a
-    inc c
+    ldh [rBCPS], a
     ld a, [hl]
-    ldh [c], a
+    ldh [rBCPD], a
     inc h
     ld a, [hl]
-    ldh [c], a
+    ldh [rBCPD], a
     inc h
     ld a, [hl]
-    ldh [c], a
+    ldh [rBCPD], a
     inc h
     ld a, [hl]
-    ldh [c], a
-    ld a, b                     ; colours 0 and 1 too?
-    and %00001111
-    jr z, .palDone
-    inc h
-    dec c
-    ld a, BCPSF_AUTOINC         ; colour 0
-    ldh [c], a
-    inc c
-    ld a, [hl]
-    ldh [c], a
-    inc h
-    ld a, [hl]
-    ldh [c], a
-    inc h
-    ld a, [hl]
-    ldh [c], a
-    inc h
-    ld a, [hl]
-    ldh [c], a
-.palDone
-    pop bc
+    ldh [rBCPD], a
 .same
+    pop hl
+    pop af
+    reti
+.all
+    ld a, BCPSF_AUTOINC | 4
+    ldh [rBCPS], a
+    ld a, [hl]
+    ldh [rBCPD], a
+    inc h
+    ld a, [hl]
+    ldh [rBCPD], a
+    inc h
+    ld a, [hl]
+    ldh [rBCPD], a
+    inc h
+    ld a, [hl]
+    ldh [rBCPD], a
+    inc h
+    ld a, BCPSF_AUTOINC         ; colour 0
+    ldh [rBCPS], a
+    ld a, [hl]
+    ldh [rBCPD], a
+    inc h
+    ld a, [hl]
+    ldh [rBCPD], a
+    inc h
+    ld a, [hl]
+    ldh [rBCPD], a
+    inc h
+    ld a, [hl]
+    ldh [rBCPD], a
     pop hl
     pop af
     reti
@@ -298,7 +306,13 @@ StatISR:
     cp HORIZON
     jr z, .split
     cp SKY_STATIC
+    jr z, .hblank
+    cp HUD_LINE
     jr nz, .regs
+    ld a, STATF_LYC             ; the status bar's lines are all alike: this one's, then none
+    ldh [rSTAT], a              ; till next frame
+    jr .regs
+.hblank
     ld a, STATF_MODE00          ; first call of the frame (from LY=LYC): from here on, HBlank
     ldh [rSTAT], a
     jr .regs

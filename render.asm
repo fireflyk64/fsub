@@ -928,7 +928,7 @@ RoadUnit1:
     ld d, h
     ld e, l
     pop hl
-    call WalkCam
+    call SideEdge
     or 1
     ret
 .sideEnd
@@ -1789,6 +1789,262 @@ Project:
     ld a, h
     ld [wPX + 1], a
     ret
+
+; ---------------------------------------------------------------------------------------------
+; One side of the road that runs away, from vertex i's point to vertex i + 1's: hl -> the near
+; one's slot, de -> the far one's (in the chain the far one is higher up the screen).  Both in
+; front, two lines or more apart and near the screen (the usual): worked out here, in registers,
+; and straight to RamWrite.  Otherwise the general way (WalkCam, WalkScreen), which gets the same.
+SideEdge:
+    push hl
+    ld bc, V_LB - V_LU          ; (behind flags)
+    add hl, bc
+    ld a, [hl]
+    ld h, d
+    ld l, e
+    add hl, bc
+    or [hl]
+    pop hl
+    jp nz, WalkCam
+    ld bc, 8                    ; their screen points, the far one's first (the higher end)
+    push hl
+    ld h, d
+    ld l, e
+    add hl, bc
+    ld a, [hl+]
+    ld [wEX0], a
+    ld a, [hl+]
+    ld [wEX0 + 1], a
+    ld a, [hl+]
+    ld [wEY0], a
+    ld e, a
+    ld a, [hl]
+    ld [wEY0 + 1], a
+    ld d, a                     ; de = y0
+    pop hl
+    add hl, bc
+    ld a, [hl+]
+    ld [wEX1], a
+    ld a, [hl+]
+    ld [wEX1 + 1], a
+    ld a, [hl+]
+    ld [wEY1], a
+    ld h, [hl]
+    ld l, a                     ; hl = y1
+    ld a, h
+    ld [wEY1 + 1], a
+    cp R_BOTTOM + 1             ; last: floor(y1), no lower than R_BOTTOM
+    jr c, .lastOk
+    ld a, R_BOTTOM
+.lastOk
+    ld [wELast], a
+    ld b, a
+    ld a, e                     ; first: ceil(y0)
+    add $FF
+    ld a, d
+    adc 0
+    ld [wEFirst], a
+    ld c, a
+    ld a, b
+    cp c
+    ret c                       ; (crosses no line on screen)
+    ld a, l                     ; dy
+    sub e
+    ld l, a
+    ld a, h
+    sbc d
+    ld h, a
+    cp 2
+    jp c, WalkScreen.some       ; (under two lines)
+    ld a, [wEX0]                ; both ends near the screen?  (-88..391 pixels)
+    add LOW(704)
+    ld a, [wEX0 + 1]
+    adc HIGH(704)
+    cp 15
+    jp nc, WalkScreen.some
+    ld a, [wEX1]
+    add LOW(704)
+    ld a, [wEX1 + 1]
+    adc HIGH(704)
+    cp 15
+    jp nc, WalkScreen.some
+    push hl
+    ld b, 6                     ; (a few lines' time at least, or it is put off)
+    call DeadlineIn
+    pop hl
+    jr nc, .inTime
+    ld a, 1
+    ld [wRAbort], a
+    ret
+.inTime
+    ld a, [wEX0]                ; de = dx
+    ld c, a
+    ld a, [wEX1]
+    sub c
+    ld e, a
+    ld a, [wEX0 + 1]
+    ld c, a
+    ld a, [wEX1 + 1]
+    sbc c
+    ld d, a
+    call Log2                   ; hl = log2 dy
+    push hl
+    ld h, d
+    ld l, e
+    xor a
+    bit 7, h
+    jr z, .dxPos
+    sub l
+    ld l, a
+    sbc a
+    sub h
+    ld h, a
+    ld a, 1
+.dxPos
+    ld [wENeg], a
+    ld a, h
+    or l
+    jr z, .dxZero
+    call Log2                   ; log |dx| - log dy
+    pop de
+    ld a, l
+    sub e
+    ld l, a
+    ld a, h
+    sbc d
+    ld h, a
+    jr .ls
+.dxZero
+    pop de
+    ld hl, $8000                ; (straight down: a slope of 0)
+.ls
+    push hl
+    ld bc, 12 * 256             ; slope = 2^(ls + 12): 9.7 pixels a line, no steeper than 32767
+    add hl, bc
+    ld b, h
+    ld c, l
+    call Exp2
+    ld a, h
+    or a
+    jr nz, .sat
+    bit 7, d
+    jr z, .slopeOk
+.sat
+    ld de, $7FFF
+.slopeOk
+    ld a, [wENeg]
+    or a
+    jr z, .slopePos
+    xor a
+    sub e
+    ld e, a
+    sbc a
+    sub d
+    ld d, a
+.slopePos
+    ld a, e
+    ld [wESlope], a
+    ld a, d
+    ld [wESlope + 1], a
+    pop hl                      ; ls
+    ld a, [wEY0]                ; the first line's offset: frac * slope = 2^(log2 frac + ls + 4)
+    cpl
+    inc a
+    jr z, .noFrac
+    ld c, a
+    ld b, HIGH(RLog8L)
+    ld a, [bc]
+    add l
+    ld l, a
+    inc b
+    ld a, [bc]
+    adc h
+    add 4
+    ld b, a
+    ld c, l
+    call Exp2
+    ld a, [wENeg]
+    or a
+    jr z, .offDone
+    xor a
+    sub e
+    ld e, a
+    sbc a
+    sub d
+    ld d, a
+    jr .offDone
+.noFrac
+    ld de, 0
+.offDone
+    ld a, [wEX0]                ; x = (x0 + 768) * 16 + the offset
+    ld l, a
+    ld a, [wEX0 + 1]
+    add HIGH(768)
+    ld h, a
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, de
+    ld a, [wEFirst]
+    ld c, a
+    cp R_TOP
+    jr nc, .fromTop
+    ld a, [wESlope]             ; (the vanishing edges start at 39: a step down)
+    ld e, a
+    ld a, [wESlope + 1]
+    ld d, a
+    add hl, de
+    ld c, R_TOP
+.fromTop
+    ld a, [wRResume]            ; put off part way last time: on from there
+    or a
+    jr z, .fresh
+    xor a
+    ld [wRResume], a
+    ld a, [wRResX]
+    ld l, a
+    ld a, [wRResX + 1]
+    ld h, a
+    ld a, [wRResLine]
+    ld c, a
+.fresh
+    ld a, [wELast]
+    inc a
+    sub c
+    ret z
+    ret c
+    ld e, a                     ; e = lines to go
+    push hl
+    call TimeLines
+    pop hl
+    cp e
+    jr nc, .allOfIt
+    cp 4
+    jr nc, .partWay
+    ld a, 1
+    ld [wRAbort], a
+    jp WalkScreen.stopped
+.partWay
+    ld e, a
+    ld a, 1
+    ld [wRAbort], a
+.allOfIt
+    ld a, c
+    add e
+    ld [RamWrite.last + 1], a
+    ld a, [wRMode]
+    add SPAN_L - 1
+    ld b, a
+    ld a, [wESlope]
+    ld e, a
+    ld a, [wESlope + 1]
+    ld d, a
+    call RamWrite
+    ld a, [wRAbort]
+    or a
+    ret z
+    jp WalkScreen.stopped
 
 ; ---------------------------------------------------------------------------------------------
 ; An edge between two points in camera space: hl -> one's (u, z) in a slot, de -> the other's
