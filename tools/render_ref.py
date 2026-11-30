@@ -119,15 +119,11 @@ def edges(v):
 
 
 def clip(a, b):
-    """The point where a (behind: z < ZNEAR) to b (in front) crosses z = ZNEAR, by halving."""
+    """The point where a (behind: z < ZNEAR) to b (in front) crosses z = ZNEAR."""
     zn = ZNEAR * 8
-    for _ in range(8):
-        mu, mz = (a[0] + b[0]) >> 1, (a[1] + b[1]) >> 1
-        if mz < zn:
-            a = (mu, mz)
-        else:
-            b = (mu, mz)
-    return b
+    t = exp2(log2v(zn - a[1]) - log2v(b[1] - a[1]) + 2048)
+    t = min(t, 255)
+    return (a[0] + (((b[0] - a[0]) * t) >> 8), zn)
 
 
 class Spans:

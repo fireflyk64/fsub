@@ -48,10 +48,10 @@ DEF V_RY EQU 20
 DEF V_LB EQU 22                     ; (1: that edge point is behind the near plane)
 DEF V_RB EQU 26
 DEF V_SIZE EQU 32
-DEF R_DEADLINE  EQU 96             ; Render starts nothing new from this line (the picture
+DEF R_DEADLINE  EQU 104             ; Render starts nothing new from this line (the picture
                                     ; must be copied and the frame handed over before VBlank);
                                     ; it carries on after the frame is handed over (RenderLate)
-DEF R_LATE      EQU 120             ; ...and then until this one, and on in the next frame
+DEF R_LATE      EQU 132             ; ...and then until this one, and on in the next frame
 DEF ROAD_STAMP  EQU 200             ; (a line buffer's SCX page: the picture of the road it has)
 DEF R_SAMPLES   EQU 15              ; samples of the course at most (8 bytes each: along, u, z,
 DEF S_DS EQU 0                      ; the heading on to the next), in the parts of wRoadScx's
@@ -95,6 +95,9 @@ wRoadGen: db        ; pictures of the road finished (wRoadScx, wRoadScy hold the
 wRLate:  db         ; Render is running after the frame was handed over (the deadline R_LATE)
 wRAbort: db         ; an edge would not fit before the deadline: its unit is put off
 wRKeep:  ds 5       ; (RoadUnit: wRUnit, wRSub, wRMode, wRStage, wRQ as they were)
+wRResume: db        ; a quick walk was stopped part way: on from wRResLine, x wRResX
+wRResLine: db
+wRResX:  ds 2
 ; The course near the car, for placing sprites (ProjectOnRoad): a sample at every step of the
 ; walk (where it is along the road from the car, in camera space, the heading on to the next),
 ; for the picture being made and for the one on screen.
@@ -512,6 +515,47 @@ Sra3:
     rr l
     ret
 
+; a = how many lines the quick walk has time for before the deadline (a third of a line
+; each with quads, a sixth for one side's x; 255 in VBlank).  Keeps c, e.
+TimeLines:
+    ld a, [wRLate]
+    or a
+    ld b, R_DEADLINE - 3
+    jr z, .limit
+    ld b, R_LATE - 3
+.limit
+    ldh a, [rLY]
+    cp 144
+    jr nc, .lots
+    ld d, a
+    ld a, b
+    sub d
+    jr c, .none
+    ld b, a                     ; lines of time
+    ld a, [wRMode]
+    or a
+    ld a, b
+    jr z, .thirds
+    cp 42
+    jr nc, .lots
+    add a                       ; x 6
+    add b
+    add a
+    ret
+.thirds
+    cp 85
+    jr nc, .lots
+    ld d, a
+    add a
+    add d                       ; x 3
+    ret
+.lots
+    ld a, 255
+    ret
+.none
+    xor a
+    ret
+
 ; carry if b lines from now is past the deadline (see Deadline)
 DeadlineIn:
     ld a, [wRLate]
@@ -786,6 +830,8 @@ ProjectSlot:
 ; part that only runs away (wRPre vertices) a side at a time, just each edge's x on every line;
 ; the rest (if any) by quads, the lines the first part reached counting as quad 1's.
 RoadInit:
+    xor a
+    ld [wRResume], a
     ld hl, SPAN_L * 256 + R_TOP ; no line has any yet: left 255, right 0
     ld a, $FF
     REPT R_BOTTOM - R_TOP + 1
@@ -1675,68 +1721,70 @@ Copy4:
     ENDR
     ret
 
-; wCA (behind the near plane) to wCB (in front): halve the edge 8 times, keeping the half that
-; crosses; wCB ends just in front of the plane.
+; wCA (behind the near plane) to wCB (in front): wCB becomes where the edge crosses the plane,
+; t = (ZN - zA) / (zB - zA) of the way (log tables: 8 bits of it is plenty), z = ZN exactly.
 Clip:
-    ld b, 8
-.halve
-    push bc
-    ld hl, wCA
-    ld de, wCB
-    call Mid16                  ; u
-    push hl
-    ld hl, wCA + 2
-    ld de, wCB + 2
-    call Mid16                  ; z
-    call InFront
-    pop de                      ; u
-    jr c, .behind
-    ld a, e
-    ld [wCB], a
-    ld a, d
-    ld [wCB + 1], a
-    ld a, l
-    ld [wCB + 2], a
-    ld a, h
-    ld [wCB + 3], a
-    jr .next
-.behind
-    ld a, e
-    ld [wCA], a
-    ld a, d
-    ld [wCA + 1], a
-    ld a, l
-    ld [wCA + 2], a
-    ld a, h
-    ld [wCA + 3], a
-.next
-    pop bc
-    dec b
-    jr nz, .halve
-    ret
-
-; hl = floor(([hl] + [de]) / 2), signed words, without overflow: a / 2 + b / 2 + (a & b & 1)
-Mid16:
-    ld a, [de]
+    ld a, [wCA + 2]             ; ZN - zA
     ld c, a
-    inc de
-    ld a, [de]
-    ld b, a                     ; bc = b
-    ld a, [hl+]
-    ld h, [hl]
-    ld l, a                     ; hl = a
-    ld a, l
-    and c
-    and 1
+    ld a, LOW(R_ZN)
+    sub c
+    ld l, a
+    ld a, [wCA + 3]
+    ld c, a
+    ld a, HIGH(R_ZN)
+    sbc c
+    ld h, a
+    call Log2
+    push hl
+    ld a, [wCA + 2]             ; zB - zA
+    ld c, a
+    ld a, [wCB + 2]
+    sub c
+    ld l, a
+    ld a, [wCA + 3]
+    ld c, a
+    ld a, [wCB + 3]
+    sbc c
+    ld h, a
+    call Log2
+    pop de
+    ld a, e                     ; log t = log (ZN - zA) - log (zB - zA) + 8 (256ths)
+    sub l
+    ld c, a
+    ld a, d
+    sbc h
+    add 8
+    ld b, a
+    call Exp2                   ; h:d:e = t (256 = all the way)
+    ld a, h
+    or d
+    ld a, e
+    jr z, .tKnown
+    ld a, 255
+.tKnown
     push af
-    sra h
-    rr l
-    sra b
-    rr c
-    add hl, bc
+    ld a, [wCA]                 ; u = uA + (uB - uA) t
+    ld c, a
+    ld a, [wCB]
+    sub c
+    ld e, a
+    ld a, [wCA + 1]
+    ld c, a
+    ld a, [wCB + 1]
+    sbc c
+    ld d, a
     pop af
-    ret z
-    inc hl
+    call MulS16U8Hi
+    ld a, [wCA]
+    add l
+    ld [wCB], a
+    ld a, [wCA + 1]
+    adc h
+    ld [wCB + 1], a
+    ld a, LOW(R_ZN)
+    ld [wCB + 2], a
+    ld a, HIGH(R_ZN)
+    ld [wCB + 3], a
     ret
 
 ; ---------------------------------------------------------------------------------------------
@@ -1783,33 +1831,9 @@ WalkScreen:
     jr z, .some
     ret nc                      ; crosses no line on screen
 .some
-    ld a, [wEFirst]             ; time enough before the deadline for its lines?  (a third of a
-    cp R_TOP                    ; line each and a few more: if not, the unit is put off to the
-    jr nc, .fromLine            ; next frame, RoadUnit)
-    ld a, R_TOP
-.fromLine
-    cpl
-    inc a
-    add b                       ; lines - 1
-    ld c, a
-    srl a
-    srl a
-    srl c
-    srl c
-    srl c
-    srl c
-    add c                       ; (~ a third, for quads and tags)
-    ld c, a
-    ld a, [wRMode]
-    or a
-    ld a, c
-    jr z, .tagged
-    srl a                       ; (a side's x alone: a sixth)
-.tagged
-    add 4
-    ld b, a
-    call DeadlineIn
-    jr nc, .inTime
+    ld b, 6                     ; (a few lines' time at least, or the unit is put off to the
+    call DeadlineIn             ; next frame, RoadUnit; the quick walk can stop part way below,
+    jr nc, .inTime              ; the others must fit whole)
     ld a, 1
     ld [wRAbort], a
     ret
@@ -1951,18 +1975,49 @@ WalkScreen:
     add hl, de
     ld c, R_TOP
 .fromTop
+    ld a, [wRResume]            ; put off part way last time: on from there
+    or a
+    jr z, .fresh
+    xor a
+    ld [wRResume], a
+    ld a, [wRResX]
+    ld l, a
+    ld a, [wRResX + 1]
+    ld h, a
+    ld a, [wRResLine]
+    ld c, a
+.fresh
     ld a, [wELast]
     inc a
-    cp c
+    sub c
     ret z
     ret c
-    ld b, a
+    ld e, a                     ; e = lines to go
+    push hl
+    call TimeLines              ; a = lines there is time for
+    pop hl
+    cp e
+    jr nc, .allOfIt
+    cp 4
+    jr nc, .partWay
+    ld a, 1                     ; (hardly any: put off, from here)
+    ld [wRAbort], a
+    jr .stopped
+.partWay
+    ld e, a
+    ld a, 1
+    ld [wRAbort], a
+.allOfIt
+    ld a, c
+    add e
+    ld b, a                     ; b = the line to stop at
     ld a, [wRMode]
     or a
     ld a, b
     jr nz, .write
     ld [RamWalk.last + 1], a
-    jp RamWalk
+    call RamWalk
+    jr .walked
 .write                          ; (one side of a road that only runs away: just its x)
     ld [RamWrite.last + 1], a
     ld a, [wRMode]
@@ -1972,7 +2027,21 @@ WalkScreen:
     ld e, a
     ld a, [RamWalk.slope + 2]
     ld d, a
-    jp RamWrite
+    call RamWrite
+.walked
+    ld a, [wRAbort]             ; stopped part way: where, for next time
+    or a
+    ret z
+.stopped
+    ld a, l
+    ld [wRResX], a
+    ld a, h
+    ld [wRResX + 1], a
+    ld a, c
+    ld [wRResLine], a
+    ld a, 1
+    ld [wRResume], a
+    ret
 .nearScreen                     ; hl -> x (13.3): carry if -88..391 pixels
     ld a, [hl+]
     ld h, [hl]
@@ -1994,7 +2063,25 @@ WalkScreen:
     ld d, a
     ret
 .slow
-    ; far off the screen: 16.8 x, a 24-bit slope, a line at a time
+    ; far off the screen: 16.8 x, a 24-bit slope, a line at a time (all of it before the
+    ; deadline: a third of a line each)
+    ld a, [wEFirst]
+    ld c, a
+    ld a, [wELast]
+    sub c
+    srl a
+    ld c, a
+    srl a
+    add c
+    srl a                       ; (3/8)
+    add 4
+    ld b, a
+    call DeadlineIn
+    jr nc, .slowFits
+    ld a, 1
+    ld [wRAbort], a
+    ret
+.slowFits
     ld bc, 13 * 256             ; slope = 2^(log |dx| - log dy + 13): 16.8 pixels a line
     call SlopeExp
     ld a, e
