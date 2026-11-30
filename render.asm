@@ -2389,9 +2389,23 @@ LeanEdge:
 .write                          ; (one side of a road that only runs away: just its x)
     ld a, b
     ld [RamWrite.last + 1], a
+    ld [RamWriteFast.last + 1], a
     ld a, [wRMode]
     add SPAN_L - 1
     ld b, a
+    call OnScreen
+    jr nc, .clamped
+    ld de, -96 * 128
+    add hl, de
+    ld a, [wESlope]
+    ld e, a
+    ld a, [wESlope + 1]
+    ld d, a
+    call RamWriteFast
+    ld de, 96 * 128
+    add hl, de
+    jr .walked
+.clamped
     ld a, [wESlope]
     ld e, a
     ld a, [wESlope + 1]
@@ -2801,9 +2815,23 @@ WalkScreen:
     jr .walked
 .write                          ; (one side of a road that only runs away: just its x)
     ld [RamWrite.last + 1], a
+    ld [RamWriteFast.last + 1], a
     ld a, [wRMode]
     add SPAN_L - 1
     ld b, a
+    call OnScreen
+    jr nc, .clamped
+    ld de, -96 * 128
+    add hl, de
+    ld a, [RamWalk.slope + 1]
+    ld e, a
+    ld a, [RamWalk.slope + 2]
+    ld d, a
+    call RamWriteFast
+    ld de, 96 * 128
+    add hl, de
+    jr .walked
+.clamped
     ld a, [RamWalk.slope + 1]
     ld e, a
     ld a, [RamWalk.slope + 2]
@@ -3259,12 +3287,81 @@ ENDL
 RamWalkRomEnd:
     ASSERT RamWalk + (RamWalkRomEnd - RamWalkRom) <= SPAN_T * 256 + 256
 
+; RamWrite for an edge whose ends are both well on screen (OnScreen): no clamps, x without its 96
+; pixels (hl less 96 * 128), two lines a turn.  In work RAM bank 2, which is in while Render runs.
+RamFastRom:
+LOAD "ram write fast", WRAMX[wVerts + R_MAXV * V_SIZE], BANK[2]
+RamWriteFast:
+    ld a, [RamWriteFast.last + 1]   ; (an odd number of lines: the second half first)
+    sub c
+    rra
+    jr c, .second
+.pair
+    ld a, l
+    add a
+    ld a, h
+    adc a
+    ld [bc], a
+    add hl, de
+    inc c
+.second
+    ld a, l
+    add a
+    ld a, h
+    adc a
+    ld [bc], a
+    add hl, de
+    inc c
+    ld a, c
+.last
+    cp 0
+    jr nz, .pair
+    ret
+ENDL
+RamFastRomEnd:
+    ASSERT RamWriteFast + (RamFastRomEnd - RamFastRom) <= wRoadScx
+
 ; At power on: the quick walks into RAM.
 RenderInit:
     ld de, RamWalkRom
     ld hl, RamWalk
     ld bc, RamWalkRomEnd - RamWalkRom
-    jp Copy
+    call Copy
+    ld a, 2
+    ldh [rSVBK], a
+    ld de, RamFastRom
+    ld hl, RamWriteFast
+    ld bc, RamFastRomEnd - RamFastRom
+    call Copy
+    ld a, 1
+    ldh [rSVBK], a
+    ret
+
+; carry if both ends of the edge (wEX0, wEX1) are 1..158 pixels across: then every line it
+; crosses is on screen, and RamWriteFast gives what RamWrite would.  Keeps bc, hl.
+OnScreen:
+    ld a, [wEX0]
+    ld e, a
+    ld a, [wEX0 + 1]
+    ld d, a
+    call .one
+    ret nc
+    ld a, [wEX1]
+    ld e, a
+    ld a, [wEX1 + 1]
+    ld d, a
+.one                            ; de = x (13.3): carry if 8 <= x < 1272
+    ld a, e
+    sub 8
+    ld a, d
+    sbc 0
+    ccf
+    ret nc                      ; (below 8: no carry)
+    ld a, e
+    sub LOW(1272)
+    ld a, d
+    sbc HIGH(1272)
+    ret
 
 ; ---------------------------------------------------------------------------------------------
 ; Each ground line's SCX and SCY from its span: the picture's line whose road is as wide, slid
