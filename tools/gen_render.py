@@ -168,6 +168,7 @@ def main():
     words("r_dt.bin", DT)
     bytes_("r_sm.bin", SM)
     words("r_recip.bin", RECIP)
+    bytes_("r_sin8.bin", sin_table(64))
     bytes_("r_log.bin", LOG)
     words("r_exp.bin", EXP)
     bytes_("r_wline.bin", [s[0] for s in src])

@@ -53,6 +53,14 @@ DEF R_DEADLINE  EQU 104             ; Render starts nothing new from this line (
                                     ; it carries on after the frame is handed over (RenderLate)
 DEF R_LATE      EQU 132             ; ...and then until this one, and on in the next frame
 DEF ROAD_STAMP  EQU 200             ; (a line buffer's SCX page: the picture of the road it has)
+DEF R_SAMPLES   EQU 15              ; samples of the course at most (8 bytes each: along, u, z,
+DEF S_DS EQU 0                      ; the heading on to the next), in the parts of wRoadScx's
+DEF S_U  EQU 2                      ; and wRoadScy's pages that are not lines
+DEF S_Z  EQU 4
+DEF S_A  EQU 6
+DEF SAMPLES0    EQU $D600 + R_BOTTOM + 1
+DEF SAMPLES1    EQU $D700 + R_BOTTOM + 1
+    ASSERT LOW(SAMPLES0) + R_SAMPLES * 8 <= 256
 
 SECTION "span l", WRAM0[SPAN_L * 256 + R_TOP]
     ds R_BOTTOM - R_TOP + 1
@@ -85,6 +93,21 @@ wRLine:  db         ; ...the line Finalize has got to, and where this call of it
 wRLineEnd: db
 wRoadGen: db        ; pictures of the road finished (wRoadScx, wRoadScy hold the last)
 wRLate:  db         ; Render is running after the frame was handed over (the deadline R_LATE)
+; The course near the car, for placing sprites (ProjectOnRoad): a sample at every step of the
+; walk (where it is along the road from the car, in camera space, the heading on to the next),
+; for the picture being made and for the one on screen.
+wRSCar:  ds 2       ; the car's place along the race (units), for the picture being made
+wRShownSCar: ds 2   ; ...and for the one on screen
+wRSdS:   ds 2       ; the walk's place along the road from the car (units)
+wRNS:    db         ; samples so far
+wRShownNS: db       ; ...in the picture on screen
+wRShown: db         ; which sample buffer that is (0, 1)
+wPOX:    db         ; (ProjectOnRoad) across the road
+wPOT:    db         ; ...how far past its sample
+wPOS:    db         ; ...64 sin, 64 cos of the heading on from it
+wPOC:    db
+wPOU:    ds 2       ; ...its point in camera space
+wPOZ:    ds 2
 wELy:    ds 2       ; (WalkScreen) log2 of the edge's height
 wELs:    ds 2       ; ...log2 of its slope (less 12): width over height
 wENeg:   db         ; ...it runs leftward down the screen
@@ -158,6 +181,9 @@ Render:
 .start                          ; the course, walked into wVerts (with this frame's car)
     call Setup
     xor a
+    ld [wRNS], a
+    call Sample
+    xor a
     ld [wRNV], a
     ld [wRFar], a
     ld [wRPre], a
@@ -202,11 +228,281 @@ Render:
 .done                           ; (tools: a picture is finished here)
     ld hl, wRoadGen
     inc [hl]
+    ld a, [wRShown]             ; its samples and its car go with it
+    xor 1
+    ld [wRShown], a
+    ld a, [wRNS]
+    ld [wRShownNS], a
+    ld a, [wRSCar]
+    ld [wRShownSCar], a
+    ld a, [wRSCar + 1]
+    ld [wRShownSCar + 1], a
     xor a
     ld [wRPhase], a
 .yield
     ld a, 1
     ldh [rSVBK], a
+    ret
+
+; hl -> the sample buffer being made
+SampleBuf:
+    ld hl, SAMPLES1
+    ld a, [wRShown]
+    or a
+    ret z
+    ld hl, SAMPLES0
+    ret
+
+; The walk's point becomes the next sample (if there is room)
+Sample:
+    ld a, [wRNS]
+    cp R_SAMPLES
+    ret nc
+    inc a
+    ld [wRNS], a
+    dec a
+    add a
+    add a
+    add a
+    ld e, a
+    call SampleBuf
+    ld a, l
+    add e
+    ld l, a
+    ld a, [wRSdS]
+    ld [hl+], a
+    ld a, [wRSdS + 1]
+    ld [hl+], a
+    ld a, [wRPU]
+    ld [hl+], a
+    ld a, [wRPU + 1]
+    ld [hl+], a
+    ld a, [wRPZ]
+    ld [hl+], a
+    ld a, [wRPZ + 1]
+    ld [hl+], a
+    ld a, [wRPhi]               ; (the heading on: this, unless a step sets it)
+    ld [hl+], a
+    ld a, [wRPhi + 1]
+    ld [hl], a
+    ret
+
+; hl = the heading from the last sample on to the next
+SampleHeading:
+    ld a, [wRNS]
+    or a
+    ret z
+    cp R_SAMPLES + 1
+    ret nc
+    dec a
+    add a
+    add a
+    add a
+    add S_A
+    ld e, a
+    ld d, h
+    ld c, l
+    call SampleBuf
+    ld a, l
+    add e
+    ld l, a
+    ld [hl], c
+    inc l
+    ld [hl], d
+    ret
+
+; Where a thing on the road shows, in the picture on screen: de = its place along the race
+; (units), b = across the road (signed units).  Carry if it does not show; else c = its ground
+; line's depth d (1 at the horizon, up to 96) and b = its screen x.  (UpdateRivals, UpdateObject)
+ProjectOnRoad:
+    ld a, 2
+    ldh [rSVBK], a
+    ld a, b
+    ld [wPOX], a
+    ld a, [wRShownSCar]         ; along the road from the car
+    ld c, a
+    ld a, e
+    sub c
+    ld e, a
+    ld a, [wRShownSCar + 1]
+    ld c, a
+    ld a, d
+    sbc c
+    ld d, a
+    ld hl, SAMPLES0             ; the samples on screen
+    ld a, [wRShown]
+    or a
+    jr z, .buf
+    ld hl, SAMPLES1
+.buf
+    ld a, [wRShownNS]
+    or a
+    jp z, .hidden
+    ld b, a
+    ld a, e                     ; before the first: not on screen
+    sub [hl]
+    inc l
+    ld a, d
+    sbc [hl]
+    dec l
+    bit 7, a
+    jp nz, .hidden
+.find                           ; the last sample at or before it (in order along the road)
+    dec b
+    jr z, .found
+    ld a, l
+    add 8
+    ld l, a
+    ld a, e
+    sub [hl]
+    inc l
+    ld a, d
+    sbc [hl]
+    dec l
+    bit 7, a
+    jr z, .find
+    ld a, l
+    sub 8
+    ld l, a
+.found
+    ld a, e                     ; t = how far past it (no more than 255)
+    sub [hl]
+    ld [wPOT], a
+    inc l
+    ld a, d
+    sbc [hl]
+    jp nz, .hidden
+    inc l                       ; -> its u
+    push hl
+    ld a, l
+    add S_A - S_U
+    ld l, a
+    ld a, [hl+]
+    ld h, [hl]
+    ld l, a
+    call AngOff                 ; (a word offset: halved for the byte table)
+    srl b
+    rr c
+    ld hl, RSin8
+    add hl, bc
+    ld a, [hl]
+    ld [wPOS], a                ; 64 sin of the heading on
+    inc h                       ; (cos: 256 on)
+    ld a, [hl]
+    ld [wPOC], a                ; 64 cos
+    pop hl
+    ld a, [hl+]
+    ld [wPOU], a
+    ld a, [hl+]
+    ld [wPOU + 1], a
+    ld a, [hl+]
+    ld [wPOZ], a
+    ld a, [hl]
+    ld [wPOZ + 1], a
+    ; along: + t (sin, cos) (13.3: x 64 / 8)
+    ld a, [wPOT]
+    ld e, a
+    ld a, [wPOS]
+    call MulS8
+    call Sra3
+    ld de, wPOU
+    call AddToVar
+    ld a, [wPOT]
+    ld e, a
+    ld a, [wPOC]
+    call MulS8
+    call Sra3
+    ld de, wPOZ
+    call AddToVar
+    ; across: + x (cos, -sin)
+    ld a, [wPOX]
+    bit 7, a
+    jr z, .xPos
+    cpl
+    inc a
+.xPos
+    ld e, a
+    ld a, [wPOC]
+    call MulS8
+    call .xSign
+    call Sra3
+    ld de, wPOU
+    call AddToVar
+    ld a, [wPOX]
+    bit 7, a
+    jr z, .xPos2
+    cpl
+    inc a
+.xPos2
+    ld e, a
+    ld a, [wPOS]
+    call MulS8
+    call .xSign
+    call Sra3
+    ld de, wPOZ
+    call SubFromVar
+    ; on screen?
+    ld a, [wPOZ]
+    ld l, a
+    ld a, [wPOZ + 1]
+    ld h, a
+    call InFront
+    jr c, .hidden
+    ld a, [wPOU]
+    ld e, a
+    ld a, [wPOU + 1]
+    ld d, a
+    call Project
+    ld a, [wPY + 1]             ; d = its line - 39
+    sub 39
+    jr c, .hidden
+    jr z, .hidden
+    cp VISIBLE_D + 1
+    jr nc, .hidden
+    ld c, a
+    ld a, [wPX]                 ; x: 13.3 -> pixels, -16..175 or not shown
+    ld l, a
+    ld a, [wPX + 1]
+    ld h, a
+    call Sra3
+    ld a, h
+    or a
+    jr z, .xHigh
+    inc a
+    jr nz, .hidden
+    ld a, l
+    cp -16
+    jr c, .hidden
+    jr .xOk
+.xHigh
+    ld a, l
+    cp 176
+    jr nc, .hidden
+.xOk
+    ld b, l
+    ld a, 1
+    ldh [rSVBK], a
+    and a
+    ret
+.hidden
+    ld a, 1
+    ldh [rSVBK], a
+    scf
+    ret
+.xSign                          ; hl = -hl if x was negative
+    ld a, [wPOX]
+    bit 7, a
+    ret z
+    jp NegHLr
+
+; hl >>= 3, signed
+Sra3:
+    sra h
+    rr l
+    sra h
+    rr l
+    sra h
+    rr l
     ret
 
 ; carry if it is time to stop: the line is R_DEADLINE or later (but not in VBlank, when the
@@ -268,6 +564,7 @@ RenderCopy:
 ; A new race: nothing drawn yet, nothing in the line buffers (InitLines' straight road shows).
 RenderReset:
     xor a
+    ld [wRShownNS], a           ; (nothing on screen to place sprites by yet)
     ld [wRLate], a
     ld [wRPhase], a
     ld [wRoadGen], a
@@ -766,7 +1063,19 @@ Setup:
     add a
     or e
     ld [wRK], a
+    ld a, c                     ; (the car's place, for the sprites)
+    ld [wRSCar], a
+    ld a, b
+    ld [wRSCar + 1], a
     ld a, c                     ; t4 = (s >> 6) & 255 = units & 63, x 4, + fraction >> 6
+    and 63                      ; (and the walk starts 64 + that behind the car)
+    add 64
+    cpl
+    inc a
+    ld [wRSdS], a
+    ld a, $FF
+    ld [wRSdS + 1], a
+    ld a, c
     add a
     add a
     ld e, a
@@ -1000,6 +1309,9 @@ Advance:
     ld a, [wRPhi + 1]
     adc h
     ld h, a
+    push hl
+    call SampleHeading          ; (the last sample's heading on)
+    pop hl
     ld de, RSin64
     call TabPair                ; the 64-unit step: x step sub-segments
     ld a, [wRStep]
@@ -1028,6 +1340,17 @@ Advance:
     ld hl, wRK
     add [hl]
     ld [hl], a
+    ld a, [wRStep]              ; and on along the road: a sample there
+    swap a
+    add a
+    add a                       ; (64 a sub-segment)
+    ld hl, wRSdS
+    add [hl]
+    ld [hl+], a
+    ld a, 0
+    adc [hl]
+    ld [hl], a
+    call Sample
     ; far enough?  ahead beyond ZFAR, or across beyond UMAX
     ld a, [wRPZ + 1]
     bit 7, a
@@ -2222,7 +2545,7 @@ RSin64:  INCBIN "build/r_sin64.bin"
 RNrm:    INCBIN "build/r_nrm.bin"
 RTan:    INCBIN "build/r_tan.bin"
 RDT:     INCBIN "build/r_dt.bin"
-RRecip:  INCBIN "build/r_recip.bin"
+RSin8:   INCBIN "build/r_sin8.bin"
 RLog:    INCBIN "build/r_log.bin"
     ds ALIGN[8]
 RExp:    INCBIN "build/r_exp.bin"

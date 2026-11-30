@@ -1989,50 +1989,26 @@ UpdateRivals:
     call Sfx
 .noHit
 
-    ; --- where is it across the road on that line?
-    ldh a, [hRLane]
-    bit 6, a
-    jr z, .inLane
-    call .acrossRoad            ; not in a lane (the other player): scale its x by the
-    ld a, e                     ; line's depth, using the camera shear tables: x/2 picks
-    sra a                       ; a table, the answer is doubled
-    ASSERT X_LIMIT / 2 <= SHEAR_SPAN    ; (there must be a table for a car right at the rail)
-    add SHEAR_SPAN
-    add a
-    ld e, a
-    ld d, 0
-    ld hl, ShearPointers
-    add hl, de
-    ld a, [hl+]
-    ld h, [hl]
+    ; --- where it shows: its place along the race and across the road, through the picture
+    ; of the road on screen (render.asm ProjectOnRoad)
+    call .acrossRoad            ; e = its x across the road
+    ld b, e
+    ld h, HIGH(wRivals)
+    ldh a, [hRivalRec]
+    inc a
     ld l, a
-    ld e, c
-    dec e
-    add hl, de
-    ld a, [hl]
-    add a
-    jr .haveOffset
-.inLane
-    and 3
-    ld l, c
-    srl a
-    jr nc, .evenLane
-    set 7, l
-.evenLane
-    add HIGH(RivalLanes)
-    ld h, a
-    ld a, [hl]
-.haveOffset
-    add 128
-    ld b, a
-    ldh a, [hBuiltScx]
-    ld h, a
-    ld a, c
+    ldh a, [hPos + 1]
+    add [hl]
+    ld e, a
+    inc l
+    ldh a, [hPos + 2]
+    adc [hl]
+    ld d, a
+    call OnRoad
+    jp c, .hide                 ; (round a corner, out of sight)
+    ld a, c                     ; c = its ground line's depth, b = its screen x
     add HORIZON - 1
     ld l, a
-    ld a, b
-    sub [hl]
-    ld b, a                     ; b = screen x of its centre
 
     ld a, [wFlying]             ; off a ramp, in the air: how high (wHop; 0 while nobody flies)
     or a
@@ -2378,43 +2354,34 @@ UpdateObject:
     call StartFade
 
 .draw
-    ; x of the lane centre on that line = 128 + lane offset - that line's SCX
-    ld h, HIGH(LaneOffsets)
-    ld l, c
+    ; where it shows: across the road (the tunnel mouth in the left lane, barriers in the
+    ; rivals' lanes, patches the inner lanes' width either side), through the picture of the
+    ; road on screen (render.asm ProjectOnRoad)
     ldh a, [hObjKind]
     or a
-    jr z, .laneFound
+    ld b, LANE_X
+    jr z, .acrossKnown
     cp KIND_DIRT_L
-    jr c, .barrierLane
-    ld h, HIGH(RivalLanes)      ; patches: in the inner left rival lane (-PATCH_X)...
-    set 7, l
+    jr c, .barrierAcross
     rra
-    jr c, .laneFound
-    ld a, [hl]                  ; ...right-hand ones the same distance the other way
-    cpl
-    inc a
-    jr .haveLane
-.barrierLane
-    dec a                       ; barriers sit in the rivals' lanes
-    srl a
-    jr nc, .evenLane
-    set 7, l
-.evenLane
-    add HIGH(RivalLanes)
-    ld h, a
-.laneFound
-    ld a, [hl]
-.haveLane
-    add 128
-    ld b, a
-    ldh a, [hBuiltScx]
-    ld h, a
-    ld a, c
-    add HORIZON - 1
-    ld l, a
-    ld a, b
-    sub [hl]
-    ld b, a                     ; b = screen x of the centre
+    ld b, INNER_LANE_X
+    jr c, .acrossKnown
+    ld b, -INNER_LANE_X
+    jr .acrossKnown
+.barrierAcross
+    dec a
+    ld e, a
+    ld d, 0
+    ld hl, RivalLaneU
+    add hl, de
+    ld b, [hl]
+.acrossKnown
+    ldh a, [hObjZ]
+    ld e, a
+    ldh a, [hObjZ + 1]
+    ld d, a
+    call OnRoad
+    ret c                       ; (round a corner, out of sight: its sprites stay parked)
     ld a, c
     add HORIZON                 ; OAM y: a 16-high object whose bottom row is on that line
     ldh [hObjY], a
@@ -6502,23 +6469,11 @@ Steer:
 .bankKept
     pop hl
 
-    ; --- the camera follows half way (as far as the picture reaches); the car shows the rest
-    sra a
-    add SHEAR_MAX
-    bit 7, a
-    jr z, .camLow
-    xor a
-.camLow
-    cp SHEAR_MAX * 2 + 1
-    jr c, .camSet
-    ld a, SHEAR_MAX * 2
-.camSet
+    ; --- fsub2: the camera is right behind the car (render.asm), so the car is always in the
+    ; middle of the screen; the road shows where it is
+    ld a, SHEAR_MAX
     ldh [hShear], a
-    sub SHEAR_MAX
-    ld c, a
-    ld a, h
-    sub c
-    add CAR_X + 8
+    ld a, CAR_X + 8
     ldh [hCarX], a
 
     ; --- the view: swung by how far the car points off the road (2 bend levels a step: the
@@ -6552,8 +6507,8 @@ Steer:
 .swung
     ldh [hBend], a
 
-    ; --- the skyline swings as the car turns: a quarter of its width for every 90 degrees
-    ; (48 steps): the turn x 4 / 3 pixels (x 5 / 4, near enough)
+    ; --- the skyline swings as the car turns, as far as the ground does: 160 pixels a radian
+    ; (render.asm), 251 for every 90 degrees (48 steps): the turn x 16 / 3 (x 5 5/16)
     ld a, [wTurning]            ; (the car's turn, and the road's that it follows)
     ld l, a
     ld a, [wTurning + 1]
@@ -6564,12 +6519,20 @@ Steer:
     ld d, a
     add hl, de
     ld d, h
-    ld e, l
+    ld e, l                     ; de = the turn
+    add hl, hl
+    add hl, hl                  ; x 4
+    add hl, de                  ; x 5
     sra d
     rr e
     sra d
-    rr e                        ; / 4 (x 1.25: near enough)
-    add hl, de
+    rr e
+    add hl, de                  ; x 5 1/4
+    sra d
+    rr e
+    sra d
+    rr e
+    add hl, de                  ; x 5 5/16
     ldh a, [hSkyX]
     add l
     ldh [hSkyX], a
@@ -7618,6 +7581,16 @@ CopyObjPalettes:
     dec b
     jr nz, .byte
     pop bc
+    ret
+
+SECTION "on road", ROM0
+; render.asm ProjectOnRoad from ROM0 code that runs with GFX_BANK in
+OnRoad:
+    ld a, RENDER_BANK
+    ld [rROMB0], a
+    call ProjectOnRoad
+    ld a, GFX_BANK              ; (flags kept)
+    ld [rROMB0], a
     ret
 
 SECTION "cgb set-up", ROMX, BANK[CGB_BANK]
