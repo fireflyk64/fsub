@@ -5946,58 +5946,60 @@ Steer:
     ld a, b
     ld [wSkyD + 1], a
 .roadTurned
-    ld a, c                     ; (the road's turn: the skyline swings by it, below)
+    ld a, c                     ; (the road's turn)
     ld [wRoadTurn], a
     ld a, b
     ld [wRoadTurn + 1], a
-    ; The car is the driver's: the bend does not turn it (it holds its line round, and the
-    ; inside or the outside pays: wAdvance, wBank); the d-pad turns it, no further than
-    ; FACING_MAX off the road; let go and it straightens up again.
-    ld a, [wTurning]
-    ld e, a
-    ld a, [wTurning + 1]
-    ld d, a
+    ; fsub2, F-Zero's turning (the road is seen turning now, so this is just steering): the
+    ; road turns under the car, where it points and where it goes stay where they were (a car
+    ; not steered round a corner runs on into its outside); the d-pad turns it.  Never more than
+    ; FACING_MAX (90 degrees) off the road: no driving back the way it came.  Let go and it
+    ; keeps pointing where it pointed.
     ld a, [wFacing]
     ld l, a
     ld a, [wFacing + 1]
     ld h, a
+    push hl
+    ld a, [wTurning]
+    ld e, a
+    ld a, [wTurning + 1]
+    ld d, a
     add hl, de
-    ld a, [wSteerKeys]
-    and PADF_LEFT | PADF_RIGHT
-    jr nz, .steering
-    ld d, h                     ; (let go: an eighth of the way back to straight a frame)
-    ld e, l
-    REPT CENTER_SHIFT
-        sra d
-        rr e
-    ENDR
     ld a, l
-    sub e
+    sub c
     ld l, a
     ld a, h
-    sbc d
+    sbc b
     ld h, a
-.steering
-    ld a, h
-    bit 7, a
-    jr nz, .faceLeft
-    cp FACING_MAX
-    jr c, .pointed
-    ld hl, FACING_MAX << 8
-    jr .pointed
-.faceLeft
-    cp -FACING_MAX
-    jr nc, .pointed
-    ld hl, -(FACING_MAX << 8)
-.pointed
+    call ClampFacing
     ld a, l
     ld [wFacing], a
     ld a, h
     ld [wFacing + 1], a
+    pop de                      ; how far the view turned (the skyline swings by it, below):
+    ld a, l                     ; the road's turn and the facing's against it
+    sub e
+    ld e, a
+    ld a, h
+    sbc d
+    ld d, a
+    ld a, e
+    add c
+    ld [wViewTurn], a
+    ld a, d
+    adc b
+    ld [wViewTurn + 1], a
     ld a, [wMomentum]
+    sub c
     ld l, a
     ld a, [wMomentum + 1]
+    sbc b
     ld h, a
+    call ClampFacing
+    ld a, l
+    ld [wMomentum], a
+    ld a, h
+    ld [wMomentum + 1], a
 
     ; --- grip: where the car goes follows where it points
     ld a, [wFacing]
@@ -6184,20 +6186,8 @@ Steer:
     add hl, de
     ld d, h
     ld e, l
-.calm
-    ld h, d                     ; (three quarters of it: the road is as wide as F-Zero's, for
-    ld l, e                     ; the speed, though it is drawn as it was)
-    sra d
-    rr e
-    sra d
-    rr e
-    ld a, l
-    sub e
-    ld e, a
-    ld a, h
-    sbc d
-    ld d, a
-    ldh a, [hX]
+.calm                           ; (fsub2: all of it, true to the plane the car is in: fsub
+    ldh a, [hX]                 ; took three quarters, for F-Zero's road width)
     add e
     ld l, a
     ldh a, [hX + 1]
@@ -6210,6 +6200,7 @@ Steer:
     ; it pays.  Past the line the car is only eased back out to it, NUDGE a frame, and held
     ; there: where it points and goes are as they were, so nothing throws it, and the line
     ; never reaches the rail.
+    jp .open                    ; (fsub2: none of this; the corner is seen and steered round)
     ld a, [wTrackTurn]
     or a
     jp z, .open
@@ -6343,6 +6334,7 @@ Steer:
     cp WALL_HARD
     jr c, .brush
     inc c
+    call WallSlow               ; (fsub2: square on, it stops the car)
 .brush
     ld a, [wMomentum]
     cpl
@@ -6432,6 +6424,7 @@ Steer:
     ldh a, [hX + 1]
     ld [wBankX], a
     ld hl, 0
+    jr .banked                  ; (fsub2: no bank either)
     ld a, [wTrackTurn]
     or a
     jr z, .banked
@@ -6509,15 +6502,10 @@ Steer:
 
     ; --- the skyline swings as the car turns, as far as the ground does: 160 pixels a radian
     ; (render.asm), 251 for every 90 degrees (48 steps): the turn x 16 / 3 (x 5 5/16)
-    ld a, [wTurning]            ; (the car's turn, and the road's that it follows)
+    ld a, [wViewTurn]           ; (the view's turn: the road's and the car's on it)
     ld l, a
-    ld a, [wTurning + 1]
+    ld a, [wViewTurn + 1]
     ld h, a
-    ld a, [wRoadTurn]
-    ld e, a
-    ld a, [wRoadTurn + 1]
-    ld d, a
-    add hl, de
     ld d, h
     ld e, l                     ; de = the turn
     add hl, hl
@@ -6698,6 +6686,52 @@ SwingView:
     ld a, BEND_LEVELS * 2
 .swung
     pop bc
+    ret
+
+; hl = an angle (8.8 steps) no more than FACING_MAX either way.  Keeps bc, de.
+ClampFacing:
+    ld a, h
+    bit 7, a
+    jr nz, .left
+    cp FACING_MAX
+    ret c
+    ld hl, FACING_MAX << 8
+    ret
+.left
+    cp -FACING_MAX
+    ret nc
+    ld hl, -(FACING_MAX << 8)
+    ret
+
+; fsub2: a = how square on the car hit the rail (steps): it loses that many 64ths of its speed
+; (up to three quarters: square on).  Keeps bc, de, hl.
+WallSlow:
+    push hl
+    push bc
+    push de
+    cp FACING_MAX
+    jr c, .angle
+    ld a, FACING_MAX
+.angle
+    add a
+    add a
+    ld e, a
+    ldh a, [hSpeed + 1]
+    call MulU8                  ; (speed's units) x angle x 4: the 8.8 loss
+    ldh a, [hSpeed]
+    sub l
+    ldh [hSpeed], a
+    ldh a, [hSpeed + 1]
+    sbc h
+    ldh [hSpeed + 1], a
+    jr nc, .slowed
+    xor a
+    ldh [hSpeed], a
+    ldh [hSpeed + 1], a
+.slowed
+    pop de
+    pop bc
+    pop hl
     ret
 
 ; Knocked by a rival or a barrier: where the car is going swings a steps, and a moment
@@ -7332,6 +7366,8 @@ wHalfFrom:  db                  ; how far into it its bend's second half starts
 wHudPut:    db                  ; frames the status bar's redo has been put off, late in a frame (UpdateHud)
 wTrackTurn: db                  ; how much the road under the car turns a unit, 1/128 steps
 wYawView:   db                  ; bend levels the view is swung by (the facing, seen)
+wViewTurn:  ds 2                ; fsub2: how far the view turned this frame (the road's turn and
+                                ; the car's against it), for the skyline
 wNoControl: db                  ; frames left without control (after the rail)
 wWall:      db                  ; scraping the rail this frame
 wWallTick:  db                  ; frames to the next knock to health along it

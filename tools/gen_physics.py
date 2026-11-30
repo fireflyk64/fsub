@@ -91,7 +91,8 @@ def main():
             "TURN_ACC0": 0x0200,        # its first step a frame, growing by
             "TURN_ACC_STEP": 0x0040,    # ...this every frame held
             "TURN_FADE": 0x0400,        # how fast it fades when let go
-            "FACING_MAX": 12,           # steps the car points off the road at most (22 degrees)
+            "FACING_MAX": 48,           # steps the car points off the road at most (fsub2: 90
+                                        # degrees, F-Zero's turning: no driving back the way it came)
             "CENTER_SHIFT": 3,          # let go, and it straightens by an eighth a frame
             # The outside of a bend is banked: the car may go faster than its top by
             # (steps out past BANK_FROM) x |T| >> BANK_SHIFT (256ths), pulled up BANK_ACCEL a frame
@@ -105,7 +106,8 @@ def main():
             "CHARGE_MAX": 30,
             "CHARGE_SHIFT": 1,          # ...and goes off as half that many frames of boost
             "NUDGE": 0x0180,            # how fast a car past a bend's line is eased out (8.8 units a frame)
-            "BEND_EXAGGERATE": 1,       # a bend's inside and outside, x 2 ** this: R / (R - 2x)
+            "BEND_EXAGGERATE": 0,       # a bend's inside and outside, x 2 ** this: R / (R - 2x)
+                                        # (fsub2: the true geometry, R / (R - x): the road is seen)
             "GRIP_LOOSE": 0x00A0,       # sliding (the slide past GRIP_TOLERANCE), or in the air
             "GRIP_DIRT": 0x0020,        # on dirt, sliding
             "GRIP_SLOW": 0x0280,        # below GRIP_SLOW_BELOW: a slow car grips
