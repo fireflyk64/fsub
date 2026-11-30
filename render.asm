@@ -71,9 +71,11 @@ SECTION "span t", WRAM0[SPAN_T * 256 + R_TOP]
     ds R_BOTTOM - R_TOP + 1
 
 SECTION "render vars", WRAM0[SPAN_L * 256 + R_BOTTOM + 1]
-wRPhi:   ds 2       ; the walk: heading at the current point
+wRSdS:   ds 2       ; the walk: how far along the road from the car (units)
 wRPU:    ds 2       ; ...the current point on the centre line
 wRPZ:    ds 2
+wRPhi:   ds 2       ; ...the heading there
+wRSP:    ds 2       ; ...the next sample's place
 wRK:     db         ; ...the sub-segment (64 units) it starts, mod 256
 wRL:     db         ; ...that sub-segment's bend (angle / 256 a step)
 wRQ:     db         ; quad being drawn (1 on)
@@ -104,7 +106,6 @@ wRResX:  ds 2
 ; for the picture being made and for the one on screen.
 wRSCar:  ds 2       ; the car's place along the race (units), for the picture being made
 wRShownSCar: ds 2   ; ...and for the one on screen
-wRSdS:   ds 2       ; the walk's place along the road from the car (units)
 wRNS:    db         ; samples so far
 wRShownNS: db       ; ...in the picture on screen
 wRShown: db         ; which sample buffer that is (0, 1)
@@ -188,6 +189,11 @@ Render:
     call Setup
     xor a
     ld [wRNS], a
+    call SampleBuf
+    ld a, l
+    ld [wRSP], a
+    ld a, h
+    ld [wRSP + 1], a
     call Sample
     xor a
     ld [wRNV], a
@@ -198,7 +204,7 @@ Render:
     call EmitV
 .walk
     call Deadline
-    jr c, .yield
+    jp c, .yield
     call Advance
     jr z, .walk
     call EmitV
@@ -217,13 +223,13 @@ Render:
     ld [wRPhase], a
 .roadInit
     call Deadline
-    jr c, .yield
+    jp c, .yield
     call RoadInit
     ld a, 3
     ld [wRPhase], a
 .road                           ; the road, an edge at a time, into the spans
     call Deadline
-    jr c, .yield
+    jp c, .yield
     call RoadUnit
     jr c, .yield                ; (put off: it would not fit)
     jr nz, .road
@@ -234,10 +240,10 @@ Render:
 .lines                          ; and the spans into lines, all at once, straight into this
     ld a, [wRLate]              ; frame's buffer (so not after it is handed over)
     or a
-    jr nz, .yield
+    jp nz, .yield
     ld b, R_FINALIZE
     call DeadlineIn
-    jr c, .yield
+    jp c, .yield
     call Finalize
 .done                           ; (tools: a picture is finished here)
     ld hl, wRoadGen
@@ -273,62 +279,27 @@ SampleBuf:
     ld hl, SAMPLES0
     ret
 
-; The walk's point becomes the next sample (if there is room)
+; The walk's point becomes the next sample (if there is room): wRSdS..wRPhi, 8 bytes
 Sample:
     ld a, [wRNS]
     cp R_SAMPLES
     ret nc
     inc a
     ld [wRNS], a
-    dec a
-    add a
-    add a
-    add a
+    ld a, [wRSP]
     ld e, a
-    call SampleBuf
-    ld a, l
-    add e
-    ld l, a
-    ld a, [wRSdS]
-    ld [hl+], a
-    ld a, [wRSdS + 1]
-    ld [hl+], a
-    ld a, [wRPU]
-    ld [hl+], a
-    ld a, [wRPU + 1]
-    ld [hl+], a
-    ld a, [wRPZ]
-    ld [hl+], a
-    ld a, [wRPZ + 1]
-    ld [hl+], a
-    ld a, [wRPhi]               ; (the heading on: this, unless a step sets it)
-    ld [hl+], a
-    ld a, [wRPhi + 1]
-    ld [hl], a
-    ret
-
-; hl = the heading from the last sample on to the next
-SampleHeading:
-    ld a, [wRNS]
-    or a
-    ret z
-    cp R_SAMPLES + 1
-    ret nc
-    dec a
-    add a
-    add a
-    add a
-    add S_A
-    ld e, a
-    ld d, h
-    ld c, l
-    call SampleBuf
-    ld a, l
-    add e
-    ld l, a
-    ld [hl], c
-    inc l
-    ld [hl], d
+    ld a, [wRSP + 1]
+    ld d, a
+    ld hl, wRSdS
+    REPT 8
+        ld a, [hl+]
+        ld [de], a
+        inc de
+    ENDR
+    ld a, e
+    ld [wRSP], a
+    ld a, d
+    ld [wRSP + 1], a
     ret
 
 ; Where a thing on the road shows, in the picture on screen: de = its place along the race
@@ -400,15 +371,16 @@ ProjectOnRoad:
     ld a, [hl+]
     ld h, [hl]
     ld l, a
-    call AngOff                 ; (a word offset: halved for the byte table)
-    srl b
-    rr c
-    ld hl, RSin8
+    call AngOff
+    push bc
+    ld hl, RSin64
     add hl, bc
-    ld a, [hl]
+    call Word8
     ld [wPOS], a                ; 64 sin of the heading on
-    inc h                       ; (cos: 256 on)
-    ld a, [hl]
+    pop bc
+    ld hl, RSin64 + 512         ; (cos: 256 on)
+    add hl, bc
+    call Word8
     ld [wPOC], a                ; 64 cos
     pop hl
     ld a, [hl+]
@@ -514,6 +486,17 @@ ProjectOnRoad:
     bit 7, a
     ret z
     jp NegHLr
+
+; hl -> a word of 512 sin: a = it / 8 (64 sin), rounded
+Word8:
+    ld a, [hl+]
+    ld h, [hl]
+    ld l, a
+    ld de, 4
+    add hl, de
+    call Sra3
+    ld a, l
+    ret
 
 ; hl >>= 3, signed
 Sra3:
@@ -770,10 +753,15 @@ EmitV:
     ld bc, V_LB - V_LY - 1      ; (its behind flag: V_LB - V_LY on from y, as V_RB - V_RY)
     add hl, bc
     ld a, [hl]
-    or a
-    jr nz, .no
     ld bc, -V_SIZE
     add hl, bc
+    or a
+    jr z, .inFront
+    ld a, [hl]                  ; behind: still the road's start, if the last was behind too
+    or a
+    jr nz, .yes
+    jr .no
+.inFront
     ld a, [hl]                  ; the last vertex's: behind?
     or a
     jr nz, .yes
@@ -1133,7 +1121,30 @@ Vanish:
     push hl
     ld h, d
     ld l, e
-    call AngOff
+    call AngOff                 ; (RTan: entries 0..199, then 824..1023)
+    ld a, b
+    cp HIGH(400)
+    jr c, .lowTan
+    jr nz, .highTan
+    ld a, c
+    cp LOW(400)
+    jr c, .lowTan
+.highTan
+    ld a, c
+    sub LOW(1648)
+    ld a, b
+    sbc HIGH(1648)
+    jr nc, .negTan
+    pop hl
+    ret                         ; (between: past 70 degrees, no vanishing point)
+.negTan
+    ld a, c                     ; (entries 824.. are 200.. in the table)
+    sub LOW(1248)
+    ld c, a
+    ld a, b
+    sbc HIGH(1248)
+    ld b, a
+.lowTan
     ld hl, RTan
     add hl, bc
     ld a, [hl+]
@@ -1448,63 +1459,130 @@ Advance:
 .stepKnown
     ld a, b
     ld [wRStep], a
-    ld a, [wRL]                 ; the chord's heading: phi + L * 128 * step
-    call Mul128
-    ld a, [wRStep]
-.dirStep
-    rra
-    jr c, .dirDone
+    ld a, [wRL]                 ; hl = L * 128 * step
+    ld h, a
+    ld l, 0
+    ld a, b
+    cp 2
+    jr z, .turnKnown
+    jr nc, .turn4
+    sra h
+    rr l
+    jr .turnKnown
+.turn4
     add hl, hl
-    jr .dirStep
-.dirDone
+.turnKnown
     push hl
-    ld a, [wRPhi]
+    ld a, [wRPhi]               ; the chord's heading: phi + L * 128 * step
     add l
     ld l, a
     ld a, [wRPhi + 1]
     adc h
     ld h, a
-    push hl
-    call SampleHeading          ; (the last sample's heading on)
-    pop hl
-    ld de, RSin64
-    call TabPair                ; the 64-unit step: x step sub-segments
-    ld a, [wRStep]
-.lenStep
+    ld a, [wRNS]                ; (the last sample's heading on, if it was kept)
+    dec a
+    cp R_SAMPLES
+    jr nc, .noHeading
+    ld a, [wRSP]
+    ld e, a
+    ld a, [wRSP + 1]
+    ld d, a
+    dec de
+    ld a, h
+    ld [de], a
+    dec de
+    ld a, l
+    ld [de], a
+.noHeading
+    ld a, l                     ; its 64-unit step (RSin64 at (angle + 32) >> 6)
+    add 32
+    ld l, a
+    jr nc, .rounded
+    inc h
+.rounded
+    ld a, l
+    rlca
+    rlca
+    rlca
+    and %00000110
+    ld c, a
+    ld a, h
+    rlca
+    rlca
+    rlca
+    ld b, a
+    and %11111000
+    or c
+    ld c, a
+    ld a, b
+    and %00000111
+    ld b, a
+    ld hl, RSin64
+    add hl, bc
+    ld a, [hl+]
+    ld c, a
+    ld b, [hl]                  ; bc = 512 sin
+    ld de, 511
+    add hl, de
+    ld a, [hl+]
+    ld e, a
+    ld d, [hl]                  ; de = 512 cos
+    ld a, [wRStep]              ; x step
     rra
-    jr c, .lenDone
+    jr c, .scaled
     sla c
     rl b
     sla e
     rl d
-    jr .lenStep
-.lenDone
-    push de
-    ld h, b
-    ld l, c
-    ld de, wRPU
-    call AddToVar
-    pop hl
-    ld de, wRPZ
-    call AddToVar
-    pop hl
-    add hl, hl                  ; phi += L * 256 * step
-    ld de, wRPhi
-    call AddToVar
-    ld a, [wRStep]
+    rra
+    jr c, .scaled
+    sla c
+    rl b
+    sla e
+    rl d
+.scaled
+    ld hl, wRPU                 ; P += it
+    ld a, [hl]
+    add c
+    ld [hl+], a
+    ld a, [hl]
+    adc b
+    ld [hl+], a
+    ld a, [hl]
+    add e
+    ld [hl+], a
+    ld a, [hl]
+    adc d
+    ld [hl+], a
+    pop de                      ; phi += L * 256 * step
+    sla e
+    rl d
+    ld a, [hl]
+    add e
+    ld [hl+], a
+    ld a, [hl]
+    adc d
+    ld [hl], a
+    ld a, [wRStep]              ; k += step
+    ld b, a
     ld hl, wRK
     add [hl]
     ld [hl], a
-    ld a, [wRStep]              ; and on along the road: a sample there
-    swap a
-    add a
-    add a                       ; (64 a sub-segment)
+    ld a, b                     ; and along the road, 64 a sub-segment
+    cp 4
+    jr nz, .along
+    ld hl, wRSdS + 1
+    inc [hl]
+    jr .alongDone
+.along
+    rrca
+    rrca                        ; (1 -> 64, 2 -> 128)
     ld hl, wRSdS
     add [hl]
     ld [hl+], a
-    ld a, 0
-    adc [hl]
-    ld [hl], a
+    jr nc, .alongDone
+    inc [hl]
+.alongDone
     call Sample
     ; far enough?  ahead beyond ZFAR, or across beyond UMAX
     ld a, [wRPZ + 1]
@@ -1564,56 +1642,111 @@ InFront:
 ; (u, z) in camera space (de, hl; z >= R_ZN) -> wPX (13.3), wPY (8.8)
 Project:
     push de
-    srl h                       ; z >> 2, then on while it is 512 or more
-    rr l
-    srl h
-    rr l
-    ld b, 2
-.norm
+    ld a, h                     ; z = m 2^k, m 256..511: k from z's high byte (z >= R_ZN)
+    cp 8
+    jr c, .k2
+    cp 16
+    jr c, .k3
+    cp 32
+    jr c, .k4
+    cp 64
+    jr c, .k5
+    ld a, l                     ; (k 6: m's low byte = z >> 6)
+    rlca
+    rlca
+    and 3
+    ld c, a
     ld a, h
-    cp 2
-    jr c, .normed
-    srl h
-    rr l
-    inc b
-    jr .norm
-.normed
+    add a
+    add a
+    or c
+    ld c, 4
+    jr .normed
+.k5
     ld a, l
-    ld [wPM], a
-    ld a, b
-    ld [wPK], a
-    ld h, 0                     ; d (8.8) = DT[m] >> (k - 2)
-    add hl, hl
-    ld de, RDT
-    add hl, de
-    ld a, [hl+]
-    ld h, [hl]
-    ld l, a
-    ld a, b
-    sub 2
+    rlca
+    rlca
+    rlca
+    and 7
+    ld c, a
+    ld a, h
+    add a
+    add a
+    add a
+    or c
+    ld c, 3
+    jr .normed
+.k4
+    ld a, l
+    swap a
+    and $0F
+    ld c, a
+    ld a, h
+    swap a
+    and $F0
+    or c
+    ld c, 2
+    jr .normed
+.k3
+    ld a, l
+    rrca
+    rrca
+    rrca
+    and $1F
+    ld c, a
+    ld a, h
+    rrca
+    rrca
+    rrca
+    and $E0
+    or c
+    ld c, 1
+    jr .normed
+.k2
+    ld a, l
+    rrca
+    rrca
+    and $3F
+    ld c, a
+    ld a, h
+    rrca
+    rrca
+    and $C0
+    or c
+    ld c, 0
+.normed                         ; a = m's low byte, c = k - 2
+    ld l, a                     ; d (8.8) = DT[m] >> (k - 2): y = 39 + d
+    ld h, HIGH(RDTL)
+    ld e, [hl]
+    inc h
+    ld d, [hl]
+    inc h
+    ld b, [hl]                  ; (and SM[m], for x)
+    ld a, c
+    or a
     jr z, .dDone
 .dShift
-    srl h
-    rr l
+    srl d
+    rr e
     dec a
     jr nz, .dShift
 .dDone
-    ld de, 39 * 256
-    add hl, de
-    ld a, l
+    ld a, e
     ld [wPY], a
-    ld a, h
+    ld a, d
+    add 39
     ld [wPY + 1], a
-    ld a, [wPM]                 ; x = 640 + (u * SM[m] >> 8) >> (k - 3)
-    ld l, a
-    ld h, HIGH(RSM)
-    ld a, [hl]
+    ld a, b                     ; x = 640 + (u * SM[m] >> 8) >> (k - 3)
     pop de
+    push bc
     call MulS16U8Hi
-    ld a, [wPK]
-    sub 3
+    pop bc
+    ld a, c
+    dec a                       ; (k - 3)
     jr z, .xDone
-    jr c, .xUp
+    inc a
+    jr z, .xUp
+    dec a
 .xDown
     sra h
     rr l
@@ -1635,47 +1768,45 @@ Project:
 ; An edge between two points in camera space: hl -> one's (u, z) in a slot, de -> the other's
 ; (their screen x, y 4 words on).  Clipped where it passes behind the camera's near plane.
 WalkCam:
-    push de
     push hl
-    inc hl                      ; z of the first
-    inc hl
-    ld a, [hl+]
-    ld h, [hl]
-    ld l, a
-    call InFront
-    ld a, 0
-    rla
-    ld b, a                     ; b = 1: the first is behind
-    inc de
-    inc de
-    ld a, [de]
-    ld l, a
-    inc de
-    ld a, [de]
-    ld h, a
-    call InFront
-    ld a, 0
-    rla
+    ld bc, V_LB - V_LU          ; (each point's behind flag, 16 on)
+    add hl, bc
+    ld a, [hl]
+    ld h, d
+    ld l, e
+    add hl, bc
     add a
-    or b
+    or [hl]
     pop hl
-    pop de
-    cp 3
-    ret z                       ; both behind
-    or a
-    jr nz, .clip
-    ; both in front: their projections
-    push de
-    ld bc, 8
+    jr nz, .someBehind
+    ld c, 8                     ; both in front: their screen points (8 on), as they are
     add hl, bc
-    ld de, wEX0
-    call Copy4
-    pop hl
-    ld bc, 8
+    ld a, [hl+]
+    ld [wEX0], a
+    ld a, [hl+]
+    ld [wEX0 + 1], a
+    ld a, [hl+]
+    ld [wEY0], a
+    ld a, [hl]
+    ld [wEY0 + 1], a
+    ld h, d
+    ld l, e
     add hl, bc
-    ld de, wEX1
-    call Copy4
+    ld a, [hl+]
+    ld [wEX1], a
+    ld a, [hl+]
+    ld [wEX1 + 1], a
+    ld a, [hl+]
+    ld [wEY1], a
+    ld a, [hl]
+    ld [wEY1 + 1], a
     jp WalkScreen
+.someBehind
+    cp 3
+    ret z                       ; (both behind)
+    srl a                       ; 2 (the first behind) -> 1; 1 (the second) -> 0
+    xor 1
+    inc a                       ; (as the clip code below has it: 1 the first, 2 the second)
 .clip
     dec a                       ; 0: the first is behind; 2: the second
     jr z, .firstBehind
@@ -2197,6 +2328,16 @@ WalkScreen:
 
 ; hl = v (1..65535) -> hl = log2 v, 256 a doubling (RLog: 8 bits of fraction)
 Log2:
+    ld a, h                     ; (under 256: straight from a table)
+    or a
+    jr nz, .big
+    ld h, HIGH(RLog8L)
+    ld a, [hl]
+    inc h
+    ld h, [hl]
+    ld l, a
+    ret
+.big
     ld b, 15
     bit 7, h
     jr nz, .normed
@@ -2247,6 +2388,12 @@ Exp2:
 .right
     cpl
     inc a
+    cp 8                        ; (8 or more: a byte at once)
+    jr c, .rShift
+    ld e, d
+    ld d, 0
+    sub 8
+    ret z
 .rShift
     srl d
     rr e
@@ -2627,32 +2774,30 @@ TabPair:
     ld d, [hl]
     ret
 
-; hl = floor(de * a / 256): de signed, a unsigned
+; hl = floor(de * a / 256): de signed, a unsigned.  Trashes bc, de.
 MulS16U8Hi:
-    ld [wMA], a
-    ld a, d
-    ld [wMD], a
-    ld a, [wMA]
-    call MulU8                  ; e * a
-    ld a, h
-    ld [wMLo], a
-    ld a, [wMD]
-    ld e, a
-    ld a, [wMA]
-    call MulU8                  ; d * a (d as unsigned)
-    ld a, [wMLo]
-    add l
+    ld b, d                     ; (b: the sign)
+    ld d, a
+    ld a, e
+    ld e, d                     ; e = the multiplier (MulU8 keeps it)
+    push bc
+    call MulU8                  ; low byte x m
+    pop bc
+    ld c, h
+    ld a, b
+    push bc
+    call MulU8                  ; high byte (as unsigned) x m
+    pop bc
+    ld a, l
+    add c
     ld l, a
     jr nc, .nc
     inc h
 .nc
-    ld a, [wMD]
-    bit 7, a
+    bit 7, b
     ret z
-    ld a, [wMA]                 ; d was negative: less a * 256
-    ld b, a
-    ld a, h
-    sub b
+    ld a, h                     ; (negative: less m * 256)
+    sub e
     ld h, a
     ret
 
@@ -2772,7 +2917,10 @@ Prod14:
 
 ; ---------------------------------------------------------------------------------------------
 SECTION "render tables", ROMX, BANK[RENDER_BANK], ALIGN[8]
-RSM:     INCBIN "build/r_sm.bin"          ; (page aligned: these five are looked up by page)
+RDTL:    INCBIN "build/r_dtl.bin"         ; (page aligned: these are looked up by page)
+RDTH:    INCBIN "build/r_dth.bin"
+RSM:     INCBIN "build/r_sm.bin"
+    ASSERT RDTH == RDTL + 256 && RSM == RDTL + 512
 RWLine:  INCBIN "build/r_wline.bin"
 RWLeft:  INCBIN "build/r_wleft.bin"
 RWRight: INCBIN "build/r_wright.bin"
@@ -2783,8 +2931,12 @@ ROwnW:   INCBIN "build/r_ownw.bin"            ; (by line: the road's width at it
 RSin64:  INCBIN "build/r_sin64.bin"
 RNrm:    INCBIN "build/r_nrm.bin"
 RTan:    INCBIN "build/r_tan.bin"
-RDT:     INCBIN "build/r_dt.bin"
-RSin8:   INCBIN "build/r_sin8.bin"
 RLog:    INCBIN "build/r_log.bin"
     ds ALIGN[8]
+RLog8L:  INCBIN "build/r_log8l.bin"       ; (log2 of 1..255, as Log2 has it: low bytes, then high)
+RLog8H:  INCBIN "build/r_log8h.bin"
+    ASSERT RLog8H == RLog8L + 256
+    ds ALIGN[8]
 RExp:    INCBIN "build/r_exp.bin"
+
+    ASSERT wRPU == wRSdS + 2 && wRPZ == wRSdS + 4 && wRPhi == wRSdS + 6

@@ -104,8 +104,10 @@ def runs_on(verts):
         return True
     for side in (0, 1):
         p, q = edges(verts[-1])[side], edges(verts[-2])[side]
-        if p[1] < zn:
-            return False
+        if p[1] < zn:                           # behind: still the road's start, if the last
+            if q[1] >= zn:                      # was behind too
+                return False
+            continue
         if q[1] >= zn and not project(*p)[1] < project(*q)[1]:
             return False
     return True

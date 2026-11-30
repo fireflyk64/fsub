@@ -74,7 +74,7 @@ EXP = [int(math.floor(32768 * 2 ** (f / 256))) for f in range(256)]
 LOD1, LOD2 = 500, 1000          # past LOD1 ahead, corners in steps of 128 units; past LOD2, a
                                 # chunk at a time (render.asm)
 MAXV = 9                        # vertices at most
-AFTER = 3                       # ...and no more than this past where the road stops running away
+AFTER = 2                       # ...and no more than this past where the road stops running away
 RECIP = [0] * 1024              # 2^19 / n: 256 / dy for dy = n / 8 lines (n >= 16), as a signed word
 for n in range(16, 1024):
     RECIP[n] = min(32767, int(round(524288 / n)))
@@ -188,12 +188,22 @@ def main():
 
     words("r_sin64.bin", SIN64)
     words("r_nrm.bin", NRM)
-    words("r_tan.bin", TAN)
-    words("r_dt.bin", DT)
+    words("r_tan.bin", TAN[:200] + TAN[824:])
+    bytes_("r_dtl.bin", [v & 255 for v in DT])
+    bytes_("r_dth.bin", [v >> 8 for v in DT])
     bytes_("r_sm.bin", SM)
     words("r_recip.bin", RECIP)
     bytes_("r_sin8.bin", sin_table(64))
     bytes_("r_log.bin", LOG)
+    def log2v(v):
+        e = 15
+        while v < 32768:
+            v <<= 1
+            e -= 1
+        return e * 256 + LOG[(v >> 8) - 128]
+    l8 = [0] + [log2v(v) for v in range(1, 256)]
+    bytes_("r_log8l.bin", [v & 255 for v in l8])
+    bytes_("r_log8h.bin", [v >> 8 for v in l8])
     words("r_exp.bin", EXP)
     bytes_("r_wline.bin", [s[0] for s in src])
     bytes_("r_wleft.bin", [s[1] for s in src])
