@@ -56,8 +56,8 @@ DEF R_LATE      EQU 146             ; ...until this one (a little into VBlank: t
 DEF ROAD_STAMP  EQU 200             ; (a line buffer's SCX page: the picture of the road it has)
 ; What a piece of work may take, in lines (a ground line leaves the main loop about 150 cycles):
 ; nothing is started that would not end by the deadline.
-DEF R_FINALIZE  EQU 32              ; Finalize
-DEF R_T_START   EQU 18              ; a picture's start: Setup, its first vertex
+DEF R_FINALIZE  EQU 40              ; Finalize
+DEF R_T_START   EQU 22              ; a picture's start: Setup, its first vertex
 DEF R_T_STEP    EQU 12              ; a step of the walk, and a vertex
 DEF R_T_INIT    EQU 5               ; RoadInit
 DEF R_T_UNIT    EQU 8               ; an edge's setting up (clipping too); its lines are timed
@@ -913,7 +913,7 @@ RoadUnit1:
     dec a
     jr nz, .sideKnown
     ld bc, V_RU
-.sideKnown
+.sideKnown                      ; (edge after edge while there is time: each one done is kept)
     ld a, [wRUnit]
     ld d, a
     inc a
@@ -922,6 +922,7 @@ RoadUnit1:
     cp [hl]
     ld a, d
     jr z, .sideEnd
+    push bc
     call VertexA
     add hl, bc
     push hl
@@ -930,7 +931,18 @@ RoadUnit1:
     ld d, h
     ld e, l
     pop hl
-    call SideEdge
+    call LeanEdge
+    pop bc
+    ld a, [wRAbort]
+    or a
+    jr nz, .more                ; (put off: RoadUnit takes it back)
+    ld a, [wRUnit]
+    ld [wRKeep], a
+    push bc
+    ld b, R_T_UNIT
+    call DeadlineIn
+    pop bc
+    jr nc, .sideKnown
     or 1
     ret
 .sideEnd
@@ -997,24 +1009,32 @@ RoadUnit1:
     jr nc, .topOk
     ld a, R_TOP
 .topOk
+    cp R_BOTTOM + 2             ; (below the screen: none of it is quad 1's.  Past R_BOTTOM is
+    jr c, .topIn                ; RamWalk's code)
+    ld a, R_BOTTOM + 1
+.topIn
     ld c, a
 .tagTop
     ld hl, SPAN_T * 256 + R_TOP
+    ld a, c                     ; lines above c: 0
+    sub R_TOP
+    jr z, .tag1
+    ld b, a
     xor a
 .tag0
-    ld a, l
-    cp c
-    jr nc, .tag1
-    ld [hl], 0
-    inc l
-    jr .tag0
+    ld [hl+], a
+    dec b
+    jr nz, .tag0
 .tag1
-    ld a, l
-    cp R_BOTTOM + 1
-    jr nc, .tagged
-    ld [hl], 1
-    inc l
-    jr .tag1
+    ld a, R_BOTTOM + 1          ; from c down: 1
+    sub c
+    jr z, .tagged
+    ld b, a
+    ld a, 1
+.tag1Line
+    ld [hl+], a
+    dec b
+    jr nz, .tag1Line
 .tagged
     ld a, [wRPre]               ; quads from the last vertex of that part (or the first)
     or a
@@ -1054,7 +1074,7 @@ RoadUnit1:
     inc de
     ld a, 1
     ld [wRChord], a
-    call WalkCam
+    call LeanEdge
     xor a
     ld [wRChord], a
     ld [wRSub], a
@@ -1063,8 +1083,7 @@ RoadUnit1:
     call SetQ
     ld hl, wRUnit
     inc [hl]
-    or 1
-    ret
+    jr .quadMore
 .quadSide
     add hl, de
     push hl
@@ -1073,9 +1092,23 @@ RoadUnit1:
     ld d, h
     ld e, l
     pop hl
-    call WalkCam
+    call LeanEdge
     ld hl, wRSub
     inc [hl]
+.quadMore                       ; (edge after edge while there is time: each one done is kept)
+    ld a, [wRAbort]
+    or a
+    jr nz, .quadStop            ; (put off: RoadUnit takes it back)
+    ld a, [wRUnit]
+    ld [wRKeep], a
+    ld a, [wRSub]
+    ld [wRKeep + 1], a
+    ld a, [wRQ]
+    ld [wRKeep + 4], a
+    ld b, R_T_UNIT
+    call DeadlineIn
+    jp nc, .quad
+.quadStop
     or 1
     ret
 .quadVanish
@@ -1793,11 +1826,12 @@ Project:
     ret
 
 ; ---------------------------------------------------------------------------------------------
-; One side of the road that runs away, from vertex i's point to vertex i + 1's: hl -> the near
-; one's slot, de -> the far one's (in the chain the far one is higher up the screen).  Both in
-; front, two lines or more apart and near the screen (the usual): worked out here, in registers,
-; and straight to RamWrite.  Otherwise the general way (WalkCam, WalkScreen), which gets the same.
-SideEdge:
+; An edge between two points in camera space (as WalkCam): hl -> one's slot, de -> the other's.
+; Both in front, two lines or more apart and near the screen (the usual): worked out here, in
+; registers, and straight to the quick walk.  Otherwise the general way (WalkCam, WalkScreen),
+; which gets the same.  (In the part that runs away, hl is vertex i's point and de vertex i + 1's,
+; the higher.)
+LeanEdge:
     push hl
     ld bc, V_LB - V_LU          ; (behind flags)
     add hl, bc
@@ -1808,7 +1842,7 @@ SideEdge:
     or [hl]
     pop hl
     jp nz, WalkCam
-    ld bc, 8                    ; their screen points, the far one's first (the higher end)
+    ld bc, 8                    ; their screen points: de's as the end 0, hl's as end 1
     push hl
     ld h, d
     ld l, e
@@ -1835,6 +1869,37 @@ SideEdge:
     ld l, a                     ; hl = y1
     ld a, h
     ld [wEY1 + 1], a
+    ld a, e                     ; end 0 the higher?  (else the ends swap)
+    sub l
+    ld a, d
+    sbc h
+    jr c, .sorted
+    ld a, l
+    ld [wEY0], a
+    ld a, h
+    ld [wEY0 + 1], a
+    ld a, e
+    ld [wEY1], a
+    ld a, d
+    ld [wEY1 + 1], a
+    push hl
+    ld h, d
+    ld l, e
+    pop de
+    ld a, [wEX0]
+    ld b, a
+    ld a, [wEX1]
+    ld [wEX0], a
+    ld a, b
+    ld [wEX1], a
+    ld a, [wEX0 + 1]
+    ld b, a
+    ld a, [wEX1 + 1]
+    ld [wEX0 + 1], a
+    ld a, b
+    ld [wEX1 + 1], a
+.sorted
+    ld a, h
     cp R_BOTTOM + 1             ; last: floor(y1), no lower than R_BOTTOM
     jr c, .lastOk
     ld a, R_BOTTOM
@@ -1857,7 +1922,21 @@ SideEdge:
     sbc d
     ld h, a
     cp 2
-    jp c, WalkScreen.some       ; (under two lines)
+    jr nc, .long
+    ld a, [wRChord]             ; under two lines: the line(s) take both ends' x (a quad's far
+    or a                        ; end: none, the next quad's sides have it)
+    ret nz
+    ld a, [wEX0]
+    ld l, a
+    ld a, [wEX0 + 1]
+    ld h, a
+    call WalkScreen.short
+    ld a, [wEX1]
+    ld l, a
+    ld a, [wEX1 + 1]
+    ld h, a
+    jp WalkScreen.short
+.long
     ld a, [wEX0]                ; both ends near the screen?  (-88..391 pixels)
     add LOW(704)
     ld a, [wEX0 + 1]
@@ -2034,6 +2113,20 @@ SideEdge:
 .allOfIt
     ld a, c
     add e
+    ld b, a                     ; b = the line to stop at
+    ld a, [wRMode]
+    or a
+    jr nz, .write
+    ld a, b                     ; (quads)
+    ld [RamWalk.last + 1], a
+    ld a, [wESlope]
+    ld [RamWalk.slope + 1], a
+    ld a, [wESlope + 1]
+    ld [RamWalk.slope + 2], a
+    call RamWalk
+    jr .walked
+.write                          ; (one side of a road that only runs away: just its x)
+    ld a, b
     ld [RamWrite.last + 1], a
     ld a, [wRMode]
     add SPAN_L - 1
@@ -2043,6 +2136,7 @@ SideEdge:
     ld a, [wESlope + 1]
     ld d, a
     call RamWrite
+.walked
     ld a, [wRAbort]
     or a
     ret z
