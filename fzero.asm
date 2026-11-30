@@ -2100,9 +2100,13 @@ UpdateRivals:
 ; The road object (tunnel mouth): work out which line it is on, how big, and where the
 ; road has been slid to on that line, and stage its sprites for VBlank.
 UpdateObject:
+    ld a, LOW(wObjCache)
+    ld [wObjCacheAt], a
     ld hl, wObjSlots
     ld a, LOW(wObjOam)
     call .slot
+    ld a, LOW(wObjCache) + 8
+    ld [wObjCacheAt], a
     ld hl, wObjSlots + 4
     ld a, LOW(wObjOam) + OBJ_SPRITES * 4
 .slot                           ; work on one slot through the hObj* variables
@@ -2347,7 +2351,7 @@ UpdateObject:
     ld e, a
     ldh a, [hObjZ + 1]
     ld d, a
-    call OnRoad
+    call ObjOnRoad
     ret c                       ; (round a corner, out of sight: its sprites stay parked)
     ld a, c
     add HORIZON                 ; OAM y: a 16-high object whose bottom row is on that line
@@ -2505,6 +2509,66 @@ UpdateObject:
 .gone
     xor a
     ldh [hObjOn], a
+    ld a, [wObjCacheAt]         ; (and forget where it showed)
+    add 2
+    ld l, a
+    ld h, HIGH(wObjCache)
+    ld [hl], $FF
+    ret
+
+; As OnRoad, for a road object (de = its place, b = across): it stays put, so where it shows
+; changes only with the picture on screen (wRoadGen).  Each slot keeps its last answer
+; (wObjCacheAt -> the picture, the place, across; then its line, 0 if not shown, and x).
+ObjOnRoad:
+    ld a, [wObjCacheAt]
+    ld l, a
+    ld h, HIGH(wObjCache)
+    ld a, [wRoadGen]
+    cp [hl]
+    jr nz, .new
+    inc l
+    ld a, e
+    cp [hl]
+    jr nz, .new
+    inc l
+    ld a, d
+    cp [hl]
+    jr nz, .new
+    inc l
+    ld a, b
+    cp [hl]
+    jr nz, .new
+    inc l
+    ld a, [hl+]
+    ld c, a
+    ld b, [hl]
+    or a
+    ret nz                      ; (no carry: shown)
+    scf
+    ret
+.new
+    ld a, [wObjCacheAt]
+    ld l, a
+    ld a, [wRoadGen]
+    ld [hl+], a
+    ld a, e
+    ld [hl+], a
+    ld a, d
+    ld [hl+], a
+    ld a, b
+    ld [hl+], a
+    push hl
+    call OnRoad
+    pop hl
+    jr c, .hidden
+    ld [hl], c
+    inc l
+    ld [hl], b
+    and a
+    ret
+.hidden
+    ld [hl], 0
+    scf
     ret
 
 ; The player has made a mistake (dirt, a barrier): the last of our rivals, if it is behind,
@@ -3822,6 +3886,10 @@ InitRace:
     ldh [hState], a
     ld [wObjSlots], a
     ld [wObjSlots + 4], a
+    dec a                       ; (nothing kept of where they showed)
+    ld [wObjCache + 2], a
+    ld [wObjCache + 10], a
+    inc a
     ldh [hTunnel], a
     ldh [hFadeStep], a
     ldh [hFadeLevel], a
@@ -4597,6 +4665,10 @@ Drive:
     ld [wMomentum + 1], a
     ld [wObjSlots], a
     ld [wObjSlots + 4], a
+    dec a                       ; (nothing kept of where they showed)
+    ld [wObjCache + 2], a
+    ld [wObjCache + 10], a
+    inc a
     ldh a, [hFadeTunnel]
     ldh [hTunnel], a
     or a
@@ -7389,6 +7461,9 @@ SECTION "prof marker", WRAM0
 wSprBusy: db
 wSprRaw:  db
 ENDC
+SECTION "object cache", WRAM0, ALIGN[4]
+wObjCache:   ds 16              ; where each road object slot last showed (ObjOnRoad)
+wObjCacheAt: db                 ; ...the one being worked on
 SECTION "fzero hram", HRAM
 hFront:       db    ; high byte of the buffer the interrupts read
 hReady:       db    ; high byte of a finished buffer, 0 if none

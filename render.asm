@@ -106,7 +106,8 @@ wRSub:   db         ; ...the edge of it
 wRLine:  db         ; ...the line Finalize has got to, and where this call of it stops
 wRLineEnd: db
 wRoadGen: db        ; pictures of the road finished (wRoadScx, wRoadScy hold the last)
-wRShowFrame: db     ; the frame (hFrame) the last of them was finished in (R_CADENCE)
+wRShowFrame: db     ; the frame (hFrame) the last of them is shown at the end of (R_CADENCE)
+wRFinPage: db       ; the line buffer (SCX page) Finalize puts it into
 wRBusy:  db         ; (tools) Render is running
 wRDeadline: db      ; the line Render's work before the sprites ends by (SpriteTime: R_DEADLINE
 wSpriteLines: db    ; at most); what the sprites took lately, in lines
@@ -251,16 +252,16 @@ Render:
     call DeadlineIn
     jp c, .yield
     call RoadUnit
-    jr c, .yield                ; (put off: it would not fit)
+    jp c, .yield                ; (put off: it would not fit)
     jr nz, .road
     ld a, 4
     ld [wRPhase], a
     ld a, R_TOP
     ld [wRLine], a
 .lines                          ; and the spans into lines, all at once, straight into this
-    ld a, [wRLate]              ; frame's buffer (so not after it is handed over)
+    ld a, [wRLate]              ; frame's buffer
     or a
-    jp nz, .yield
+    jr nz, .linesLate
     ldh a, [hFrame]             ; not sooner than R_CADENCE frames after the last picture: it
     ld hl, wRShowFrame          ; waits, finished, for its frame
     sub [hl]
@@ -269,15 +270,54 @@ Render:
     ld b, R_FINALIZE
     call DeadlineIn
     jp c, .yield
-    call Finalize
-.done                           ; (tools: a picture is finished here)
+    ldh a, [hBuiltScx]
+    ld [wRFinPage], a
     ldh a, [hFrame]
+    jr .finalize
+.linesLate                      ; after the frame is handed over: into the next frame's buffer,
+    ldh a, [rLY]                ; the one on screen until VBlank, once the screen is past the
+    cp 60                       ; ground (it shows at the end of the next frame).  Not once
+    jp c, .yield                ; round into the next frame.
+    cp HUD_LINE
+    jr nc, .pastGround
+    ldh a, [hLinked]            ; (linked: the main loop minds the cable while it waits)
+    or a
+    jp nz, .yield
+.toGround
+    ldh a, [rLY]
+    cp HUD_LINE
+    jr c, .toGround             ; (nothing else to do meanwhile: the picture waits)
+.pastGround
+    cp 144                      ; (before VBlank it must be handed over, and after VBlank have
+    ldh a, [hReady]             ; been taken: else the old buffer is shown again)
+    jr nc, .lateVBlank
+    or a
+    jp z, .yield
+    jr .lateOk
+.lateVBlank
+    or a
+    jp nz, .yield
+.lateOk
+    ldh a, [hFrame]
+    inc a
+    ld hl, wRShowFrame
+    sub [hl]
+    cp R_CADENCE
+    jp c, .yield
+    ldh a, [hBuiltScx]
+    xor (HIGH(wLinesA) + 1) ^ (HIGH(wLinesB) + 1)
+    ld [wRFinPage], a
+    ldh a, [hFrame]
+    inc a
+.finalize
     ld [wRShowFrame], a
+    call Finalize
+.done                           ; (tools: a picture is finished here, into wRFinPage)
     ld hl, wRoadGen
     inc [hl]
     ld a, [hl]
     ld e, a
-    ldh a, [hBuiltScx]          ; (this buffer has it)
+    ld a, [wRFinPage]           ; (that buffer has it)
     ld h, a
     ld l, ROAD_STAMP
     ld [hl], e
@@ -2001,12 +2041,29 @@ Project:
     ld a, d
     add 39
     ld [wPY + 1], a
-    ld a, b                     ; x = 640 + (u * SM[m] >> 8) >> (k - 3)
-    pop de
-    push bc
-    call MulS16U8Hi
-    pop bc
+    pop de                      ; x = 640 + (u * SM[m] >> 8) >> (k - 3)
     ld a, c
+    ld [wPK], a
+    ld a, e                     ; (as MulS16U8Hi, in line)
+    ld e, b
+    QMUL                        ; u's low byte x SM: its high byte
+    ld a, b
+    ld [wPM], a
+    ld a, d
+    QMUL                        ; u's high byte (as unsigned) x SM
+    ld a, [wPM]
+    add c
+    ld l, a
+    ld a, b
+    adc 0
+    ld h, a
+    bit 7, d
+    jr z, .uPos
+    ld a, h                     ; (u < 0: less SM x 256)
+    sub e
+    ld h, a
+.uPos
+    ld a, [wPK]
     dec a                       ; (k - 3)
     jr z, .xDone
     inc a
@@ -3215,7 +3272,7 @@ RenderInit:
 ; wider than what shows, so that edge of it stays off screen.  (No road on it: left > right.)
 ; All the lines, into this frame's buffer (hBuiltScx: SCX, then SCY's page).
 Finalize:
-    ldh a, [hBuiltScx]
+    ld a, [wRFinPage]
     ld d, a
     ld c, R_TOP
 .line
