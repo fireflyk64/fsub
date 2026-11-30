@@ -48,10 +48,10 @@ DEF V_RY EQU 20
 DEF V_LB EQU 22                     ; (1: that edge point is behind the near plane)
 DEF V_RB EQU 26
 DEF V_SIZE EQU 32
-DEF R_DEADLINE  EQU 104             ; Render starts nothing new from this line (the picture
+DEF R_DEADLINE  EQU 106             ; Render starts nothing new from this line (the picture
                                     ; must be copied and the frame handed over before VBlank);
                                     ; it carries on after the frame is handed over (RenderLate)
-DEF R_LATE      EQU 132             ; ...and then until this one, and on in the next frame
+DEF R_LATE      EQU 136             ; ...and then until this one, and on in the next frame
 DEF ROAD_STAMP  EQU 200             ; (a line buffer's SCX page: the picture of the road it has)
 DEF R_FINALIZE  EQU 30              ; (lines of time Finalize may take)
 DEF R_SAMPLES   EQU 15              ; samples of the course at most (8 bytes each: along, u, z,
@@ -265,6 +265,8 @@ Render:
     ld [wRShownSCar + 1], a
     xor a
     ld [wRPhase], a
+    call Deadline               ; time left: on with the next one, from this frame's car
+    jp nc, .start
 .yield
     ld a, 1
     ldh [rSVBK], a
@@ -1284,22 +1286,14 @@ Setup:
     ld de, RSin64
     call TabPair                ; bc = 512 sin, de = 512 cos (of the car's heading off the camera)
     push bc
-    ld a, [hX]
-    ld c, a
-    ld a, [hX + 1]
-    ld b, a                     ; (x, 8.8)
-    push bc
-    call MulS16x16              ; x * cos
-    call Prod14
+    call XTimes                 ; x cos
     call NegHLr
     ld a, l
     ld [wRPU], a
     ld a, h
     ld [wRPU + 1], a
-    pop bc                      ; x
     pop de                      ; 512 sin
-    call MulS16x16
-    call Prod14
+    call XTimes
     ld de, PLAYER_Z * 8
     add hl, de
     ld a, l
@@ -1360,6 +1354,38 @@ Setup:
     sbc h
     ld [wRPhi + 1], a
     ret
+
+; hl = hX (8.8) x de (a 512-scaled sine, signed) in 13.3: x |t| / 4 >> 12, t's sign
+XTimes:
+    ld a, d
+    push af
+    bit 7, d
+    jr z, .tPos
+    xor a
+    sub e
+    ld e, a
+    sbc a
+    sub d
+    ld d, a
+.tPos
+    srl d
+    rr e
+    srl d
+    rr e
+    ld a, e
+    ld hl, hX
+    ld e, [hl]
+    inc hl
+    ld d, [hl]
+    call MulS16U8Hi
+    REPT 4
+        sra h
+        rr l
+    ENDR
+    pop af
+    bit 7, a
+    ret z
+    jp NegHLr
 
 ; a = sub-segment -> a = its bend, -16..16 (its chunk's, wTrackBend: 32 straight)
 Level:
@@ -2799,120 +2825,6 @@ MulS16U8Hi:
     ld a, h                     ; (negative: less m * 256)
     sub e
     ld h, a
-    ret
-
-; wProd = de * bc, signed 16 x signed 16 -> 32
-MulS16x16:
-    xor a
-    ld [wMulSign], a
-    bit 7, d
-    jr z, .dePos
-    ld a, 1
-    ld [wMulSign], a
-    xor a
-    sub e
-    ld e, a
-    sbc a
-    sub d
-    ld d, a
-.dePos
-    bit 7, b
-    jr z, .bcPos
-    ld a, [wMulSign]
-    xor 1
-    ld [wMulSign], a
-    xor a
-    sub c
-    ld c, a
-    sbc a
-    sub b
-    ld b, a
-.bcPos
-    push bc
-    push de
-    ld a, c                     ; lo * lo
-    call MulU8                  ; (e kept)
-    ld a, l
-    ld [wProd], a
-    ld a, h
-    ld [wProd + 1], a
-    xor a
-    ld [wProd + 2], a
-    ld [wProd + 3], a
-    pop de
-    pop bc
-    push bc
-    push de
-    ld a, b                     ; e * b
-    call MulU8
-    ld de, wProd + 1
-    call .add16
-    pop de
-    pop bc
-    push bc
-    push de
-    ld e, d                     ; d * c
-    ld a, c
-    call MulU8
-    ld de, wProd + 1
-    call .add16
-    pop de
-    pop bc
-    ld e, d                     ; d * b
-    ld a, b
-    call MulU8
-    ld de, wProd + 2
-    call .add16
-    ld a, [wMulSign]
-    or a
-    ret z
-    ld hl, wProd                ; negate the 32 bits
-    ld b, 4
-    scf
-.neg
-    ld a, [hl]
-    cpl
-    adc 0
-    ld [hl+], a
-    dec b
-    jr nz, .neg
-    ret
-.add16                          ; [de] += hl, carrying on up to wProd + 3
-    ld a, [de]
-    add l
-    ld [de], a
-    inc de
-    ld a, [de]
-    adc h
-    ld [de], a
-    ret nc
-.carry
-    inc de
-    ld a, e
-    cp LOW(wProd + 4)
-    ret z
-    ld a, [de]
-    inc a
-    ld [de], a
-    ret nz
-    jr .carry
-
-; hl = wProd >> 14 (16 bits)
-Prod14:
-    ld a, [wProd + 1]
-    ld l, a
-    ld a, [wProd + 2]
-    ld h, a
-    ld a, [wProd + 3]
-    ld c, a
-    ; (bytes 1..3) << 2, take the top two: = prod >> 14
-    REPT 2
-        sla l
-        rl h
-        rl c
-    ENDR
-    ld l, h
-    ld h, c
     ret
 
 ; ---------------------------------------------------------------------------------------------

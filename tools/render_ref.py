@@ -56,8 +56,9 @@ def walk(bends, s_car, x_car, facing):
     # the centre line under the car, the camera PLAYER_Z behind the car along its view
     x = s16(x_car)
     sn, cs = vec(SIN64, phi_car)                # 512 sin, 512 cos
-    cu = -((x * cs) >> 14)                      # x (8.8) * 512 cos >> 14 = x cos in 13.3
-    cz = PLAYER_Z * 8 + ((x * sn) >> 14)
+    xt = lambda t: (-1 if t < 0 else 1) * ((x * (abs(t) >> 2)) >> 12)    # x (8.8) t / 512, 13.3
+    cu = -xt(cs)
+    cz = PLAYER_Z * 8 + xt(sn)
     # back to the start of the sub-segment: the chord's middle heading
     mid = (phi + L * t4 // 2) & 0xFFFF
     sn, cs = vec(SIN64, mid)
