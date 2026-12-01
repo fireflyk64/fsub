@@ -38,6 +38,7 @@ DEF HIT_W        EQU 9                      ; ... and across (wA's units)
 DEF SHOVE        EQU $0300                  ; a bump slides the player this much a frame, dying away
 DEF LANE_GAP     EQU 22
 DEF LANE_MAX     EQU 33
+DEF LATE_LY      EQU 71                     ; PlaceRivals starting on this line or later is late
 
 ; a * e -> hl, unsigned (quarter squares).  Destroys a, bc, d.
 MulU8:
@@ -435,6 +436,24 @@ TrigIdx:
 
 ; Every rival's sprites (and the player's), for the picture RenderRoad has just made.
 PlaceRivals:
+    ; --- a frame that is running late (a heavy picture of the road, the whole field close)
+    ;     leaves the cars that are not beside us where they were: nobody can see that, and a
+    ;     late picture everybody can
+    xor a
+    ldh [hRlate], a
+    ldh a, [rLY]
+    cp LATE_LY
+    jr c, .onTime
+    cp 144
+    jr nc, .onTime
+    ld a, 1
+    ldh [hRlate], a
+    ld hl, wLateCount
+    inc [hl]
+    jr nz, .onTime
+    inc hl
+    inc [hl]
+.onTime
     ; --- the road ahead starts at the car: depth and heading (against the view) there.
     ;     .moreRoad adds the start of the next chunk when a rival is that far off.
     ld a, [wS + 1]
@@ -489,6 +508,9 @@ PlaceRivals:
     cp RIV_D16
     jr nc, .fresh                           ; (close enough to touch: always afresh)
     ld b, a
+    ldh a, [hRlate]
+    or a
+    jr nz, .late
     ldh a, [hRi]
     ld c, a
     ldh a, [hFrame]
@@ -510,6 +532,16 @@ PlaceRivals:
     ldh [hRpal], a
     ld a, b
     jp .haveD
+.late                                       ; no time this frame: one in four afresh, the
+    ldh a, [hRi]                            ; rest where they were
+    ld c, a
+    ldh a, [hFrame]
+    add c
+    and 3
+    jr z, .fresh
+    ld a, b
+    or a
+    jp z, .nextRival
 .asWas
     ldh [hRd], a
     inc l

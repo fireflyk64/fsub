@@ -2240,6 +2240,7 @@ wSfxNew:   ds 1
 wSfxNewPri: ds 1
 wSfxMuted: ds 1
 wRailCool: ds 1
+wLateCount: ds 2                            ; frames the rivals were left as they were (a meter)
 wOamUsed:  ds 1
 
 SECTION "oam shadow", WRAM0, ALIGN[8]
@@ -2315,6 +2316,7 @@ hRi:       ds 1
 hOamLo:    ds 1
 hSortAt:   ds 1
 hEngineMode: ds 1
+hRlate:    ds 1
 hSk:       ds 1
 hSc:       ds 1
 hPhi:      ds 2

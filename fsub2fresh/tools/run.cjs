@@ -103,5 +103,5 @@ function parseScript(text) {
   const loads = states.map((s) => (s.load >= 144 ? s.load - 144 : s.load + 10));
   console.log(`ran ${frames} frames; game frames ${last.frame}; s=${(last.s / 256).toFixed(1)} a=${((last.a << 16 >> 16) / 256).toFixed(2)} ` +
               `theta=${((last.theta << 8 >> 8) / 65536).toFixed(2)} speed=${(last.speed / 256).toFixed(2)}; ` +
-              `work ends on line (of 154 from VBlank): avg ${(loads.reduce((x, y) => x + y, 0) / loads.length).toFixed(1)} max ${Math.max(...loads)}; loadMax=${last.loadMax}`);
+              `late ${sym.wLateCount ? rw(sym.wLateCount) : '-'}; work ends on line (of 154 from VBlank): avg ${(loads.reduce((x, y) => x + y, 0) / loads.length).toFixed(1)} max ${Math.max(...loads)}; loadMax=${last.loadMax}`);
 })().catch((err) => { console.error(err); process.exit(1); });
