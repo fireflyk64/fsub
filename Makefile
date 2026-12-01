@@ -1,4 +1,12 @@
 # fsub2: F-Zero style racer for Game Boy Color (CGB only).  Needs rgbds and python3.
+# Options (they may be combined; changing one rebuilds what it touches):
+#   BORDER=1   the status bar two rows tall, with an energy gauge across its top row: 8 fewer
+#              ground lines to draw, the car 8 lines higher
+#   VANISH=87  the road runs on to its vanishing point when turned up to 87 degrees off the
+#              view (70: past that it just ends)
+BORDER ?= 0
+VANISH ?= 70
+export BORDER VANISH
 SONGS = race ocean wind port
 OBJS = build/fzero.o build/hUGEDriver.o $(SONGS:%=build/%.o)
 
@@ -6,8 +14,13 @@ fzero.gb: $(OBJS)
 	rgblink -o $@ -n fzero.sym $(OBJS)
 	rgbfix -v -C -p 0xFF -m MBC5 -t FSUB2 $@
 
+build/options: FORCE
+	@mkdir -p build
+	@echo "BORDER=$(BORDER) VANISH=$(VANISH)" | cmp -s - $@ || echo "BORDER=$(BORDER) VANISH=$(VANISH)" > $@
+FORCE:
+
 # tiles, tilemap and per-line lookup tables
-build/consts.inc: tools/gen_gfx.py
+build/consts.inc: tools/gen_gfx.py build/options
 	@mkdir -p build
 	python3 tools/gen_gfx.py build
 
@@ -16,7 +29,7 @@ build/cgb.inc: tools/gen_cgb.py build/consts.inc
 	python3 tools/gen_cgb.py build
 
 # fsub2's road: the renderer's tables and the extra lines of the picture (render.asm)
-build/render.inc: tools/gen_render.py tools/gen_gfx.py build/consts.inc
+build/render.inc: tools/gen_render.py tools/gen_gfx.py build/consts.inc build/options
 	python3 tools/gen_render.py build
 
 # the driving: F-Zero's, scaled to fsub (see tools/FZERO_DYNAMICS.md)
@@ -25,7 +38,7 @@ build/physics.inc: tools/gen_physics.py
 	python3 tools/gen_physics.py $@
 
 # the course map at the top of the screen: each track's shape, squashed
-build/minimap.bin: tools/gen_minimap.py tools/gen_tracks.py tools/gen_gfx.py
+build/minimap.bin: tools/gen_minimap.py tools/gen_tracks.py tools/gen_gfx.py build/options
 	@mkdir -p build
 	python3 tools/gen_minimap.py $@
 
@@ -61,4 +74,4 @@ build/hUGEDriver.o: hUGEDriver.asm $(wildcard include/*)
 clean:
 	rm -rf build fzero.gb fzero.sym
 
-.PHONY: clean
+.PHONY: clean FORCE

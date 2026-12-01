@@ -17,8 +17,9 @@ sys.path.insert(0, os.path.dirname(__file__))
 from gen_render import (AFTER, DT, EXP, LOD1, LOD2, LOG, MAXV, NRM, SIN64, SM, TAN, UMAX, ZFAR,  # noqa: E402
                         ZNEAR, FULL_LINE, project)
 
-PLAYER_Z = 175
-TOP, BOTTOM = 48, 135           # ground lines on screen (above: the far city; 136 on: the status bar)
+BORDER = int(os.environ.get("BORDER", "0"))    # (as the build: make BORDER=1, and VANISH in gen_render)
+PLAYER_Z = 191 if BORDER else 175
+TOP, BOTTOM = 48, 127 if BORDER else 135   # ground lines on screen (above: the far city; below: the status bar)
 
 
 def s16(v):

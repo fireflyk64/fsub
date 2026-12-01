@@ -21,7 +21,8 @@ import sys
 W = 256                 # tilemap width in pixels
 HORIZON = 40            # the ground's horizon: ground d = 1 is this line
 GROUND = 104            # ground lines the perspective is built for, d = 1 (horizon) .. 104
-VISIBLE = 96            # ...of which the last 8 are behind the status bar
+BORDER = int(os.environ.get("BORDER", "0"))   # make BORDER=1: the status bar two rows tall
+VISIBLE = 88 if BORDER else 96      # ...of which the last 8 (or 16) are behind the status bar
 HUD_LINE = HORIZON + VISIBLE    # first line of the status bar (a window over the picture)
 MAP_LINES = 16          # lines 0..15: the course map (its last line blank: see fzero.asm StatISR)
 SKY_END = 48            # first ground line on screen.  Lines 40..47 are the far city, standing
@@ -752,7 +753,7 @@ MOUTH_SIZES = ((16, 8), (32, 12), (40, 16))              # tunnel mouth, width x
 MOUTH_FROM = (0, 48, 80)                                 # ground line d each size starts at
 LANE = -42              # centre of the left lane, world units from the centre line
 SPAWN_DIST = 768        # how far ahead road objects appear: three chunks (gen_tracks.py LEAD)
-CAR_D = 88              # ground line d where an object reaches the car
+CAR_D = 80 if BORDER else 88      # ground line d where an object reaches the car
 
 
 def mouth_image(w, h):
@@ -947,11 +948,40 @@ def menu_glyph(ch):
 
 HUD_ORDER = ["BLANK", "1", "2", "3", "4", "5", "6", "7", "8", "P", "L", "SLASH", "O", "U", "T", "A",
              "FULL", "HALF", "EMPTY"]
+# The taller bar's top row: an energy gauge the width of the screen.  A tile is 4 of the car's
+# 64 energy: BAR0..BAR4 are lit that many quarters.  (Never lent to the painted place.)
+BAR_TILES = ["BARL", "BAR0", "BAR1", "BAR2", "BAR3", "BAR4", "BARR"] if BORDER else []
+HUD_ORDER += BAR_TILES
+
+
+def bar_glyph(name):
+    """Colour numbers as hud_glyph: 2 white, 3 light grey, 1 dark grey, 0 black (HUD_BGP); on a
+    Game Boy Color the gauge has a palette of its own, 2 and 3 its light (fzero.asm)."""
+    px = [[0] * 8 for _ in range(8)]
+    if name == "BARL":                            # a bolt, and the gauge's end
+        for y, row in enumerate(("........", "...##..#", "..##...#", ".####..#", "..##...#", ".##....#", ".#.....#", "........")):
+            for x, c in enumerate(row):
+                px[y][x] = 2 if c == "#" and x < 7 else 1 if c == "#" else 0
+    elif name == "BARR":
+        for y in range(1, 7):
+            px[y][0] = 1
+    else:
+        lit = 2 * int(name[3])
+        for x in range(8):
+            px[1][x] = px[6][x] = 1               # the tube
+            for y in range(2, 6):
+                if x < lit:
+                    px[y][x] = 2 if y < 4 else 3  # lit: bright above, deeper below
+                else:
+                    px[y][x] = 1 if (x + y) % 4 == 0 else 0   # empty: a faint weave
+    return px
 
 
 def hud_glyph(name):
     px = [[0] * 8 for _ in range(8)]
-    if name in FONT:
+    if name in BAR_TILES:
+        px = bar_glyph(name)
+    elif name in FONT:
         for y, row in enumerate(FONT[name]):
             for x, c in enumerate(row):
                 if c == "#":
@@ -1104,6 +1134,7 @@ RESULT_BAR = 0
 RESULT_TEXTS = ["1ST", "2ND", "3RD", "4TH", "5TH", "6TH", "7TH", "8TH", "OUT"]
 SCRN0, SCRN1 = 0x9800, 0x9C00
 HUD_MAP = SCRN0                 # the status bar: the window's row 0 (the sky has $9C00)
+HUD_INFO = HUD_MAP + 32 * BORDER    # its row of place, lap and speed (the gauge above it, if any)
 RESULT_MARGIN = 1                                              # pixels clear at the near edge
 FONT4 = {     # 4x5, chunky: the letters are only 30-odd lines tall and 60 pixels across
     "1": ".##. ###. .##. .##. ####", "2": "###. ...# .##. #... ####", "3": "###. ...# .##. ...# ###.",
@@ -1188,7 +1219,7 @@ def result_scripts(art):
     # blank meanwhile).
     used_sky = max([len(new) for new, _, _band in art["skies"].values()] + [len(MENU_CHARS)])
     idle_sky = [t for t in art["sky_slots"][used_sky:] if t >= 128]
-    bar = [hud[n] for n in HUD_ORDER if n != "BLANK"]
+    bar = [hud[n] for n in HUD_ORDER if n != "BLANK" and n not in BAR_TILES]
     assert all(t < 128 and t not in use_low for t in bar), "a status bar tile is ground too"
     spare = idle_sky + bar
     lone = lambda t: (use_shared.get(t, 0) if t >= 128 else use_low.get(t, 0)) == 1 and t not in spare
@@ -1231,12 +1262,12 @@ def result_scripts(art):
                 borrowed.append(record(vram(s_), new))
         out = b"".join(borrowed)
         if set(bar) & set(spare) - set(free):          # (the bar's tiles borrowed: blank it first)
-            out = record(HUD_MAP, [hud["BLANK"]] * 20) + out
+            out = record(HUD_INFO, [hud["BLANK"]] * 20) + out
         for r in range(RESULT_H):
             out += record(SCRN0 + (RESULT_ROW + r) * 32 + RESULT_COL, ids[r * RESULT_W:(r + 1) * RESULT_W])
         scripts.append(out + b"".join(in_place) + bytes((0, 0, 0)))
     global RESULT_BAR
-    RESULT_BAR = int(any(sc[:2] == bytes((HUD_MAP & 255, HUD_MAP >> 8)) for sc in scripts))
+    RESULT_BAR = int(any(sc[:2] == bytes((HUD_INFO & 255, HUD_INFO >> 8)) for sc in scripts))
     table, at = bytearray(), 2 * len(scripts)
     for sc in scripts:
         table += bytes((at & 255, at >> 8))
@@ -1286,7 +1317,7 @@ def main():
     with open(os.path.join(out, "consts.inc"), "w") as f:
         f.write("; generated by gen_gfx.py\n")
         f.write(f"DEF HORIZON EQU {HORIZON}\nDEF GROUND_LINES EQU {GROUND}\n")
-        f.write(f"DEF VISIBLE_D EQU {VISIBLE}\nDEF HUD_LINE EQU {HUD_LINE}\n")
+        f.write(f"DEF VISIBLE_D EQU {VISIBLE}\nDEF HUD_LINE EQU {HUD_LINE}\nDEF BORDER EQU {BORDER}\n")
         f.write(f"DEF SKY_STATIC EQU {SKY_STATIC}\nDEF HUD_BGP EQU {HUD_BGP}\n")
         f.write(f"DEF SKY_END EQU {SKY_END}\nDEF MAP_LINES EQU {MAP_LINES}\n")
         f.write(f"DEF MAP_TILE EQU {MAP_TILE}\nDEF BAND_TILE EQU {BAND_TILE}\nDEF MAP_BGP EQU {MAP_BGP}\n")

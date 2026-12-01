@@ -258,6 +258,9 @@ LateTurn:
     add hl, de
     add hl, de
     add hl, de
+IF BORDER                       ; (12: the car, and so the line that does not slide, is 8 higher)
+    add hl, de
+ENDC
     push hl
     ld hl, wRShowX
     ldh a, [hX]
@@ -767,16 +770,16 @@ CanVanish:
     ret c
     ld h, d
     ld l, e
-    call AngOff                 ; (RTan has entries 0..199 and 824..1023: two bytes each)
+    call AngOff                 ; (RTan has the first and the last R_TAN_N entries: two bytes each)
     ld a, c
-    sub LOW(400)
+    sub LOW(R_TAN_N * 2)
     ld a, b
-    sbc HIGH(400)
+    sbc HIGH(R_TAN_N * 2)
     jr c, .yes
     ld a, c
-    sub LOW(1648)
+    sub LOW(2048 - R_TAN_N * 2)
     ld a, b
-    sbc HIGH(1648)
+    sbc HIGH(2048 - R_TAN_N * 2)
     ret                         ; (carry: between, no)
 .yes
     and a
@@ -1844,28 +1847,28 @@ Vanish:
     push hl
     ld h, d
     ld l, e
-    call AngOff                 ; (RTan: entries 0..199, then 824..1023)
+    call AngOff                 ; (RTan: entries 0..R_TAN_N - 1, then the last R_TAN_N)
     ld a, b
-    cp HIGH(400)
+    cp HIGH(R_TAN_N * 2)
     jr c, .lowTan
     jr nz, .highTan
     ld a, c
-    cp LOW(400)
+    cp LOW(R_TAN_N * 2)
     jr c, .lowTan
 .highTan
     ld a, c
-    sub LOW(1648)
+    sub LOW(2048 - R_TAN_N * 2)
     ld a, b
-    sbc HIGH(1648)
+    sbc HIGH(2048 - R_TAN_N * 2)
     jr nc, .negTan
     pop hl
     ret                         ; (between: past 70 degrees, no vanishing point)
 .negTan
     ld a, c                     ; (entries 824.. are 200.. in the table)
-    sub LOW(1248)
+    sub LOW(2048 - R_TAN_N * 4)
     ld c, a
     ld a, b
-    sbc HIGH(1248)
+    sbc HIGH(2048 - R_TAN_N * 4)
     ld b, a
 .lowTan
     ld hl, RTan

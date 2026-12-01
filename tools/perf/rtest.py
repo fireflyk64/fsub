@@ -1,14 +1,14 @@
 """Race fsub2 in PyBoy and check every frame's road (spans, SCX, SCY) against render_ref.py.
 Hooks: at Finalize the spans are done (and the car's state is this frame's); after Render,
 the SCX and SCY pages."""
-import sys, pathlib
+import os, sys, pathlib
 import numpy as np
 from PIL import Image
 sys.path.insert(0, '/home/sandbox/dev/fsub/tools/fsub_bot'); sys.path.insert(0, '/home/sandbox/dev/fsub2/tools')
 from run import load_symbols
 import render_ref as R
 from pyboy import PyBoy
-ROOT = pathlib.Path('/home/sandbox/dev/fsub2')
+ROOT = pathlib.Path(os.environ.get('ROOT', '/home/sandbox/dev/fsub2'))   # (and BORDER, VANISH as it was built)
 syms = load_symbols(ROOT / 'fzero.sym')
 banks = {}
 for line in open(ROOT / 'fzero.sym'):
@@ -40,12 +40,12 @@ def at_finalize(_):
     s_car, x, fac = st['setup']
     sp, verts = R.spans(st['bends'], s_car, x, fac, rd('wRNV'))
     st['ref'] = (sp, verts); st['state'] = (s_car, x, fac)
-    got = [(m[0xCC00 + y], m[0xCD00 + y]) for y in range(48, 136)]
-    want = [(sp.L[y], sp.R[y]) for y in range(48, 136)]
+    got = [(m[0xCC00 + y], m[0xCD00 + y]) for y in range(48, R.BOTTOM + 1)]
+    want = [(sp.L[y], sp.R[y]) for y in range(48, R.BOTTOM + 1)]
     st['spans_ok'] = got == want
     if got != want and st['bad'] < 3:
         print('spans differ: s', s_car / 256, 'x', x, 'facing', fac, 'asm nv', rd('wRNV'), 'py', len(verts), 'pre asm', rd('wRPre'), 'py', getattr(sp, 'pre', None))
-        for y in range(48, 136):
+        for y in range(48, R.BOTTOM + 1):
             if got[y - 48] != want[y - 48]:
                 print('   line', y, 'asm L/R', got[y - 48], 'py', want[y - 48])
 
@@ -57,13 +57,13 @@ def at_rendered(_):
     st['n'] += 1
     regs = R.finalize(st['ref'][0], tables)
     built = rd('wRFinPage') if 'wRFinPage' in syms else rd('hBuiltScx')
-    got = [(m[built * 256 + y], m[(built + 1) * 256 + y]) for y in range(48, 136)]
-    want = [regs[y] for y in range(48, 136)]
+    got = [(m[built * 256 + y], m[(built + 1) * 256 + y]) for y in range(48, R.BOTTOM + 1)]
+    want = [regs[y] for y in range(48, R.BOTTOM + 1)]
     if got != want or not st['spans_ok']:
         st['bad'] += 1
         if st['bad'] <= 3 and got != want:
             print('regs differ at', st['state'])
-            for y in range(48, 136):
+            for y in range(48, R.BOTTOM + 1):
                 if got[y - 48] != want[y - 48]:
                     print('   line', y, 'asm', got[y - 48], 'py', want[y - 48])
     st['ref'] = None

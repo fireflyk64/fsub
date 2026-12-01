@@ -99,7 +99,7 @@ ENDC
 ENDM
 DEF SPEED_MAX   EQU $08
 DEF CAR_X       EQU 72          ; screen position when centred
-DEF CAR_Y       EQU 118
+DEF CAR_Y       EQU 118 - 8 * BORDER    ; (the taller status bar: everything about the car 8 lines up)
 DEF SHADOW_TILE EQU CAR_TILE + 2
 DEF MOUTH_TILE  EQU CAR_TILE + 6
 DEF CAR12_TILE  EQU CAR_TILE + 18  ; the car at 12, 8 and 4 pixels, for rivals up the road
@@ -108,11 +108,11 @@ DEF CAR4_TILE   EQU CAR_TILE + 22
 DEF HERO_TILE   EQU CAR_TILE + 30  ; the player's own car: the one picked in the menu (CarStats)
     ASSERT HERO_TILE + 2 == 128
 DEF NUM_RIVALS  EQU 7
-DEF PLAYER_Z    EQU 175         ; how far ahead of the camera the player's car is
+DEF PLAYER_Z    EQU 175 + 16 * BORDER   ; how far ahead of the camera the player's car is
 DEF RIVAL_OAM   EQU 14 * 4      ; rivals own three OAM entries each from here on
 DEF SPEEDO_OAM  EQU 39 * 4      ; the speedometer's car (after the rivals' 21)
 DEF SPEEDO_X    EQU 12 * 8      ; where its track starts on the status bar (tile 12)
-DEF PLAYER_D    EQU 95          ; ground line the player's car sits on
+DEF PLAYER_D    EQU 95 - 8 * BORDER     ; ground line the player's car sits on
 DEF BOOST_MAX   EQU $0B         ; top speed while boosting
 DEF BOOST_TIME  EQU 80          ; frames a boost lasts
 DEF DASH_TIME   EQU 45          ; frames of boost from a dash plate
@@ -238,7 +238,7 @@ SECTION "vblank vector", ROM0[$40]
 ; HBlank is short, so the order is: SCX, SCY, the two colours that change line to line (2 and
 ; 3), then 0 and 1, which almost never do (if they miss, the line keeps the last line's).
 ; It is placed right at the vector (and runs on through the unused vectors after it).
-    ASSERT SKY_STATIC == SKY_END && SKY_END == 48 && MAP_LINES == 16 && HUD_LINE == 136
+    ASSERT SKY_STATIC == SKY_END && SKY_END == 48 && MAP_LINES == 16 && HUD_LINE == 136 - 8 * BORDER
 SECTION "stat vector", ROM0[$48]
 StatISR:
     push af
@@ -412,7 +412,7 @@ ENDC
     push bc
     push de
     ld hl, wHud                 ; and the status bar, if it changed
-    ld de, HUD_MAP
+    ld de, HUD_MAP + 32 * BORDER
     ld b, 20
 .hud
     ld a, [hl+]
@@ -420,6 +420,35 @@ ENDC
     inc e
     dec b
     jr nz, .hud
+IF BORDER
+    ld e, LOW(HUD_MAP)          ; (the energy gauge, in the row above, and its light)
+    ld b, 20
+.gauge
+    ld a, [hl+]
+    ld [de], a
+    inc e
+    dec b
+    jr nz, .gauge
+    ld a, [wBarShade]
+    ld hl, wBarShown
+    cp [hl]
+    jr z, .lightSame
+    ld [hl], a
+    add a
+    add a
+    add LOW(BarColours)
+    ld l, a
+    ld a, HIGH(BarColours)
+    adc 0
+    ld h, a
+    ld a, BCPSF_AUTOINC | (4 * 8 + 4)
+    ldh [rBCPS], a
+    REPT 4
+        ld a, [hl+]
+        ldh [rBCPD], a
+    ENDR
+.lightSame
+ENDC
     pop de
     pop bc
 .noHud
@@ -891,12 +920,15 @@ StartRace:
     call LoadCar
     call LoadTrackData
     ld hl, HUD_MAP              ; a clean status bar
-    ld b, 32
+    ld b, 32 + 32 * BORDER
     ld a, HUD_BLANK
 .clearHud
     ld [hl+], a
     dec b
     jr nz, .clearHud
+IF BORDER
+    call BarInit
+ENDC
     ld hl, wLinesA
     call InitLines
     ld hl, wLinesB
@@ -1181,7 +1213,8 @@ ENDC
 ; show timed up in the sky says truly what one down the ground will take.  From it, the line the
 ; road's work must end by for its picture to be shown the same frame: wRSprDeadline.
 DEF SHOW_MARGIN EQU 6
-DEF EFF_VBLANK  EQU 48 + 57 + 8     ; EffLine of line 144
+DEF EFF_GROUND  EQU (HUD_LINE - SKY_END) / 2 + (HUD_LINE - SKY_END) / 8 + (HUD_LINE - SKY_END) / 32
+DEF EFF_VBLANK  EQU SKY_END + EFF_GROUND + 144 - HUD_LINE   ; EffLine of line 144
 SpriteTime:
     ldh a, [hSpriteFrom]
     cp 144
@@ -1268,7 +1301,7 @@ EffLine:
     add SKY_END
     ret
 .bar
-    sub HUD_LINE - SKY_END - 57
+    sub HUD_LINE - SKY_END - EFF_GROUND
     ret
 
 MainLoop:
@@ -1530,7 +1563,7 @@ BuildLines:
     jr z, .hudPalette
     ld a, HUD_BGP ^ $FF
 .hudPalette
-    REPT 8
+    REPT 144 - HUD_LINE
         ld [hl+], a
     ENDR
 
@@ -1891,13 +1924,18 @@ IF RESULT_BAR
     ret
 .speedoOn
 ENDC
-    ld a, HUD_LINE + 16 - 8     ; (an 8x16 sprite whose drawn rows are the bottom eight)
+    ld a, 136 + 16 - 8          ; (an 8x16 sprite whose drawn rows are the bottom eight)
     ld [hl+], a
     ldh a, [hSpeed + 1]
     ld b, a
     add a
+IF BORDER                       ; (its track is twice as long: no health cells after it)
+    add a
+    srl b
+ELSE
     srl b
     srl b
+ENDC
     add b
     add SPEEDO_X + 8
     ld [hl+], a
@@ -3554,6 +3592,14 @@ UpdateHud:
     xor %00001000
     ld b, a
 .noFlash
+    ldh a, [hHealth]            ; (low on energy: its blink is a change too, every 16 frames.
+    cp LOW_HEALTH               ; Without this the bar stayed as it was when last redone:
+    jr nc, .steady              ; lit or dark, as it happened)
+    ldh a, [hFrame]
+    and %00010000
+    xor b
+    ld b, a
+.steady
     ldh a, [hHealth]
     ld c, a
     ldh a, [hBoosts]
@@ -3747,6 +3793,12 @@ UpdateHud:
     ld [hl+], a
     ld [hl+], a
 .health
+IF BORDER
+    ld a, HUD_BLANK             ; (the speedometer's track runs on to the end; the energy has
+    REPT 4                      ; the row above, staged after this one)
+        ld [hl+], a
+    ENDR
+ENDC
     ldh a, [hHealth]
     ld c, a                     ; health left to show
     cp LOW_HEALTH               ; low: the bar blinks (on and off every 16 frames)
@@ -3759,6 +3811,53 @@ UpdateHud:
     jr z, .shown
     ld c, 0
 .shown
+IF BORDER
+    ld a, HUD_BLANK             ; the gauge: sixteen tiles of 4, each lit by quarters
+    ld [hl+], a
+    ld a, HUD_BARL
+    ld [hl+], a
+    ld b, 16
+.gauge
+    ld a, c
+    cp 4
+    jr c, .part
+    sub 4
+    ld c, a
+    ld a, HUD_BAR4
+    jr .lit
+.part
+    push hl
+    add LOW(BarTiles)
+    ld l, a
+    adc HIGH(BarTiles)
+    sub l
+    ld h, a
+    ld a, [hl]
+    pop hl
+    ld c, 0
+.lit
+    ld [hl+], a
+    dec b
+    jr nz, .gauge
+    ld a, HUD_BARR
+    ld [hl+], a
+    ld a, HUD_BLANK
+    ld [hl+], a
+    ldh a, [hHealth]            ; its light: by how much is left (VBlank sets the colours)
+    ld b, 0
+    cp HEALTH_MAX / 2
+    jr nc, .light
+    inc b
+    cp LOW_HEALTH
+    jr nc, .light
+    inc b
+.light
+    ld a, b
+    ld [wBarShade], a
+    ld a, 1
+    ldh [hHudDirty], a
+    ret
+ENDC
     ld b, 4                     ; four cells of 16: full, half (8 or more) or empty
 .cell
     ld a, c
@@ -3794,6 +3893,53 @@ UpdateHud:
 
 HudDigits:
     db HUD_1, HUD_2, HUD_3, HUD_4, HUD_5, HUD_6, HUD_7, HUD_8
+
+IF BORDER
+; The taller status bar's energy gauge (make BORDER=1): its tiles by quarters lit, its light by
+; how much energy is left (colours 2 and 3 of BG palette 4: bright above, deeper below), and its
+; set-up for a race (the screen off): the gauge's tiles drawn with that palette.
+BarTiles:
+    db HUD_BAR0, HUD_BAR1, HUD_BAR2, HUD_BAR3
+MACRO RGB
+    dw (\1) | (\2) << 5 | (\3) << 10
+ENDM
+BarColours:
+    RGB 18, 31, 27              ; plenty: ice green
+    RGB 0, 23, 17
+    RGB 31, 28, 6               ; under half: amber
+    RGB 29, 17, 0
+    RGB 31, 15, 10              ; low: red
+    RGB 25, 2, 2
+BarInit:
+    ld a, 1
+    ldh [rVBK], a
+    ld hl, HUD_MAP + 2
+    ld b, 16
+    ld a, 4
+.attr
+    ld [hl+], a
+    dec b
+    jr nz, .attr
+    xor a
+    ldh [rVBK], a
+    ld [wBarShade], a
+    ld [wBarShown], a
+    ld a, BCPSF_AUTOINC | 4 * 8
+    ldh [rBCPS], a
+    xor a                       ; colour 0 black, 1 dark grey: as the rest of the bar
+    ldh [rBCPD], a
+    ldh [rBCPD], a
+    ld a, LOW(GREY2)
+    ldh [rBCPD], a
+    ld a, HIGH(GREY2)
+    ldh [rBCPD], a
+    ld hl, BarColours
+    REPT 4
+        ld a, [hl+]
+        ldh [rBCPD], a
+    ENDR
+    ret
+ENDC
 
 ; ---------------------------------------------------------------------------------------
 ; Link cable.  A packet is LINK_N bytes, exchanged one at a time; both consoles send the
@@ -5616,7 +5762,7 @@ InitLines:
     dec h                       ; the status bar's lines keep one palette for good
     ld l, HUD_LINE
     ld a, HUD_BGP
-    REPT 8
+    REPT 144 - HUD_LINE
         ld [hl+], a
     ENDR
     inc h
@@ -5807,7 +5953,7 @@ Unpaint:
     dec c
     jr nz, .row
     ld hl, wHud                 ; the bar as it was
-    ld de, HUD_MAP
+    ld de, HUD_MAP + 32 * BORDER
     ld b, 20
 .hud
     ld a, [hl+]
@@ -7949,7 +8095,9 @@ SECTION "rivals", WRAM0[$C800]
 wRivals: ds NUM_RIVALS * 8
 wOrder:  ds NUM_RIVALS          ; rival numbers, far to near
 wObjSlots: ds 4 * OBJ_SLOTS     ; road objects: on, kind, place along the track (2 bytes)
-wHud:    ds 20                  ; the status bar's tiles
+wHud:    ds 20 + 20 * BORDER    ; the status bar's tiles (then the energy gauge's row, if any)
+wBarShade: db                   ; (the gauge's light: 0 plenty, 1 under half, 2 low; and as last set)
+wBarShown: db
 wMenuRow:   db
 wMenuDirty: db
 wSongNow:   db                  ; which track's song is playing

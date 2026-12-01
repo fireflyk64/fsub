@@ -54,15 +54,20 @@ SIN64 = sin_table(512)          # a 64-unit step, 13.3
 NRM = sin_table(ROAD * 8)       # the road's half width, 13.3
 
 
+VANISH = int(os.environ.get("VANISH", "70"))      # make VANISH=87: see tan_table
+TAN_N = 200 if VANISH <= 70 else 248              # entries of TAN each side of straight ahead
+
+
 def tan_table():
     """Screen x (13.3) of the vanishing point of a road heading i / 1024 of a turn off the
-    camera's, or None (-32768) past 70 degrees either way (it then just ends)."""
+    camera's, or None (-32768) past VANISH degrees either way (it then just ends: 70, or 87
+    with make VANISH=87, where the road runs on across the screen instead)."""
     out = []
     for i in range(1024):
         a = 2 * math.pi * i / 1024
         if a > math.pi:
             a -= 2 * math.pi
-        out.append(int(round(640 + 1280 * math.tan(a))) if abs(a) < math.radians(70) else -32768)
+        out.append(int(round(640 + 1280 * math.tan(a))) if abs(a) < math.radians(VANISH) and (i < TAN_N or i >= 1024 - TAN_N) else -32768)
     return out
 
 
@@ -188,7 +193,7 @@ def main():
 
     words("r_sin64.bin", SIN64)
     words("r_nrm.bin", NRM)
-    words("r_tan.bin", TAN[:200] + TAN[824:])
+    words("r_tan.bin", TAN[:TAN_N] + TAN[1024 - TAN_N:])
     bytes_("r_dtl.bin", [v & 255 for v in DT])
     bytes_("r_dth.bin", [v >> 8 for v in DT])
     bytes_("r_sm.bin", SM)
@@ -273,7 +278,7 @@ def main():
         f.write(bytes([0xFF, 0x00] * 8))
     with open(os.path.join(out, "render.inc"), "w") as f:
         for name in ("ZNEAR", "ZFAR", "UMAX", "DUP_LINE", "DUP_D", "FULL_LINE", "CITY_LINE", "CITY_D", "GROUND_TOP", "LOD1",
-                     "LOD2", "MAXV", "AFTER"):
+                     "LOD2", "MAXV", "AFTER", "TAN_N"):
             f.write(f"DEF R_{name} EQU {globals()[name]}\n")
         f.write(f"DEF R_WIDEST EQU {widest}\n")
     print(f"gen_render: picture roads 0..{widest} wide")

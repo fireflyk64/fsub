@@ -197,6 +197,30 @@ Tools are now in tools/perf/ (they were in a scratchpad): framepro.js, even.js (
 guesses, cut walks; `LATE=1` lists late pictures), edgeprof.js, splitchk.js, bshot.js, rtest.py,
 warptest.py, warp.py. PROF build: `rgbasm -I include -D PROF`.
 
+## Two build options: `make BORDER=0|1 VANISH=70|87`
+
+They combine; the default (0, 70) is the game as it was. Each build matches render_ref.py run
+with the same BORDER and VANISH in the environment (rtest.py also takes ROOT).
+
+- **BORDER=1**: the status bar two rows tall. Its top row is an energy gauge the width of the
+  screen (2 pixels a point of energy; green, amber under half, red and blinking when low: BG
+  palette 4), the row below is place, lap, boosts and a speedometer track twice as long. 8 fewer
+  ground lines; the car, PLAYER_Z (191), PLAYER_D and CAR_D move up 8 lines.
+- **VANISH=87**: the road runs on to its vanishing point when its last heading is up to 87
+  degrees off the view (RTan 248 entries a side, not 200).
+
+Three drivers x four tracks, 1500 frames each (late pictures), and the cut walks of eight runs:
+
+| Build | Late pictures, 12 runs | Walks cut short | ...of them the road ends |
+|---|---|---|---|
+| plain | 5 | 3288 | 1845 |
+| BORDER=1 | 0 | 2667 | 1544 |
+| VANISH=87 | 4 | 3340 | 1335 |
+| BORDER=1 VANISH=87 | 0 | 2766 | 1114 |
+
+Also fixed for every build: the energy bar's low blink only happened when something else on the
+bar changed, so it could stay dark.
+
 ## Dead ends: tried and dropped
 
 **Rendering:**
