@@ -19,6 +19,7 @@ from gen_render import (AFTER, DT, EXP, LOD1, LOD2, LOG, MAXV, NRM, SIN64, SM, T
 
 BORDER = int(os.environ.get("BORDER", "0"))    # (as the build: make BORDER=1, and VANISH in gen_render)
 PLAYER_Z = 191 if BORDER else 175
+GENTLE = int(os.environ.get("GENTLE", "0"))   # (experiment: bends this gentle or gentler in steps of 128 wherever they are)
 TOP, BOTTOM = 48, 127 if BORDER else 135   # ground lines on screen (above: the far city; below: the status bar)
 
 
@@ -80,7 +81,7 @@ def walk(bends, s_car, x_car, facing, maxv=MAXV):
         if not L:
             step = 1 if k & 3 else 4            # (a straight: a chunk at a time)
         elif 0 <= pz < 32768:
-            if (pz >> 8) >= (LOD1 * 8) >> 8 and not k & 1:
+            if ((pz >> 8) >= (LOD1 * 8) >> 8 or abs(L) <= GENTLE) and not k & 1:
                 step = 2
                 if (pz >> 8) >= (LOD2 * 8) >> 8 and not k & 3:
                     step = 4
@@ -96,7 +97,19 @@ def walk(bends, s_car, x_car, facing, maxv=MAXV):
                 pre += 1
         if far or len(verts) >= maxv or len(verts) >= pre + AFTER:
             break
+    if not far and not can_vanish(verts[-1]):
+        # (render.asm RunOn: a road that stops short of the distance, turned too far off the view
+        # for a vanishing point, runs straight on 512 units as one more vertex)
+        sn, cs = vec(SIN64, phi)
+        pu, pz = pu + sn * 8, pz + cs * 8
+        verts.append((pu, pz, phi))         # (never part of the run-away prefix: drawn as a quad)
     return verts, pre
+
+
+def can_vanish(v):
+    """The road can run on from vertex v to a vanishing point: v in front, its heading within
+    the tangent table (70 or 87 degrees of the view)."""
+    return v[1] >= ZNEAR * 8 and TAN[((v[2] + 32) & 0xFFFF) >> 6] != -32768
 
 
 def runs_on(verts):

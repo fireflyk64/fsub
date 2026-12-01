@@ -38,8 +38,9 @@ def at_finalize(_):
     if 'setup' not in st:
         return
     s_car, x, fac = st['setup']
-    sp, verts = R.spans(st['bends'], s_car, x, fac, rd('wRNV'))
+    sp, verts = R.spans(st['bends'], s_car, x, fac, rd('wRNV') - rd('wRRunOn'))
     st['ref'] = (sp, verts); st['state'] = (s_car, x, fac)
+    st.setdefault('dump', []).append((s_car, x, fac, rd('wRNV'), rd('wRRunOn'), rd('wRCap'), rd('wRFar'), rd('wRPre')))
     got = [(m[0xCC00 + y], m[0xCD00 + y]) for y in range(48, R.BOTTOM + 1)]
     want = [(sp.L[y], sp.R[y]) for y in range(48, R.BOTTOM + 1)]
     st['spans_ok'] = got == want
@@ -89,6 +90,8 @@ for f in range(frames):
     pb.tick()
     if out and f % 40 == 0:
         shots.append(np.array(pb.screen.ndarray)[:, :, :3].copy())
+if os.environ.get('DUMP'):
+    import json; json.dump({'bends': st['bends'], 'states': st.get('dump', [])}, open(os.environ['DUMP'], 'w'))
 print('track', track, 'frames checked', st['n'], 'mismatched', st['bad'])
 if out and shots:
     sheet = np.vstack([np.hstack(shots[i:i + 6]) for i in range(0, len(shots) - len(shots) % 6, 6)])

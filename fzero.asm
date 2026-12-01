@@ -3549,7 +3549,16 @@ RoadBand:
     ret
 
 ; The status bar: place, lap, health.  Staged in wHud, copied to the tilemap in VBlank.
-UpdateHud:
+UpdateHud:                      ; (the work is in a ROM bank with room: ROM0 is full)
+    ld a, CGB_BANK
+    ld [rROMB0], a
+    call UpdateHudBanked
+    ld a, GFX_BANK
+    ld [rROMB0], a
+    ret
+
+SECTION "status bar code", ROMX, BANK[CGB_BANK]
+UpdateHudBanked:
     ld d, 0                     ; d: the blink's phase, only when the place can blink (after
     ldh a, [hState]             ; the flag, or behind the place the lap needs late in it: as
     cp STATE_FINISHED           ; .place has it); else the bar is redone only for a change
@@ -3895,11 +3904,15 @@ HudDigits:
     db HUD_1, HUD_2, HUD_3, HUD_4, HUD_5, HUD_6, HUD_7, HUD_8
 
 IF BORDER
-; The taller status bar's energy gauge (make BORDER=1): its tiles by quarters lit, its light by
-; how much energy is left (colours 2 and 3 of BG palette 4: bright above, deeper below), and its
-; set-up for a race (the screen off): the gauge's tiles drawn with that palette.
-BarTiles:
+BarTiles:                       ; (the energy gauge's tiles, by quarters lit)
     db HUD_BAR0, HUD_BAR1, HUD_BAR2, HUD_BAR3
+ENDC
+
+SECTION "fzero code 2", ROM0
+IF BORDER
+; The taller status bar's energy gauge (make BORDER=1): its light by how much energy is left
+; (colours 2 and 3 of BG palette 4: bright above, deeper below), and its set-up for a race (the
+; screen off): the gauge's tiles drawn with that palette.
 MACRO RGB
     dw (\1) | (\2) << 5 | (\3) << 10
 ENDM

@@ -56,11 +56,12 @@ DEF R_LATE      EQU 146             ; ...until this one (a little into VBlank: t
                                     ; starts that much later), and on in the next frame
 DEF R_CADENCE   EQU 2               ; a new picture is shown this many frames after the last at
                                     ; the soonest: an even 30 a second, not 30 to 60 by turns
-DEF R_MINV      EQU 5               ; vertices a picture has (if the road goes that far), time or
+DEF R_MINV      EQU 4               ; vertices a picture has (if the road goes that far), time or
                                     ; not; past that, each only if there is time (TimeForVertex):
+DEF R_RISE      EQU 12              ; (see .walk: about half a second of pictures with time to spare)
 DEF R_V_STEP    EQU 12              ; ...lines of the screen its step of the walk takes,
 DEF R_V_EDGES   EQU 22              ; ...each vertex's edges,
-DEF R_V_FIXED   EQU 60              ; ...and the road's set-up and Finalize
+DEF R_V_FIXED   EQU 78              ; ...and the road's set-up and Finalize
 DEF R_V_FRAME   EQU 18              ; ...and what a frame's own work takes before the road's
 DEF R_HOLD_DEADLINE EQU 136         ; Render's deadline in a frame that shows nothing new (the
                                     ; sound and the status bar after it; RenderLate on to R_LATE)
@@ -197,8 +198,14 @@ wRSpec:      db     ; ...is of the frame after the one it was begun in, guessed:
                     ; checks the guess when that frame comes, and has it begun again if it is out
 wRSpecN:     db     ; (tools: guesses made, guesses out)
 wRSpecBad:   db
-wRTrimN:     db     ; (tools: walks ended for want of time)
-wRCutN:      db     ; (...where the road could not run on)
+wRTrimN:     db     ; (tools: walks ended at the cap; of them where the road could not run on;
+wRCutN:      db     ; times the cap came down)
+wRFallN:     db
+wRRunOn:     db     ; the last vertex of the picture being made is its run on (RunOn)
+wRCap:       db     ; vertices a picture has at most, by the time pictures have had lately
+wRRise:      db     ; ...pictures running that had time for more
+wRRiseNeed:  db     ; ...how many of those it takes for the cap to go up one
+wRSinceRise: db     ; ...pictures at the cap since it last went up (255: many)
 SECTION "moment history", WRAM0, ALIGN[5]
 wHist:       ds 4 * M_SIZE
 
@@ -206,7 +213,7 @@ wHist:       ds 4 * M_SIZE
 ; of what interrupts and the multiplies read from bank 1 (wPalPages, the quarter squares), so
 ; nothing notices the switch.
 SECTION "render verts", WRAMX[$D400], BANK[2]
-wVerts:  ds R_MAXV * V_SIZE
+wVerts:  ds (R_MAXV + 1) * V_SIZE    ; (and one for the road's run on: RunOn)
 SECTION "render result", WRAMX[$D600], BANK[2]
 wRoadScx: ds 256    ; the last finished picture: each ground line's SCX
 wRoadScy: ds 256    ; ...and SCY
@@ -368,6 +375,134 @@ ENDC
     ld h, a
     ret
 
+; (In ROM0: it needs none of the render bank's tables, and that bank is full.)
+SECTION "pick moment", ROM0
+; The moment the picture now beginning is of, into wRMom: the car as it is, was or will be two
+; frames before the picture is due up (R_CADENCE after the last one shown, or after the one
+; waiting to be).  Begun in that frame: the car now.  Begun later (the last picture took long):
+; the car a frame ago.  Begun a frame sooner (the last one was quick): the car a frame on, guessed
+; from how it moved this frame, and checked when that frame comes (RecordMoment).  Sooner still:
+; carry, not yet.
+PickMoment:
+    ld a, [wRLastShow]
+    add R_CADENCE
+    ld b, a
+    ld a, [wRHeld]
+    or a
+    jr z, .target
+    ld a, b
+    add R_CADENCE
+    ld b, a
+.target
+    ldh a, [hFrame]
+    ld c, a
+    ld a, b
+    sub c
+    sub 2                       ; frames from now to the moment
+    jr z, .copy
+    bit 7, a
+    jr nz, .past
+    dec a
+    jr z, .guess
+    scf
+    ret
+.past
+    dec c
+.copy
+    ld a, c                     ; wRMom = frame c's
+    call HistAt
+    ld de, wRMom
+    ld b, M_SIZE
+.copyByte
+    ld a, [hl+]
+    ld [de], a
+    inc de
+    dec b
+    jr nz, .copyByte
+    and a
+    ret
+.guess                          ; this frame's + (this frame's - the last frame's), each part
+    ld a, c
+    call HistAt
+    ld d, h
+    ld e, l                     ; de -> this frame's
+    ld a, c
+    dec a
+    call HistAt                 ; hl -> the last frame's
+    ld a, [de]                  ; hPos: it moves less than 256 units a frame
+    sub [hl]
+    ld c, a
+    inc de
+    inc hl
+    ld a, [de]
+    sbc [hl]
+    ld b, a                     ; bc = how far it moved
+    dec de
+    add a
+    sbc a
+    ld [wRMom + M_POS + 2], a   ; (its sign, for the third byte)
+    ld a, [de]
+    add c
+    ld [wRMom + M_POS], a
+    inc de
+    ld a, [de]
+    adc b
+    ld [wRMom + M_POS + 1], a
+    inc de
+    ld a, [de]
+    ld c, a
+    ld a, [wRMom + M_POS + 2]
+    adc c
+    ld [wRMom + M_POS + 2], a
+    inc de
+    inc hl
+    inc hl
+    ld a, [de]                  ; the sky
+    sub [hl]
+    ld c, a
+    ld a, [de]
+    add c
+    ld [wRMom + M_SKY], a
+    inc de
+    inc hl
+    FOR N, M_X, M_SIZE, 2       ; hX, the facing
+        ld a, [de]
+        sub [hl]
+        ld c, a
+        inc de
+        inc hl
+        ld a, [de]
+        sbc [hl]
+        ld b, a
+        dec de
+        ld a, [de]
+        add c
+        ld [wRMom + N], a
+        inc de
+        ld a, [de]
+        adc b
+        ld [wRMom + N + 1], a
+        inc de
+        inc hl
+    ENDR
+    ld a, 1
+    ld [wRSpec], a
+    ld hl, wRSpecN
+    inc [hl]
+    and a
+    ret
+
+; a = a frame (hFrame) -> hl -> its entry of wHist
+HistAt:
+    and 3
+    add a
+    add a
+    add a
+    add LOW(wHist)
+    ld l, a
+    ld h, HIGH(wHist)
+    ret
+
 ; ---------------------------------------------------------------------------------------------
 SECTION "render", ROMX, BANK[RENDER_BANK]
 
@@ -435,22 +570,76 @@ Render:
     call EmitV
     ld a, [wRFar]
     or a
-    jr nz, .walked
+    jp nz, .walked
     ld a, [wRNV]
     cp R_MAXV
-    jr nc, .walked
-    cp R_MINV                   ; past R_MINV, another only if there is time for it (else the
-    jr c, .detail               ; road runs on from the last to the horizon: where it can.
-    call TimeForVertex          ; Turned too far off the view for that, it would just end
-    jr nc, .timeFor             ; there, so the walk goes on, time or not)
-    call CanVanish
-    jr nc, .trim
-    ld hl, wRCutN
+    jp nc, .walked
+    cp R_MINV                   ; past R_MINV, another only up to wRCap, the number the pictures
+    jr c, .detail               ; have had time for lately.  So how far the road is drawn is
+    ld hl, wRCap                ; steady from picture to picture: it used to be whatever each
+    cp [hl]                     ; picture's own time allowed, and the far road came and went
+    jr c, .inCap                ; with every other picture.
+    ld hl, wRSinceRise          ; At the cap.  (Pictures since it last went up, for .inCap)
     inc [hl]
-.trim
+    jr nz, .counted
+    dec [hl]
+.counted
+    ld hl, wRNV                 ; Had there been time for two more?  wRRiseNeed such pictures
+    inc [hl]                    ; running, and the cap goes up one.
+    call TimeForVertex
+    ld hl, wRNV
+    dec [hl]
+    ld hl, wRRise
+    jr c, .noRise
+    inc [hl]
+    ld a, [wRRiseNeed]
+    ld b, a
+    ld a, [hl]
+    cp b
+    jr c, .capped
+    ld a, [wRCap]
+    cp R_MAXV
+    jr nc, .noRise
+    inc a
+    ld [wRCap], a
+    xor a
+    ld [wRSinceRise], a
+.noRise
+    ld [hl], 0
+.capped
     ld hl, wRTrimN
     inc [hl]
-    jr .walked
+    call CanVanish
+    jp nc, .walked
+    ld hl, wRCutN
+    inc [hl]
+    jp .walked
+.inCap
+    call TimeForVertex          ; Under the cap, and no time even so: this picture stops here,
+    jr nc, .timeFor             ; and the cap comes down one (not all the way: one picture short
+    ld hl, wRCap                ; of time, begun late or begun again, is not the pictures to come)
+    ld a, [wRNV]
+    dec [hl]
+    cp [hl]
+    jr c, .fell
+    ld [hl], a
+.fell
+    xor a
+    ld [wRRise], a
+    ld a, [wRSinceRise]         ; soon after it went up: it did not hold, so the wait for the
+    cp R_RISE * 2               ; next rise is twice as long (up to 8 times); else the usual
+    ld a, R_RISE
+    jr nc, .needSet
+    ld a, [wRRiseNeed]
+    add a
+    cp R_RISE * 8 + 1
+    jr c, .needSet
+    ld a, R_RISE * 8
+.needSet
+    ld [wRRiseNeed], a
+    ld hl, wRFallN
+    inc [hl]
+    jp .walked
 .timeFor
     ld a, [wRNV]
 .detail
@@ -458,7 +647,18 @@ Render:
     sub [hl]                    ; side of a corner seen side on soon covers few lines)
     cp R_AFTER
     jp c, .walk
-.walked
+.walked                         ; Where the walk stops short of the distance and the road is
+    xor a                       ; turned too far off the view to run on to a vanishing point, it
+    ld [wRRunOn], a             ; used to just end there, and came and went as the car's angle
+    ld a, [wRFar]               ; crossed the limit.  One vertex more, straight on (RunOn),
+    or a                        ; carries it on off the screen, or round and back in a hairpin.
+    jr nz, .ranOn
+    call CanVanish
+    jr nc, .ranOn
+    call RunOn
+    ld a, 1
+    ld [wRRunOn], a
+.ranOn
     ld a, 2
     ld [wRPhase], a
 .roadInit
@@ -620,130 +820,35 @@ TimeForVertex:
     scf
     ret
 
-; The moment the picture now beginning is of, into wRMom: the car as it is, was or will be two
-; frames before the picture is due up (R_CADENCE after the last one shown, or after the one
-; waiting to be).  Begun in that frame: the car now.  Begun later (the last picture took long):
-; the car a frame ago.  Begun a frame sooner (the last one was quick): the car a frame on, guessed
-; from how it moved this frame, and checked when that frame comes (RecordMoment).  Sooner still:
-; carry, not yet.
-PickMoment:
-    ld a, [wRLastShow]
-    add R_CADENCE
-    ld b, a
-    ld a, [wRHeld]
-    or a
-    jr z, .target
-    ld a, b
-    add R_CADENCE
-    ld b, a
-.target
-    ldh a, [hFrame]
-    ld c, a
-    ld a, b
-    sub c
-    sub 2                       ; frames from now to the moment
-    jr z, .copy
-    bit 7, a
-    jr nz, .past
-    dec a
-    jr z, .guess
-    scf
-    ret
-.past
-    dec c
-.copy
-    ld a, c                     ; wRMom = frame c's
-    call HistAt
-    ld de, wRMom
-    ld b, M_SIZE
-.copyByte
-    ld a, [hl+]
-    ld [de], a
-    inc de
-    dec b
-    jr nz, .copyByte
-    and a
-    ret
-.guess                          ; this frame's + (this frame's - the last frame's), each part
-    ld a, c
-    call HistAt
-    ld d, h
-    ld e, l                     ; de -> this frame's
-    ld a, c
-    dec a
-    call HistAt                 ; hl -> the last frame's
-    ld a, [de]                  ; hPos: it moves less than 256 units a frame
-    sub [hl]
-    ld c, a
-    inc de
-    inc hl
-    ld a, [de]
-    sbc [hl]
-    ld b, a                     ; bc = how far it moved
-    dec de
-    add a
-    sbc a
-    ld [wRMom + M_POS + 2], a   ; (its sign, for the third byte)
-    ld a, [de]
-    add c
-    ld [wRMom + M_POS], a
-    inc de
-    ld a, [de]
-    adc b
-    ld [wRMom + M_POS + 1], a
-    inc de
-    ld a, [de]
-    ld c, a
-    ld a, [wRMom + M_POS + 2]
-    adc c
-    ld [wRMom + M_POS + 2], a
-    inc de
-    inc hl
-    inc hl
-    ld a, [de]                  ; the sky
-    sub [hl]
-    ld c, a
-    ld a, [de]
-    add c
-    ld [wRMom + M_SKY], a
-    inc de
-    inc hl
-    FOR N, M_X, M_SIZE, 2       ; hX, the facing
-        ld a, [de]
-        sub [hl]
-        ld c, a
-        inc de
-        inc hl
-        ld a, [de]
-        sbc [hl]
-        ld b, a
-        dec de
-        ld a, [de]
-        add c
-        ld [wRMom + N], a
-        inc de
-        ld a, [de]
-        adc b
-        ld [wRMom + N + 1], a
-        inc de
-        inc hl
-    ENDR
-    ld a, 1
-    ld [wRSpec], a
-    ld hl, wRSpecN
-    inc [hl]
-    and a
-    ret
-
-; a = a frame (hFrame) -> hl -> its entry of wHist
-HistAt:
-    and 3
-    add a
-    add a
-    add a
-    add LOW(wHist)
+; The walk's point R_RUN_ON units straight on along its heading, as one more vertex.
+DEF R_RUN_ON EQU 512
+RunOn:
+    ld a, [wRPhi]
     ld l, a
-    ld h, HIGH(wHist)
+    ld a, [wRPhi + 1]
+    ld h, a
+    ld de, RSin64
+    call TabPair                ; bc = 64 sin, de = 64 cos (13.3)
+    push de
+    ld h, b
+    ld l, c
+    REPT 3                      ; x 8
+        add hl, hl
+    ENDR
+    ASSERT R_RUN_ON == 64 * 8
+    ld de, wRPU
+    call AddToVar
+    pop hl
+    REPT 3
+        add hl, hl
+    ENDR
+    ld de, wRPZ
+    call AddToVar
+    ld a, [wRPre]               ; (never part of the road that only runs away, whose two sides
+    push af                     ; are each just followed down the screen: this one may run
+    call EmitV                  ; across it, and is drawn as a quad)
+    pop af
+    ld [wRPre], a
     ret
 
 ; No carry if the road can run on from the last vertex to a vanishing point on the horizon (as
@@ -1288,6 +1393,14 @@ RenderReset:
     ld [wRSpec], a
     ld [wRSpecN], a
     ld [wRSpecBad], a
+    ld [wRRise], a
+    dec a
+    ld [wRSinceRise], a
+    ld a, R_RISE
+    ld [wRRiseNeed], a
+    ld a, R_MAXV
+    ld [wRCap], a
+    xor a
     ldh a, [hFrame]             ; (the first picture shows as soon as it is done)
     sub R_CADENCE
     ld [wRLastShow], a
@@ -3993,7 +4106,7 @@ RamWalkRomEnd:
 ; RamWrite for an edge whose ends are both well on screen (OnScreen): no clamps, x without its 96
 ; pixels (hl less 96 * 128), two lines a turn.  In work RAM bank 2, which is in while Render runs.
 RamFastRom:
-LOAD "ram write fast", WRAMX[wVerts + R_MAXV * V_SIZE], BANK[2]
+LOAD "ram write fast", WRAMX[wVerts + (R_MAXV + 1) * V_SIZE], BANK[2]
 RamWriteFast:
     ld a, [RamWriteFast.last + 1]   ; (an odd number of lines: the second half first)
     sub c
