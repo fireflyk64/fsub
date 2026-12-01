@@ -1,0 +1,386 @@
+#!/usr/bin/env python3
+"""Graphics and lookup tables for fsub2, from design/art.  Writes build/*.bin and build/data.inc.
+
+Also importable: the reference renderer (tools/ref.py) uses the same finalize tables.
+"""
+import math
+import os
+import sys
+
+import numpy as np
+from PIL import Image
+
+from common import (A_SCALE, BUILD, CELLS, D_END, D_TOP, DESIGN, H, HORIZON_Y, STEP_RAD,
+                    SUBS, THETA_MAX, load_tracks, chunk_levels)
+import road
+
+GROUND_ROWS = 104
+ADJ_PAGE = 0x40 - (road.C_RANGE + 1)  # the turn tables fill the top of bank 0
+ROT_PAGE = ADJ_PAGE - SUBS - SUBS // 2
+FULL_Y = 104                      # map row that is road from edge to edge
+NONE_Y0 = 105                     # 7 map rows of ground with no road, far to near
+NONE_DEPTHS = (60, 64, 68, 72, 76, 80, 85)
+NONE_FROM = 60                    # nearer than this a ground row cannot hide its road: use those
+NONE_SCX = 48
+
+
+def colour_numbers(path):
+    g = np.array(Image.open(path).convert("L")).astype(int)
+    return (255 - g + 42) // 85       # 255 -> 0, 170 -> 1, 85 -> 2, 0 -> 3
+
+
+# ----------------------------------------------------------------------------------------
+# Ground rows and the span -> scroll tables
+# ----------------------------------------------------------------------------------------
+def row_left(m):
+    """Map x of the first road pixel of ground row m (depth d = m + 1)."""
+    return int(round(128 - 84 * 160.0 * (m + 1) / H))
+
+
+ROW_W = [256 - 2 * row_left(m) for m in range(GROUND_ROWS)]
+
+
+def finalize_tables():
+    row_n, row_c, la, ra = [], [], [], []
+    for w in range(256):
+        m = min(range(GROUND_ROWS), key=lambda i: (abs(ROW_W[i] - w), i))
+        row_n.append((m - HORIZON_Y) & 255)
+        c = next((i for i in range(GROUND_ROWS) if ROW_W[i] >= w), GROUND_ROWS - 1)
+        row_c.append((c - HORIZON_Y) & 255)
+        la.append((row_left(c) + 48) & 255)
+        ra.append((256 - row_left(c) + 48) & 255)
+    # A line with no road on screen shows its own depth's row, slid until the row's road is
+    # just off one side (far lines), or a road-less copy of a row (near lines).
+    none_scy, none_l, none_r, full_scy = [], [], [], []
+    for d in range(128):
+        if 1 <= d < NONE_FROM:
+            m = d - 1
+            gap = 2 + d // 6
+            none_scy.append((m - HORIZON_Y - d) & 255)
+            none_l.append((256 - row_left(m) + gap) & 255)        # road off the left edge
+            none_r.append((row_left(m) - gap - 160) & 255)        # road off the right edge
+        else:
+            k = min(range(len(NONE_DEPTHS)), key=lambda i: abs(NONE_DEPTHS[i] - d))
+            none_scy.append((NONE_Y0 + k - HORIZON_Y - d) & 255)
+            none_l.append(NONE_SCX)
+            none_r.append(NONE_SCX)
+        full_scy.append((FULL_Y - HORIZON_Y - d) & 255)
+    return row_n, row_c, la, ra, none_scy, none_l, none_r, full_scy
+
+
+ROW_N, ROW_C, LA, RA, NONE_SCY, NONE_L, NONE_R, FULL_SCY = finalize_tables()
+
+
+def finalize(left, right):
+    """Span bytes -> (SCY, SCX) for lines 8..87.  The assembly's Finalize, integer for integer."""
+    out = []
+    for d in range(D_TOP, D_END):
+        l, r = left[d], right[d]
+        if l <= 48:
+            kind = "full" if r >= 208 else ("none_l" if r <= 48 else "right")
+        elif r >= 208:
+            kind = "none_r" if l >= 208 else "left"
+        elif r <= l:
+            kind = "none_r"
+        else:
+            kind = "centre"
+        w = (r - l) & 255
+        if kind == "none_l":
+            out.append((NONE_SCY[d], NONE_L[d]))
+        elif kind == "none_r":
+            out.append((NONE_SCY[d], NONE_R[d]))
+        elif kind == "full":
+            out.append((FULL_SCY[d], 0))
+        elif kind == "right":
+            out.append(((ROW_C[w] - d) & 255, (RA[w] - r) & 255))
+        elif kind == "left":
+            out.append(((ROW_C[w] - d) & 255, (LA[w] - l) & 255))
+        else:
+            out.append(((ROW_N[w] - d) & 255, (176 - l - (w >> 1)) & 255))
+    return out
+
+
+# ----------------------------------------------------------------------------------------
+# Tiles
+# ----------------------------------------------------------------------------------------
+def tile_bytes(px, tx, ty):
+    out = bytearray()
+    for y in range(ty * 8, ty * 8 + 8):
+        lo = hi = 0
+        for x in range(tx * 8, tx * 8 + 8):
+            v = int(px[y][x])
+            lo = (lo << 1) | (v & 1)
+            hi = (hi << 1) | (v >> 1)
+        out += bytes((lo, hi))
+    return bytes(out)
+
+
+class TileSet:
+    """Background tiles over both VRAM banks (256 each, numbered as LCDC.4 = 0 sees them)."""
+
+    def __init__(self):
+        self.tiles = []
+        self.index = {}
+
+    def add(self, data):
+        if data not in self.index:
+            self.index[data] = len(self.tiles)
+            self.tiles.append(data)
+        return self.index[data]
+
+    def ref(self, i, palette):
+        """(tile number, attribute) for tile i."""
+        return i % 256, palette | (8 if i >= 256 else 0)
+
+    def bank(self, b):
+        """4096 bytes for VRAM $8800-$97FF of bank b: tile numbers 128..255 then 0..127."""
+        chunk = self.tiles[b * 256:(b + 1) * 256]
+        chunk = chunk + [bytes(16)] * (256 - len(chunk))
+        return b"".join(chunk[128:] + chunk[:128])
+
+
+def ground_pixels():
+    g = colour_numbers(os.path.join(DESIGN, "art", "ground.png"))
+    assert g.shape == (GROUND_ROWS, 256)
+    px = np.zeros((112, 256), dtype=int)
+    px[:GROUND_ROWS] = g
+    px[FULL_Y] = 1
+    for k, d in enumerate(NONE_DEPTHS):
+        row = g[d - 1].copy()
+        lo = row_left(d - 1) - max(1, d // 8) - 1
+        for x in range(lo, 256 - lo):
+            row[x] = g[d - 1][(x + 128) % 256]
+        px[NONE_Y0 + k] = row
+    return px
+
+
+def sprite_tiles(name, cols=2):
+    c = colour_numbers(os.path.join(DESIGN, "art", name))[::8, ::8]
+    out = bytearray()
+    for tx in range(cols):                      # 8x16 objects: two tiles each, top first
+        out += tile_bytes(c, tx, 0) + tile_bytes(c, tx, 1)
+    return bytes(out)
+
+
+# ----------------------------------------------------------------------------------------
+# Ground palettes: what the four colour numbers look like on a line, by depth and distance
+# ----------------------------------------------------------------------------------------
+def depth_strip():
+    """256 units of city along the direction of travel -> shade of building sets A and B."""
+    a, b = [], []
+
+    def block(dst, wall, roof, street, roof_shade, seam_shade, wall_shade=2):
+        dst += [wall_shade] * wall
+        for i in range(roof):
+            dst.append(seam_shade if roof > 20 and roof // 2 <= i < roof // 2 + 2 else roof_shade)
+        dst += [3] * street
+
+    a += [3] * 24
+    for roof in (19, 27, 27, 19, 35, 27):
+        block(a, 5, roof, 8, 0, 1)
+    b += [3] * 32
+    for i, roof in enumerate((27, 19, 35, 19, 27, 27)):
+        block(b, 5, roof, 8 if i < 5 else 0, 2, 1, 1)
+    assert len(a) == 256 and len(b) == 256
+    return a, b
+
+
+def smooth(strip, window):
+    n = len(strip)
+    return [int(sum(strip[(i + k - window // 2) % n] for k in range(window)) / window + 0.5)
+            for i in range(n)]
+
+
+# (first d, last d, table, coarse phase)
+BANDS = [(8, 11, "Far1", True), (12, 25, "Far0", True), (26, 35, "Near3", False),
+         (36, 49, "Near2", False), (50, 69, "Near1", False), (70, 87, "Near0", False)]
+SHADE = (31, 21, 10, 0)
+
+
+def palette_tables():
+    """-> (names, tables of 256 palette ids, palette data bytes).  An id is 8 * (n + 1): the
+    low byte of the palette's 8 bytes in the page-aligned PalData."""
+    a, b = depth_strip()
+    raw = {}
+    for name, win in (("Near0", 1), ("Near1", 5), ("Near2", 11), ("Near3", 21)):
+        sa, sb = smooth(a, win), smooth(b, win)
+        raw[name] = [(3, 1, sa[i], sb[i]) for i in range(256)]
+    raw["Far0"] = [(3, 1, 3, 3) if i % 16 == 0 else (3, 1, 1, 2) for i in range(256)]
+    raw["Far1"] = [(3, 1, 1, 2) if (i // 48) % 2 == 0 else (3, 1, 2, 3) for i in range(256)]
+    pals = []
+    tables = {}
+    for name, entries in raw.items():
+        ids = []
+        for e in entries:
+            if e not in pals:
+                pals.append(e)
+            ids.append(8 * (pals.index(e) + 1))
+        tables[name] = ids
+    assert len(pals) <= 30, len(pals)
+    data = bytearray(8)
+    for e in pals:
+        for s in e:
+            v = SHADE[s]
+            c = v | (v << 5) | (v << 10)
+            data += bytes((c & 255, c >> 8))
+    return tables, bytes(data).ljust(256, b"\0")
+
+
+FAR_LINES = [d for lo, hi, _n, coarse in BANDS if coarse for d in range(lo, hi + 1)]
+NEAR_LINES = [d for lo, hi, _n, coarse in BANDS if not coarse for d in range(lo, hi + 1)]
+
+
+def flag_tables(tables):
+    """For every distance driven, the palette flag of every ground line, ready to copy into
+    the line buffer: a line's flag is its palette's id, or 0 if the line above loaded it.
+    Far lines go by distance / 16 (rows of 32), near lines by distance (rows of 64)."""
+    band = {d: (name, coarse) for lo, hi, name, coarse in BANDS for d in range(lo, hi + 1)}
+
+    def rows(lines, width):
+        out = bytearray()
+        for pos in range(256):
+            prev = 0
+            row = bytearray()
+            for d in lines:
+                name, coarse = band[d]
+                z = int(H / d + 0.5)
+                pid = tables[name][(((z >> 4) if coarse else z) + pos) & 255]
+                row.append(pid if pid != prev else 0)
+                prev = pid
+            out += row.ljust(width, b"\0")
+        return bytes(out)
+
+    return rows(FAR_LINES, 32), rows(NEAR_LINES, 64)
+
+
+def rgb(r, g, b):
+    c = r | (g << 5) | (b << 10)
+    return bytes((c & 255, c >> 8))
+
+
+def grey(*shades):
+    return b"".join(rgb(s, s, s) for s in shades)
+
+
+# ----------------------------------------------------------------------------------------
+def build():
+    os.makedirs(BUILD, exist_ok=True)
+
+    def put(name, data):
+        with open(os.path.join(BUILD, name), "wb") as f:
+            f.write(bytes(data))
+
+    ts = TileSet()
+    blank = ts.add(bytes(16))                         # tile 0: colour 0 everywhere
+    # --- sky map ($9C00): row 0 status bar, row 1 blank, rows 2..7 the skyline picture
+    sky = colour_numbers(os.path.join(DESIGN, "art", f"sky_{load_tracks()[0]['skyline']}.png"))
+    assert sky.shape == (48, 256)
+    sky_map = bytearray(32 * 32)
+    sky_attr = bytearray(32 * 32)
+    SKY_PAL = (1, 1, 2, 2, 3, 4)                      # palette per picture tile row
+    for tx in range(32):
+        sky_map[tx], sky_attr[tx] = blank, 7          # status bar
+        sky_map[32 + tx], sky_attr[32 + tx] = blank, 1
+    for ty in range(6):
+        for tx in range(32):
+            n, at = ts.ref(ts.add(tile_bytes(sky, tx, ty)), SKY_PAL[ty])
+            sky_map[(2 + ty) * 32 + tx], sky_attr[(2 + ty) * 32 + tx] = n, at
+    n_sky = len(ts.tiles)
+    # --- ground map ($9800)
+    gp = ground_pixels()
+    gmap = bytearray(32 * 32)
+    gattr = bytearray(32 * 32)
+    for ty in range(14):
+        for tx in range(32):
+            n, at = ts.ref(ts.add(tile_bytes(gp, tx, ty)), 0)
+            gmap[ty * 32 + tx], gattr[ty * 32 + tx] = n, at
+    assert len(ts.tiles) <= 512, len(ts.tiles)
+    print(f"gen_data: {len(ts.tiles)} background tiles ({n_sky} sky)")
+    put("bg_tiles0.bin", ts.bank(0))
+    put("bg_tiles1.bin", ts.bank(1))
+    put("ground_map.bin", gmap[:14 * 32])
+    put("ground_attr.bin", gattr[:14 * 32])
+    put("sky_map.bin", sky_map[:8 * 32])
+    put("sky_attr.bin", sky_attr[:8 * 32])
+    put("car.bin", sprite_tiles("car_arrow.png"))
+
+    # --- palettes
+    tables, paldata = palette_tables()
+    put("paldata.bin", paldata)
+    far, near = flag_tables(tables)
+    put("palflags_far.bin", far)
+    put("palflags_near.bin", near)
+    bgpal = bytearray()
+    bgpal += grey(0, 21, 10, 0)                       # 0: ground (rewritten every line)
+    bgpal += grey(0, 0, 0, 0)                         # 1: above the sky: black
+    bgpal += rgb(4, 4, 7) + grey(0, 16) + rgb(31, 31, 31)   # 2: night sky, dark buildings, lights
+    bgpal += rgb(24, 26, 31) + grey(0, 12, 31)        # 3: the glow behind the skyline's feet
+    bgpal += grey(26, 16, 8, 0)                       # 4: far city band
+    bgpal += grey(0, 0, 0, 0) * 2
+    bgpal += grey(0, 10, 21, 31)                      # 7: status bar
+    put("bgpal.bin", bgpal)
+    put("objpal.bin", grey(31, 31, 10, 0) * 8)
+
+    # --- finalize tables
+    put("row_n.bin", ROW_N)
+    put("row_c.bin", ROW_C)
+    put("la.bin", LA)
+    put("ra.bin", RA)
+    put("none_scy.bin", NONE_SCY + [0] * 128)
+    put("none_l.bin", NONE_L + [0] * 128)
+    put("none_r.bin", NONE_R + [0] * 128)
+    put("full_scy.bin", FULL_SCY + [0] * 128)
+
+    # --- turn tables (bank 0, fixed pages): x shift per sub-rotation, y stretch class, and
+    #     the quarter lines each class moves a line
+    rot = bytearray()
+    for j in range(SUBS):
+        rot += bytes(int(v) for v in road.ROTD[j])
+    for j in range(SUBS // 2):
+        rot += bytes((ADJ_PAGE + abs(int(v))) | (0x80 if v < 0 else 0) for v in road.ROTC[j])
+    for c in range(road.C_RANGE + 1):
+        rot += bytes(int(v) for v in road.ADJM[c]) + bytes(128)
+    put("rot.bin", rot)
+    # --- forward tables: per level one page (new y low | page of its x correction + y bit 8)
+    fwd = bytearray()
+    for ti in range(road.FWD_LEVELS):
+        fwd += bytes(int(v) & 255 for v in road.FWDY[ti])
+        fwd += bytes((0x40 + road.FWD_LEVELS + int(gi)) | ((int(v) >> 8) << 7)
+                     for v, gi in zip(road.FWDY[ti], road.GIDX[ti]))
+    for gi in range(road.G_LEVELS):
+        fwd += bytes(int(v) for v in road.CORR[gi])
+    assert len(fwd) == 16384
+    put("fwd.bin", fwd)
+    put("cos.bin", road.COS)
+    put("sina.bin", road.SINA)
+
+    # --- driving tables, by heading in quarter steps: index (theta + 27 steps) * 4
+    sec, tan = [], []
+    for i in range(216):
+        th = min(abs(i / 4.0 - 27), THETA_MAX + 0.5) * STEP_RAD
+        sec.append(min(int(round((1 / math.cos(th) - 1) * 256)), 255))
+        tan.append(min(int(round(math.tan(th) * A_SCALE * 256)), 255))
+    put("sec.bin", sec + [0] * 40)
+    put("tan.bin", tan + [0] * 40)
+    import json
+    with open(os.path.join(DESIGN, "data", "physics.json")) as f:
+        phys = json.load(f)
+    put("accel.bin", phys["accel_per_frame_256ths"])
+    put("brake.bin", phys["brake_per_frame_256ths"])
+    lv = chunk_levels(load_tracks()[0])
+    put("curve3.bin", [(3 * v) & 255 for v in lv])
+
+    with open(os.path.join(BUILD, "data.inc"), "w") as f:
+        f.write("; generated by tools/gen_data.py\n")
+        for k, v in (("D_TOP", D_TOP), ("D_END", D_END), ("HORIZON_Y", HORIZON_Y),
+                     ("NONE_SCX", NONE_SCX), ("CELLS", CELLS), ("SUBS", SUBS),
+                     ("THETA_MAX", THETA_MAX), ("CH_END", road.END), ("CH_GAP", road.GAP),
+                     ("CH_HOLD", road.HOLD), ("CH_HOLDA", road.HOLDA), ("FWD_LEVELS", road.FWD_LEVELS), ("SHEAR_MAX", road.SHEAR_MAX),
+                     ("SHEAR_LINES", road.SHEAR_LINES), ("XO_BASE", road.XO_BASE),
+                     ("ROT_PAGE", ROT_PAGE)):
+            f.write(f"DEF {k} EQU {v}\n")
+        f.write(f"DEF FAR_LINES EQU {len(FAR_LINES)}\nDEF NEAR_LINES EQU {len(NEAR_LINES)}\n")
+
+
+if __name__ == "__main__":
+    build()
