@@ -245,6 +245,48 @@ and a cut walk turned past the vanishing limit just ended.
 - The player on the course map is an arrow (a sprite, OAM 38, tiles 124.. of VRAM bank 1)
   pointing the way it last moved; the rivals stay dots.
 
+## Round 5: a third layout, where the time goes, and the far point (`BORDER=2`, `FARON=1`)
+
+**`make BORDER=2`** (the layout on the page): the course map is three tile rows (23 lines), each
+course drawn at most 1.8 times as wide for its height as it is, between brackets with chevrons
+beside it; the sky and the ground are shown 8 lines lower (only the screen's line numbers move:
+`HORIZON` 48; the pictures stay where they are in VRAM); the status bar is one row and its four
+energy cells are the gauge's tiles in the gauge's light. 80 ground lines, as `BORDER=1`. Flags
+in consts.inc: `SHORT` (80 lines), `BAR2` (two-row bar), `TALLMAP`. The road is bit-exact in all
+three layouts and no picture is late in 20 runs of each.
+
+**Would a big lookup table buy full detail? No.** Measured (tools/perf/allprof.js,
+tools/perf/nvhist.js):
+
+- A picture has about 70k cycles. The line interrupt takes 11.6k, the rivals and objects 9.5k,
+  the road about 30k, the rest of a frame's work twice over about 15k; 3.7k is idle.
+- With the rivals switched off altogether (9k saved), the cap on the road's vertices rises by
+  about one and a half (5-6 to 7). A vertex costs 5-6k all told, and a road walked to the
+  distance in a bend wants 9: 15-20k more than there is. No trimming finds that.
+- The rivals already move on alternate frames (each one once a picture), so "half the rivals a
+  frame" is not there to take.
+- What is left to trim, a few hundred cycles each: the log and exponent shifts, the deadline
+  bookkeeping, far rivals. All of it together is under one vertex.
+
+So the cap stays at 5-6 in bends, and it changes about once every 3.5 seconds (it used to be
+every other picture, before round 4).
+
+**A picture with no road at all (fixed).** With few vertices and the car turned well across the
+road, the last vertex could have one edge point still behind the near plane: that side then has
+nowhere to run on from, and with one side there is no road. The walk now goes on (up to
+`R_INFRONT`, 5 vertices) until the last vertex is wholly in front. It showed as a one-picture
+flash of bare ground.
+
+**`make FARON=1`, an experiment.** Where the walk stops short of the distance, the road used to
+carry straight on from there (the vanishing point, or `RunOn`), and that guess swings whenever
+the next vertex comes into reach. `FarOn` instead adds one vertex further along the course,
+reached in the biggest steps there are (no vertices on the way), turning no more than 45
+degrees. Against the fully walked road, in render_ref.py over recorded driving, the mean error
+of the road's edges falls from about 2300 px to 350-500 px a picture for the same number of
+vertices. In the game it costs a vertex, so the cap sits one lower; measured pops: BLUE DEEP 11
+to 1, OLD PORT 5 to 3, NEO CITY 7 to 9, GOLD WIND 8 to 11, and one late picture in about 30,000
+frames. Mixed, so it is an option and not the default.
+
 ## Dead ends: tried and dropped
 
 **Rendering:**

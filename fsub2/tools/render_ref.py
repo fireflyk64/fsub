@@ -34,6 +34,10 @@ def level(bends, sub):
     return (bends[(sub >> 2) & 63] & 127) - 32
 
 
+FAR_STEPS, FAR_TURN, FAR_LOOK = 3, 32, 3     # render.asm FarOn (R_FAR_STEPS, R_FAR_TURN; chunks looked at)
+FAR_ON = int(os.environ.get("FARON", "0"))    # (as the build: make FARON=1)
+
+
 def vec(table, ang):
     """(sin, cos) entries for angle ang (16-bit): the table's x and z."""
     i = ((ang + 32) & 0xFFFF) >> 6
@@ -96,14 +100,40 @@ def walk(bends, s_car, x_car, facing, maxv=MAXV):
             verts.append((pu, pz, phi))
             if pre == len(verts) - 1 and runs_on(verts):
                 pre += 1
-        if far or len(verts) >= maxv or len(verts) >= pre + AFTER:
+        if far or len(verts) >= MAXV:
             break
-    if not far and not can_vanish(verts[-1]):
-        # (render.asm RunOn: a road that stops short of the distance, turned too far off the view
-        # for a vanishing point, runs straight on 512 units as one more vertex)
+        if len(verts) < 5 and min(e[1] for e in edges(verts[-1])) < ZNEAR * 8:      # (R_INFRONT)
+            continue                            # (an edge point still behind the near plane: the
+        if len(verts) >= maxv or len(verts) >= pre + AFTER:     # road cannot end there)
+            break
+    if not far and FAR_ON and (not can_vanish(verts[-1]) or any(level(bends, (k + 4 * i) & 255) for i in range(FAR_LOOK))):
+        # (render.asm FarOn: a road that stops short of the distance goes on to one more vertex,
+        # a point of the course further on, reached in the biggest steps there are (to an even
+        # sub-segment, to a chunk, then chunks) and with no vertices on the way: at most
+        # FAR_STEPS steps, turning no more than FAR_TURN in all.  So the far road is roughly
+        # where the course goes, and not straight on from where the walk stopped; that used to
+        # swing every time a vertex came into the walk's reach.  Not needed where the course is
+        # straight for FAR_LOOK chunks and the road can run to its vanishing point.)
+        turned = 0
+        for _ in range(FAR_STEPS):
+            L = level(bends, k)
+            step = 1 if k & 1 else 2 if k & 2 else 4
+            while abs(turned + L * step) > FAR_TURN:      # (no further round than FAR_TURN: a
+                step >>= 1                                # smaller step, or none)
+            if not step:
+                break
+            sn, cs = vec(SIN64, (phi + L * 128 * step) & 0xFFFF)
+            pu, pz = pu + sn * step, pz + cs * step
+            phi = (phi + L * 256 * step) & 0xFFFF
+            k = (k + step) & 255
+            turned += L * step
+            if pz > ZFAR * 8 or abs(pu) > UMAX * 8:
+                break
+        verts.append((pu, pz, phi))         # (never part of the run-away prefix: drawn as a quad)
+    elif not far and not FAR_ON and not can_vanish(verts[-1]):
         sn, cs = vec(SIN64, phi)
         pu, pz = pu + sn * 8, pz + cs * 8
-        verts.append((pu, pz, phi))         # (never part of the run-away prefix: drawn as a quad)
+        verts.append((pu, pz, phi))
     return verts, pre
 
 

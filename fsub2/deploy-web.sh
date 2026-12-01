@@ -29,8 +29,9 @@ build() {   # build NAME OPTIONS...: the ROM and its symbols into $OUT
   cp "$HERE/fzero.gb" "$OUT/$name.gbc"; cp "$HERE/fzero.sym" "$OUT/$name.sym"
 }
 echo "== build ROMs"
-for b in 0 1 2; do for v in 70 87; do build "fsub2-b${b}v${v}" BORDER=$b VANISH=$v; done; done
-build fsub2 $MAIN            # (last: the tree is left built as the page's)
+for b in 0 1 2; do for v in 70 87; do build "fsub2-b${b}v${v}" BORDER=$b VANISH=$v FARON=0; done; done
+build fsub2-far $MAIN FARON=1   # (the page's ?build=far: render.asm FarOn)
+build fsub2 $MAIN FARON=0    # (last: the tree is left built as the page's)
 
 echo "== update $DEST"
 git -C "$PAGES" pull --rebase -q

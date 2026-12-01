@@ -544,7 +544,7 @@ EntryPoint:
     ld a, CGB_BANK
     ld [rROMB0], a
     call CgbInit
-    ld a, RENDER_BANK
+    ld a, BANK(RenderInit)
     ld [rROMB0], a
     call RenderInit
 

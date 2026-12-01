@@ -8,9 +8,13 @@
 #              ground lines as BORDER=1
 #   VANISH=87  the road runs on to its vanishing point when turned up to 87 degrees off the
 #              view (70: past that it just ends)
+#   FARON=1    where a picture has no time to walk the road to the distance, its far end is one
+#              rough point further along the course (not straight on from where the walk
+#              stopped), at the cost of one nearer point: an experiment (render.asm FarOn)
 BORDER ?= 0
 VANISH ?= 70
-export BORDER VANISH
+FARON ?= 0
+export BORDER VANISH FARON
 SONGS = race ocean wind port
 OBJS = build/fzero.o build/hUGEDriver.o $(SONGS:%=build/%.o)
 
@@ -20,7 +24,7 @@ fzero.gb: $(OBJS)
 
 build/options: FORCE
 	@mkdir -p build
-	@echo "BORDER=$(BORDER) VANISH=$(VANISH)" | cmp -s - $@ || echo "BORDER=$(BORDER) VANISH=$(VANISH)" > $@
+	@echo "BORDER=$(BORDER) VANISH=$(VANISH) FARON=$(FARON)" | cmp -s - $@ || echo "BORDER=$(BORDER) VANISH=$(VANISH) FARON=$(FARON)" > $@
 FORCE:
 
 # tiles, tilemap and per-line lookup tables

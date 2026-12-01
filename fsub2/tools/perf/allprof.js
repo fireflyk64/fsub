@@ -40,5 +40,5 @@ const find = (bank, pc) => { const a = byBank[bank] || []; let lo = 0, hi = a.le
   }
   const per = 70224 / 2 * 2 / 1232 * 1;   // M-cycles a sample (double speed): 57/2
   console.log(`track ${TRACK}: cycles per picture (two frames), top routines`);
-  for (const [k, v] of Object.entries(tot).sort((a, b) => b[1] - a[1]).slice(0, 34)) console.log(String(Math.round(v / FRAMES * 2 * 28.5)).padStart(7), (100 * v / n).toFixed(1).padStart(5) + '%', k);
+  for (const [k, v] of Object.entries(tot).sort((a, b) => b[1] - a[1]).slice(0, +process.env.TOP || 34)) console.log(String(Math.round(v / FRAMES * 2 * 28.5)).padStart(7), (100 * v / n).toFixed(1).padStart(5) + '%', k);
 })();

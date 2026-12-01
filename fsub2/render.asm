@@ -56,12 +56,14 @@ DEF R_LATE      EQU 146             ; ...until this one (a little into VBlank: t
                                     ; starts that much later), and on in the next frame
 DEF R_CADENCE   EQU 2               ; a new picture is shown this many frames after the last at
                                     ; the soonest: an even 30 a second, not 30 to 60 by turns
-DEF R_MINV      EQU 4               ; vertices a picture has (if the road goes that far), time or
+DEF R_MINV      EQU 4 - FARON               ; vertices a picture has (if the road goes that far), time or
                                     ; not; past that, each only if there is time (TimeForVertex):
+DEF R_INFRONT   EQU 5               ; ...and up to this many while the last has an edge point behind the
+                                    ; near plane (see .walk)
 DEF R_RISE      EQU 12              ; (see .walk: about half a second of pictures with time to spare)
 DEF R_V_STEP    EQU 12              ; ...lines of the screen its step of the walk takes,
 DEF R_V_EDGES   EQU 22              ; ...each vertex's edges,
-DEF R_V_FIXED   EQU 78              ; ...and the road's set-up and Finalize
+DEF R_V_FIXED   EQU 78 + 38 * FARON              ; ...and the road's set-up and Finalize
 DEF R_V_FRAME   EQU 18              ; ...and what a frame's own work takes before the road's
 DEF R_HOLD_DEADLINE EQU 136         ; Render's deadline in a frame that shows nothing new (the
                                     ; sound and the status bar after it; RenderLate on to R_LATE)
@@ -71,6 +73,7 @@ DEF ROAD_STAMP  EQU 200             ; (a line buffer's SCX page: the picture of 
 DEF R_FINALIZE  EQU 40              ; Finalize
 DEF R_T_START   EQU 22              ; a picture's start: Setup, its first vertex
 DEF R_T_STEP    EQU 12              ; a step of the walk, and a vertex
+DEF R_T_FAR     EQU 20              ; the walk's far vertex (FarOn)
 DEF R_T_INIT    EQU 5               ; RoadInit
 DEF R_T_UNIT    EQU 8               ; an edge's setting up (clipping too); its lines are timed
                                     ; as they go (TimeLines)
@@ -101,6 +104,8 @@ wRL:     db         ; ...that sub-segment's bend (angle / 256 a step)
 wRQ:     db         ; quad being drawn (1 on)
 wRNV:    db         ; vertices so far
 wRFar:   db         ; the walk has gone far enough
+wRCoarse: db        ; (FarOn: Advance takes the biggest step there is, up to this many sub-segments)
+wRTurned: db        ; (FarOn: how far its steps have turned)
 wRChord: db         ; the edge being walked is a quad's end (skipped if under two lines)
 wRStep:  db         ; sub-segments in this step (1, 2 or 4: fewer vertices far off)
 wRPre:   db         ; how many vertices from the first form a road that only runs away: each
@@ -109,7 +114,7 @@ wRPre:   db         ; how many vertices from the first form a road that only run
 wRStage: db         ; (RoadUnit) 0 its left edge, 1 its right edge, 2 tags, 3 the rest by quads
 wRQBase: db         ; (the first quad's vertex)
 wRMode:  db         ; how an edge's lines are taken: 0 quads and tags, 1 left x, 2 right x
-wRPhase: db         ; Render's place: 0 start, 1 walk, 2 road set-up, 3 road, 4 lines
+wRPhase: db         ; Render's place: 0 start, 1 walk, 2 road set-up, 3 road, 4 lines, 5 the walk's far vertex
 wRUnit:  db         ; ...the vertex or quad it has got to
 wRSub:   db         ; ...the edge of it
 wRLine:  db         ; ...the line Finalize has got to, and where this call of it stops
@@ -201,7 +206,7 @@ wRSpecBad:   db
 wRTrimN:     db     ; (tools: walks ended at the cap; of them where the road could not run on;
 wRCutN:      db     ; times the cap came down)
 wRFallN:     db
-wRRunOn:     db     ; the last vertex of the picture being made is its run on (RunOn)
+wRRunOn:     db     ; the last vertex of the picture being made is its run on (FarOn)
 wRCap:       db     ; vertices a picture has at most, by the time pictures have had lately
 wRRise:      db     ; ...pictures running that had time for more
 wRRiseNeed:  db     ; ...how many of those it takes for the cap to go up one
@@ -213,7 +218,7 @@ wHist:       ds 4 * M_SIZE
 ; of what interrupts and the multiplies read from bank 1 (wPalPages, the quarter squares), so
 ; nothing notices the switch.
 SECTION "render verts", WRAMX[$D400], BANK[2]
-wVerts:  ds (R_MAXV + 1) * V_SIZE    ; (and one for the road's run on: RunOn)
+wVerts:  ds (R_MAXV + 1) * V_SIZE    ; (and one for the road's run on: FarOn)
 SECTION "render result", WRAMX[$D600], BANK[2]
 wRoadScx: ds 256    ; the last finished picture: each ground line's SCX
 wRoadScy: ds 256    ; ...and SCY
@@ -538,7 +543,9 @@ Render:
     jp z, .roadInit
     dec a
     jp z, .road
-    jp .lines
+    dec a
+    jp z, .lines
+    jp .farOnDue
 .start                          ; the course, walked into wVerts (with this frame's car)
     ld b, R_T_START
     call DeadlineIn
@@ -557,6 +564,7 @@ Render:
     xor a
     ld [wRNV], a
     ld [wRFar], a
+    ld [wRCoarse], a
     ld [wRPre], a
     inc a
     ld [wRPhase], a
@@ -574,6 +582,24 @@ Render:
     ld a, [wRNV]
     cp R_MAXV
     jp nc, .walked
+    cp R_INFRONT                ; (up to R_INFRONT vertices: not all the way round a road that
+    jr nc, .ahead               ; runs back past the camera)
+    dec a                       ; An edge point of this vertex still behind the near plane: on to
+    ld l, a                     ; the next, whatever the time.  (A road cannot end there: that
+    ld h, 0                     ; side of it has nowhere to run on from, and with one side there
+    REPT 5                      ; is no road at all.  Seen with three vertices, the car turned
+        add hl, hl              ; well across the road: a picture with no road in it.)
+    ENDR
+    ASSERT V_SIZE == 32
+    ld de, wVerts + V_LB
+    add hl, de
+    ld a, [hl]
+    ld de, V_RB - V_LB
+    add hl, de
+    or [hl]
+    jp nz, .walk
+.ahead
+    ld a, [wRNV]
     cp R_MINV                   ; past R_MINV, another only up to wRCap, the number the pictures
     jr c, .detail               ; have had time for lately.  So how far the road is drawn is
     ld hl, wRCap                ; steady from picture to picture: it used to be whatever each
@@ -647,15 +673,46 @@ Render:
     sub [hl]                    ; side of a corner seen side on soon covers few lines)
     cp R_AFTER
     jp c, .walk
-.walked                         ; Where the walk stops short of the distance and the road is
-    xor a                       ; turned too far off the view to run on to a vanishing point, it
-    ld [wRRunOn], a             ; used to just end there, and came and went as the car's angle
-    ld a, [wRFar]               ; crossed the limit.  One vertex more, straight on (RunOn),
-    or a                        ; carries it on off the screen, or round and back in a hairpin.
+.walked                         ; The walk's far vertex, a piece of work of its own (it may be
+    ld a, 5                     ; put off to the next frame)
+    ld [wRPhase], a
+.farOnDue
+    ld b, R_T_FAR
+    call DeadlineIn
+    jp c, .yield
+    ; Where the walk stops short of the distance and the road is turned too far off the view to
+    ; run on to a vanishing point, it used to just end there, and came and went as the car's
+    ; angle crossed the limit.  One vertex more, straight on (RunOn; or with make FARON=1
+    ; further along the course: FarOn), carries it on off the screen, or round and back in a
+    ; hairpin.
+    xor a
+    ld [wRRunOn], a
+    ld a, [wRFar]
+    or a
     jr nz, .ranOn
     call CanVanish
+IF !FARON
     jr nc, .ranOn
     call RunOn
+ELSE
+    jr c, .farOn
+    ld a, [wRK]                 ; (it can run to its vanishing point: and is that where the
+    call Level                  ; course goes?  Straight for this chunk and two more)
+    or a
+    jr nz, .farOn
+    ld a, [wRK]
+    add 4
+    call Level
+    or a
+    jr nz, .farOn
+    ld a, [wRK]
+    add 8
+    call Level
+    or a
+    jr z, .ranOn
+.farOn
+    call FarOn
+ENDC
     ld a, 1
     ld [wRRunOn], a
 .ranOn
@@ -820,6 +877,87 @@ TimeForVertex:
     scf
     ret
 
+IF FARON
+; Where the walk stopped short of the distance: one more vertex, a point of the course further
+; on, reached in the biggest steps there are (to an even sub-segment, to a chunk, then a chunk
+; at a time) with no vertices on the way: R_FAR_STEPS steps at most, turning no more than
+; R_FAR_TURN in all (smaller steps when a bigger would), or until far enough.  So the far road is roughly where the course goes.  (It
+; used to be straight on from where the walk stopped, and swung every time the next vertex
+; came into the walk's reach.)  Its samples are kept, so things on that road are placed too.
+DEF R_FAR_STEPS EQU 3
+DEF R_FAR_TURN  EQU 32          ; (L x sub-segments: 45 degrees)
+FarOn:
+    xor a
+    ld [wRTurned], a
+    ld b, R_FAR_STEPS
+.step
+    push bc
+    ld a, [wRK]                 ; the biggest step that turns it no further than R_FAR_TURN in
+    call Level                  ; all (one quad cannot go further round than that): a chunk,
+    ld c, a                     ; two sub-segments, one, or none
+    ld a, [wRTurned]
+    ld e, a
+    ld d, 4
+    ld a, c
+    add a
+    add a
+    call .fits
+    jr nc, .go
+    ld d, 2
+    ld a, c
+    add a
+    call .fits
+    jr nc, .go
+    ld d, 1
+    ld a, c
+    call .fits
+    jr nc, .go
+    pop bc
+    jr .there
+.go
+    ld a, d
+    ld [wRCoarse], a
+    call Advance                ; (the biggest step from here that is no more than that)
+    pop bc
+    ld a, [wRL]                 ; how far it has turned: L x sub-segments (64: 90 degrees)
+    ld c, a
+    ld a, [wRStep]
+    rra
+    jr c, .turn
+    sla c
+    rra
+    jr c, .turn
+    sla c
+.turn
+    ld a, [wRTurned]
+    add c
+    ld [wRTurned], a
+    ld a, [wRFar]
+    or a
+    jr nz, .there
+    dec b
+    jr nz, .step
+.there
+    xor a
+    ld [wRCoarse], a
+    ld a, [wRPre]               ; (never part of the road that only runs away, whose two sides
+    push af                     ; are each just followed down the screen: this one may run
+    call EmitV                  ; across it, and is drawn as a quad)
+    pop af
+    ld [wRPre], a
+    ret
+.fits                           ; a = a turn, e = the turn so far: carry if together over the limit
+    add e
+    bit 7, a
+    jr z, .size
+    cpl
+    inc a
+.size
+    cp R_FAR_TURN + 1
+    ccf
+    ret
+
+ELSE
 ; The walk's point R_RUN_ON units straight on along its heading, as one more vertex.
 DEF R_RUN_ON EQU 512
 RunOn:
@@ -850,6 +988,8 @@ RunOn:
     pop af
     ld [wRPre], a
     ret
+
+ENDC
 
 ; No carry if the road can run on from the last vertex to a vanishing point on the horizon (as
 ; Vanish has it: the vertex in front, its heading within 70 degrees of the view).
@@ -2308,6 +2448,26 @@ Advance:
     ld a, [wRK]
     call Level
     ld [wRL], a
+    ld a, [wRCoarse]            ; (FarOn: the biggest step there is from here)
+    or a
+    jr z, .fine
+    ld c, a                     ; (and no more than it asks)
+    ld a, [wRK]
+    ld b, 1
+    rra
+    jr c, .stepKnown
+    ld b, 2
+    rra
+    jr c, .asked
+    ld b, 4
+.asked
+    ld a, c
+    cp b
+    jr nc, .stepKnown
+    ld b, a
+    jr .stepKnown
+.fine
+    ld a, [wRL]
     ld b, 1                     ; how many sub-segments: 1 near
     or a
     jr nz, .corner
@@ -4011,6 +4171,8 @@ Visit:
     ld [bc], a
     ret
 
+; (Kept in another bank, which has the room: they are only read at power on.)
+SECTION "render ram code", ROMX, BANK[RESULT_BANK]
 ; The quick walks, run from RAM so that the quad, slope and last line are in their instructions:
 ; hl = x (9.7, +96 pixels), c = the first line.  Each line: its pixel (0..160), then as Visit
 ; (RamWalk), or just stored (RamWrite: b = the page, de = the slope).  RenderInit copies them.
@@ -4272,6 +4434,7 @@ RenderInit:
     ldh [rSVBK], a
     ret
 
+SECTION "render 2", ROMX, BANK[RENDER_BANK]
 ; carry if both ends of the edge (wEX0, wEX1) are 1..158 pixels across: then every line it
 ; crosses is on screen, and RamWriteFast gives what RamWrite would.  Keeps bc, hl.
 OnScreen:
