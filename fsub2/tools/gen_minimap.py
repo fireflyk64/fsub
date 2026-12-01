@@ -16,6 +16,11 @@ minimap.bin, per track 1536 bytes (fzero.asm reads them by page):
     512   ...and the pixel's bit
     768   the 40 tiles: 20 across, two rows (VRAM bank 1, from MAP_TILE)
 
+make BORDER=2: the strip is 23 lines tall (three rows of tiles, 2048 bytes a track), and the map
+is no longer pulled out to the strip's whole width: it is drawn nearer its true shape (at most
+STRETCH times as wide for its height as the course is), in the middle, between brackets, with
+rules and chevrons running out to the strip's ends where there is room.
+
 usage: gen_minimap.py OUT.bin [PREVIEW.png]
 """
 import math
@@ -23,7 +28,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gen_gfx import MAP_LINES, MAP_TILE  # noqa: E402
+from gen_gfx import MAP_LINES, MAP_TILE, MAP_TILES  # noqa: E402
 from gen_tracks import TRACKS, course  # noqa: E402
 
 STEP = 8                        # units between the points the course is drawn through
@@ -31,6 +36,11 @@ COLS = 20
 X0, X1 = 3, 156                 # the strip: pixels across...
 Y0, Y1 = 0, MAP_LINES - 2       # ...and lines (the last left blank: see fzero.asm StatISR)
 TRACK, START = 1, 1             # colours: the course, the start line's tick
+TALL = MAP_LINES > 16
+STRETCH = 1.8                   # (TALL) how much wider for its height than the course it may be
+BLOCK = 2048 if TALL else 1536  # a track's bytes in minimap.bin
+if TALL:
+    Y0, Y1 = 2, MAP_LINES - 4   # (a line of the brackets above and below, and a line clear)
 
 
 DIRS = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)]   # 45 degrees each
@@ -220,7 +230,65 @@ def fix(p, want, dirs, axis, may):
     return False
 
 
+def aspect(lg):
+    """How many times longer than wide the course is, as laid out (its legs' true lengths)."""
+    x = y = 0.0
+    xs, ys = [0.0], [0.0]
+    for d, L, _ in lg:
+        dx, dy = DIRS[d % 8]
+        f = L / math.hypot(dx, dy)
+        x += dx * f
+        y += dy * f
+        xs.append(x)
+        ys.append(y)
+    a = (max(xs) - min(xs)) / (max(ys) - min(ys))
+    return max(a, 1 / a)
+
+
+def decorate(img, x0, x1):
+    """(TALL) Brackets round the map (x0..x1), and to either side of them a pair of dashed rules
+    with chevrons between, pointing in at it."""
+    top, bottom = 0, MAP_LINES - 2
+    mid = (top + bottom) // 2
+    for x, inward in ((x0 - 5, 1), (x1 + 5, -1)):
+        for y in list(range(top, top + 3)) + list(range(bottom - 2, bottom + 1)):
+            img[y][x] = TRACK
+        for k in range(3):
+            img[top][x + inward * k] = img[bottom][x + inward * k] = TRACK
+    for xs in (range(4, x0 - 9), range(x1 + 10, 156)):
+        for x in xs:
+            if (x // 2) % 2 == 0:
+                img[mid - 4][x] = img[mid + 4][x] = TRACK
+    for cx in list(range(8, x0 - 13, 12)) + list(range(x1 + 14, 150, 12)):
+        for k in range(3):
+            x = cx + k if cx < 80 else cx + 2 - k
+            img[mid - 2 + k][x] = img[mid + 2 - k][x] = 2
+
+
 def track_map(t):
+    """The course's picture and where a car at each step of the lap is on it.  (TALL: as near the
+    course's shape as it can be; wider only if that keeps legs from lying against each other.)"""
+    global X0, X1
+    if not TALL:
+        return track_map_in(t)[:2]
+    a = aspect(legs(course(t["course"])))
+    best = None
+    for tenths in range(int(STRETCH * 10), 80, 4):
+        w = int(min(150, max(40, a * (Y1 - Y0) * tenths / 10))) // 2 * 2
+        X0, X1 = 80 - w // 2, 80 + w // 2
+        img, steps, bad = track_map_in(t)
+        if best is None or bad < best[0]:         # (wider only if that parts legs)
+            best = (bad, img, steps)
+        if not bad or w == 150:
+            break
+    _, img, steps = best
+    xs = [x for row in img for x, v in enumerate(row) if v]
+    if max(xs) - min(xs) < 116:
+        decorate(img, min(xs) - 1, max(xs) + 1)
+    return img, steps
+
+
+def track_map_in(t):
     lg = legs(course(t["course"]))
     best = None
     for rot in range(0, 8, 2):                   # (a quarter turn at a time: the straights stay
@@ -236,7 +304,7 @@ def track_map(t):
         if best is None or key < best[0]:
             best = (key, dirs, p, pts, lg2)
     (bad, _, _), dirs, p, pts, lg2 = best
-    if bad:
+    if bad and not TALL:
         print(f"gen_minimap: track {TRACKS.index(t)}: {bad} pixels where legs lie against each other")
     ox = X0 + ((X1 - X0) - (max(q[0] for q in pts) - min(q[0] for q in pts))) // 2 - min(q[0] for q in pts)
     oy = Y0 + ((Y1 - Y0) - (max(q[1] for q in pts) - min(q[1] for q in pts))) // 2 - min(q[1] for q in pts)
@@ -273,7 +341,7 @@ def track_map(t):
         if Y0 <= sy + ty <= Y1 and not img[sy + ty][sx + tx]:
             img[sy + ty][sx + tx] = START
     where = {i: (x, y) for i, (x, y, _) in where.items()}
-    return img, [where[i] for i in range(256)]
+    return img, [where[i] for i in range(256)], bad
 
 
 def tiles(img):
@@ -297,8 +365,8 @@ def block(t):
     out = bytes(a & 255 for a in addr) + bytes(a >> 8 for a in addr)
     out += bytes(0x80 >> (x & 7) for x, _ in steps)
     out += tiles(img)
-    assert len(out) <= 1536
-    return out + bytes(1536 - len(out)), img
+    assert len(out) == 768 + MAP_TILES * 16 <= BLOCK
+    return out + bytes(BLOCK - len(out)), img
 
 
 def main():

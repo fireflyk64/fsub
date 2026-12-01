@@ -29,7 +29,9 @@ import os
 import re
 import sys
 
-HORIZON = 40
+HORIZON = 40                    # the picture's (gen_gfx.py); on the screen it may be lower:
+SHIFT = 8 if os.environ.get("BORDER", "0") == "2" else 0     # (make BORDER=2: gen_gfx.py SHIFT)
+TOP_Y = HORIZON + SHIFT - 1     # the screen line above the ground's first (d = 0)
 CX = 128                        # the picture's road centre (gen_gfx.py)
 ROAD = 84                       # road half width (gen_gfx.py ROAD)
 DEPTH = 16640                   # z(d) = DEPTH / d
@@ -93,7 +95,7 @@ def project(u, z):
     m = z >> k
     assert 256 <= m < 512, (z, k)
     d256 = DT[m - 256] >> (k - 2)
-    y = 39 * 256 + d256
+    y = TOP_Y * 256 + d256
     p = (u * SM[m - 256]) >> 8   # 160 / z = SM / (32 * 2^k) in 13.3 x per 13.3 u
     x = 640 + ((p << 1) if k == 2 else (p >> (k - 3)))   # (as the asm: floor at each step)
     return x, y
@@ -214,7 +216,7 @@ def main():
     bytes_("r_wleft.bin", [s[1] for s in src])
     bytes_("r_wright.bin", [s[2] for s in src])
     own = {d: t[0] for t in lines for d in [t[4]]}
-    bytes_("r_ownw.bin", [own.get(y - 39, 0) if 40 <= y <= 135 else 0 for y in range(256)])
+    bytes_("r_ownw.bin", [own.get(y - TOP_Y, 0) if 1 <= y - TOP_Y <= 96 else 0 for y in range(256)])
     bytes_("r_offline.bin", [o[0] for o in off] + [0] * 160)
     bytes_("r_offscx.bin", [o[1] for o in off] + [0] * 160)
     # The extra picture lines: ground d = 1..24 again (map rows 18..20) and the full road (21).
@@ -243,7 +245,7 @@ def main():
         known.setdefault(t8800[i * 16:i * 16 + 16], (128 + i, 0))
     for i in range(len(t8000) // 16):
         known.setdefault(t8000[i * 16:i * 16 + 16], (i, 0x08))
-    free = list(range(len(t8000) // 16, 127)) + list(range(128, 256))
+    free = list(range(len(t8000) // 16, 127)) + list(range(128, gen_gfx.MAP_TILE if gen_gfx.MAP_TILE >= 128 else 256))
     bank1 = bytearray(4096)     # $8800-$97FF of bank 1, by $8800 number: 128.. then 0..
     def put(tid, data):
         off = (tid - 128) * 16 if tid >= 128 else 2048 + tid * 16

@@ -2,6 +2,10 @@
 # Options (they may be combined; changing one rebuilds what it touches):
 #   BORDER=1   the status bar two rows tall, with an energy gauge across its top row: 8 fewer
 #              ground lines to draw, the car 8 lines higher
+#   BORDER=2   the course map a tile row taller (23 lines, nearer the course's true shape, with
+#              brackets and chevrons beside it), the sky and the ground 8 lines further down,
+#              the status bar one row with a four-cell energy gauge at its right; the same 80
+#              ground lines as BORDER=1
 #   VANISH=87  the road runs on to its vanishing point when turned up to 87 degrees off the
 #              view (70: past that it just ends)
 BORDER ?= 0

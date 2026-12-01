@@ -4,11 +4,12 @@ the SCX and SCY pages."""
 import os, sys, pathlib
 import numpy as np
 from PIL import Image
-sys.path.insert(0, '/home/sandbox/dev/fsub/tools/fsub_bot'); sys.path.insert(0, '/home/sandbox/dev/fsub2/tools')
+HERE = pathlib.Path(__file__).resolve().parent.parent      # tools/
+sys.path.insert(0, str(HERE / 'fsub_bot')); sys.path.insert(0, str(HERE))
 from run import load_symbols
 import render_ref as R
 from pyboy import PyBoy
-ROOT = pathlib.Path(os.environ.get('ROOT', '/home/sandbox/dev/fsub2'))   # (and BORDER, VANISH as it was built)
+ROOT = pathlib.Path(os.environ.get('ROOT', str(HERE.parent)))   # (and BORDER, VANISH as it was built)
 syms = load_symbols(ROOT / 'fzero.sym')
 banks = {}
 for line in open(ROOT / 'fzero.sym'):
@@ -41,14 +42,14 @@ def at_finalize(_):
     sp, verts = R.spans(st['bends'], s_car, x, fac, rd('wRNV') - rd('wRRunOn'))
     st['ref'] = (sp, verts); st['state'] = (s_car, x, fac)
     st.setdefault('dump', []).append((s_car, x, fac, rd('wRNV'), rd('wRRunOn'), rd('wRCap'), rd('wRFar'), rd('wRPre')))
-    got = [(m[0xCC00 + y], m[0xCD00 + y]) for y in range(48, R.BOTTOM + 1)]
-    want = [(sp.L[y], sp.R[y]) for y in range(48, R.BOTTOM + 1)]
+    got = [(m[0xCC00 + y], m[0xCD00 + y]) for y in range(R.TOP, R.BOTTOM + 1)]
+    want = [(sp.L[y], sp.R[y]) for y in range(R.TOP, R.BOTTOM + 1)]
     st['spans_ok'] = got == want
     if got != want and st['bad'] < 3:
         print('spans differ: s', s_car / 256, 'x', x, 'facing', fac, 'asm nv', rd('wRNV'), 'py', len(verts), 'pre asm', rd('wRPre'), 'py', getattr(sp, 'pre', None))
-        for y in range(48, R.BOTTOM + 1):
-            if got[y - 48] != want[y - 48]:
-                print('   line', y, 'asm L/R', got[y - 48], 'py', want[y - 48])
+        for y in range(R.TOP, R.BOTTOM + 1):
+            if got[y - R.TOP] != want[y - R.TOP]:
+                print('   line', y, 'asm L/R', got[y - R.TOP], 'py', want[y - R.TOP])
 
 def at_rendered(_):
     if 'bends' not in st:
@@ -58,20 +59,20 @@ def at_rendered(_):
     st['n'] += 1
     regs = R.finalize(st['ref'][0], tables)
     built = rd('wRFinPage') if 'wRFinPage' in syms else rd('hBuiltScx')
-    got = [(m[built * 256 + y], m[(built + 1) * 256 + y]) for y in range(48, R.BOTTOM + 1)]
-    want = [regs[y] for y in range(48, R.BOTTOM + 1)]
+    got = [(m[built * 256 + y], m[(built + 1) * 256 + y]) for y in range(R.TOP, R.BOTTOM + 1)]
+    want = [regs[y] for y in range(R.TOP, R.BOTTOM + 1)]
     if got != want or not st['spans_ok']:
         st['bad'] += 1
         if st['bad'] <= 3 and got != want:
             print('regs differ at', st['state'])
-            for y in range(48, R.BOTTOM + 1):
-                if got[y - 48] != want[y - 48]:
-                    print('   line', y, 'asm', got[y - 48], 'py', want[y - 48])
+            for y in range(R.TOP, R.BOTTOM + 1):
+                if got[y - R.TOP] != want[y - R.TOP]:
+                    print('   line', y, 'asm', got[y - R.TOP], 'py', want[y - R.TOP])
     st['ref'] = None
 
 pb.hook_register(banks['Setup'], syms['Setup'], at_setup, None)
 pb.hook_register(banks['RoadInit'], syms['RoadInit'], lambda _: None, None)
-pb.hook_register(banks['Render.lines'], syms['Render.lines'], lambda _: at_finalize(_) if rd("wRLine") == 48 else None, None)
+pb.hook_register(banks['Render.lines'], syms['Render.lines'], lambda _: at_finalize(_) if rd("wRLine") == R.TOP else None, None)
 pb.hook_register(banks['Render.done'], syms['Render.done'], at_rendered, None)
 pb.tick(120)
 for name, value in (('hTrackNo', track), ('wCar', 0), ('hLevel', 0), ('hMode', 0)):

@@ -99,7 +99,7 @@ ENDC
 ENDM
 DEF SPEED_MAX   EQU $08
 DEF CAR_X       EQU 72          ; screen position when centred
-DEF CAR_Y       EQU 118 - 8 * BORDER    ; (the taller status bar: everything about the car 8 lines up)
+DEF CAR_Y       EQU 118 - 8 * BAR2      ; (the taller status bar: everything about the car 8 lines up)
 DEF SHADOW_TILE EQU CAR_TILE + 2
 DEF MOUTH_TILE  EQU CAR_TILE + 6
 DEF CAR12_TILE  EQU CAR_TILE + 18  ; the car at 12, 8 and 4 pixels, for rivals up the road
@@ -108,11 +108,11 @@ DEF CAR4_TILE   EQU CAR_TILE + 22
 DEF HERO_TILE   EQU CAR_TILE + 30  ; the player's own car: the one picked in the menu (CarStats)
     ASSERT HERO_TILE + 2 == 128
 DEF NUM_RIVALS  EQU 7
-DEF PLAYER_Z    EQU 175 + 16 * BORDER   ; how far ahead of the camera the player's car is
+DEF PLAYER_Z    EQU 175 + 16 * SHORT    ; how far ahead of the camera the player's car is
 DEF RIVAL_OAM   EQU 14 * 4      ; rivals own three OAM entries each from here on
 DEF SPEEDO_OAM  EQU 39 * 4      ; the speedometer's car (after the rivals' 21)
 DEF SPEEDO_X    EQU 12 * 8      ; where its track starts on the status bar (tile 12)
-DEF PLAYER_D    EQU 95 - 8 * BORDER     ; ground line the player's car sits on
+DEF PLAYER_D    EQU 95 - 8 * SHORT      ; ground line the player's car sits on
 DEF BOOST_MAX   EQU $0B         ; top speed while boosting
 DEF BOOST_TIME  EQU 80          ; frames a boost lasts
 DEF DASH_TIME   EQU 45          ; frames of boost from a dash plate
@@ -238,7 +238,7 @@ SECTION "vblank vector", ROM0[$40]
 ; HBlank is short, so the order is: SCX, SCY, the two colours that change line to line (2 and
 ; 3), then 0 and 1, which almost never do (if they miss, the line keeps the last line's).
 ; It is placed right at the vector (and runs on through the unused vectors after it).
-    ASSERT SKY_STATIC == SKY_END && SKY_END == 48 && MAP_LINES == 16 && HUD_LINE == 136 - 8 * BORDER
+    ASSERT SKY_STATIC == SKY_END && (SKY_END | MAP_LINES | HUD_LINE) & 7 == 0 && MAP_LINES < SKY_END && SKY_END < HUD_LINE
 SECTION "stat vector", ROM0[$48]
 StatISR:
     push af
@@ -412,7 +412,7 @@ ENDC
     push bc
     push de
     ld hl, wHud                 ; and the status bar, if it changed
-    ld de, HUD_MAP + 32 * BORDER
+    ld de, HUD_MAP + 32 * BAR2
     ld b, 20
 .hud
     ld a, [hl+]
@@ -420,8 +420,8 @@ ENDC
     inc e
     dec b
     jr nz, .hud
-IF BORDER
-    ld e, LOW(HUD_MAP)          ; (the energy gauge, in the row above, and its light)
+IF BAR2
+    ld e, LOW(HUD_MAP)          ; (the energy gauge, in the row above)
     ld b, 20
 .gauge
     ld a, [hl+]
@@ -429,6 +429,8 @@ IF BORDER
     inc e
     dec b
     jr nz, .gauge
+ENDC
+IF BORDER                       ; (and the gauge's light)
     ld a, [wBarShade]
     ld hl, wBarShown
     cp [hl]
@@ -920,7 +922,7 @@ StartRace:
     call LoadCar
     call LoadTrackData
     ld hl, HUD_MAP              ; a clean status bar
-    ld b, 32 + 32 * BORDER
+    ld b, 32 + 32 * BAR2
     ld a, HUD_BLANK
 .clearHud
     ld [hl+], a
@@ -1054,16 +1056,22 @@ LoadCourseMap:
     ld [rROMB0], a
     ldh a, [hTrackNo]
     ld b, a
+IF TALLMAP
+    add a
+    add a
+    add a                       ; 8 pages each
+ELSE
     add a
     add b
     add a                       ; 6 pages each
+ENDC
     add HIGH(CourseMaps)
     ld [wMapPage], a
     add 3
     ld d, a
     ld e, 0
     ld hl, _VRAM8000 + MAP_TILE * 16
-    ld bc, 40 * 16
+    ld bc, MAP_TILES * 16
     call Copy
     ld de, ArrowTiles           ; (the player's arrow on it: MapArrow)
     ld hl, _VRAM8000 + ARROW_TILE * 16
@@ -1105,7 +1113,10 @@ LoadCourseMap:
     ret
 
 SkyRowAttrs:                    ; palette (and VRAM bank 1: OAMF_BANK1) of each sky tile row
-    db 1 | OAMF_BANK1, 1 | OAMF_BANK1, 0, 0, 2, 3 | OAMF_BANK1
+    REPT MAP_LINES / 8
+        db 1 | OAMF_BANK1
+    ENDR
+    db 0, 0, 2, 3 | OAMF_BANK1
 
 ; Load skyline a (or the menu's lettering) into the sky's tile slots, with its part of the
 ; tilemap and its sky palettes if it has them.  The screen must be off.
@@ -1261,13 +1272,13 @@ ENDC
     ld a, EFF_VBLANK - SHOW_MARGIN - 2  ; the road's work ends that much before VBlank: as a line
     sub b
     jr c, .least
-    cp 49
+    cp SKY_END + 1
     jr c, .line                 ; (up in the sky: as it is)
-    sub 48                      ; down the ground: 48 + 3/2 of the rest
+    sub SKY_END                 ; down the ground: its first line + 3/2 of the rest
     ld b, a
     srl a
     add b
-    add 48
+    add SKY_END
 .line
     cp 60
     jr c, .least
@@ -1933,7 +1944,7 @@ ENDC
     ldh a, [hSpeed + 1]
     ld b, a
     add a
-IF BORDER                       ; (its track is twice as long: no health cells after it)
+IF BAR2                         ; (its track is twice as long: no health cells after it)
     add a
     srl b
 ELSE
@@ -3806,7 +3817,7 @@ UpdateHudBanked:
     ld [hl+], a
     ld [hl+], a
 .health
-IF BORDER
+IF BAR2
     ld a, HUD_BLANK             ; (the speedometer's track runs on to the end; the energy has
     REPT 4                      ; the row above, staged after this one)
         ld [hl+], a
@@ -3824,7 +3835,35 @@ ENDC
     jr z, .shown
     ld c, 0
 .shown
-IF BORDER
+IF TALLMAP                      ; four cells of 16, each lit by quarters, in the gauge's light
+    ld b, 4
+.cell4
+    ld a, c
+    cp 16
+    jr c, .part4
+    sub 16
+    ld c, a
+    ld a, HUD_BAR4
+    jr .lit4
+.part4
+    rrca
+    rrca
+    and 3
+    push hl
+    add LOW(BarTiles)
+    ld l, a
+    adc HIGH(BarTiles)
+    sub l
+    ld h, a
+    ld a, [hl]
+    pop hl
+    ld c, 0
+.lit4
+    ld [hl+], a
+    dec b
+    jr nz, .cell4
+ENDC
+IF BAR2
     ld a, HUD_BLANK             ; the gauge: sixteen tiles of 4, each lit by quarters
     ld [hl+], a
     ld a, HUD_BARL
@@ -3856,6 +3895,8 @@ IF BORDER
     ld [hl+], a
     ld a, HUD_BLANK
     ld [hl+], a
+ENDC
+IF BORDER
     ldh a, [hHealth]            ; its light: by how much is left (VBlank sets the colours)
     ld b, 0
     cp HEALTH_MAX / 2
@@ -3914,9 +3955,10 @@ ENDC
 
 SECTION "fzero code 2", ROM0
 IF BORDER
-; The taller status bar's energy gauge (make BORDER=1): its light by how much energy is left
-; (colours 2 and 3 of BG palette 4: bright above, deeper below), and its set-up for a race (the
-; screen off): the gauge's tiles drawn with that palette.
+; The energy gauge (make BORDER=1: the taller status bar's top row; BORDER=2: the bar's four
+; cells): its light by how much energy is left (colours 2 and 3 of BG palette 4: bright above,
+; deeper below), and its set-up for a race (the screen off): the gauge's tiles drawn with that
+; palette.
 MACRO RGB
     dw (\1) | (\2) << 5 | (\3) << 10
 ENDM
@@ -3930,8 +3972,13 @@ BarColours:
 BarInit:
     ld a, 1
     ldh [rVBK], a
+IF BAR2
     ld hl, HUD_MAP + 2
     ld b, 16
+ELSE
+    ld hl, HUD_MAP + 16
+    ld b, 4
+ENDC
     ld a, 4
 .attr
     ld [hl+], a
@@ -5970,7 +6017,7 @@ Unpaint:
     dec c
     jr nz, .row
     ld hl, wHud                 ; the bar as it was
-    ld de, HUD_MAP + 32 * BORDER
+    ld de, HUD_MAP + 32 * BAR2
     ld b, 20
 .hud
     ld a, [hl+]
@@ -7720,7 +7767,7 @@ StageMapPixel:
     ret
 
 SECTION "course maps", ROMX, ALIGN[8]
-CourseMaps:                     ; gen_minimap.py: per track 6 pages
+CourseMaps:                     ; gen_minimap.py: per track 6 pages (TALLMAP: 8)
     INCBIN "build/minimap.bin"
 
 ; The player on the course map: an arrow (a sprite, so that it stands out from the rivals' dots
@@ -7730,7 +7777,7 @@ CourseMaps:                     ; gen_minimap.py: per track 6 pages
 ; but one.
 DEF ARROW_TILE EQU 124          ; (bank 1: after the far city's 32)
 DEF ARROW_OAM  EQU 38 * 4
-    ASSERT BAND_TILE + 32 <= ARROW_TILE
+    ASSERT BAND_TILE + 32 <= ARROW_TILE && (MAP_TILE + MAP_TILES <= BAND_TILE || MAP_TILE >= 128)
 MapArrow:
     ld a, [wMapPage]
     ld d, a
@@ -7755,6 +7802,7 @@ MapArrow:
     and $F0
     or l
     sub MAP_TILE
+.rows
     cp 20
     jr c, .row
     sub 20
@@ -7763,6 +7811,7 @@ MapArrow:
     add 8
     ld c, a
     ld a, l
+    jr .rows
 .row
     add a
     add a
@@ -8255,7 +8304,7 @@ SECTION "rivals", WRAM0[$C800]
 wRivals: ds NUM_RIVALS * 8
 wOrder:  ds NUM_RIVALS          ; rival numbers, far to near
 wObjSlots: ds 4 * OBJ_SLOTS     ; road objects: on, kind, place along the track (2 bytes)
-wHud:    ds 20 + 20 * BORDER    ; the status bar's tiles (then the energy gauge's row, if any)
+wHud:    ds 20 + 20 * BAR2      ; the status bar's tiles (then the energy gauge's row, if any)
 wBarShade: db                   ; (the gauge's light: 0 plenty, 1 under half, 2 low; and as last set)
 wBarShown: db
 wMenuRow:   db

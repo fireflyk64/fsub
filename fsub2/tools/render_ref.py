@@ -19,8 +19,9 @@ from gen_render import (AFTER, DT, EXP, LOD1, LOD2, LOG, MAXV, NRM, SIN64, SM, T
 
 BORDER = int(os.environ.get("BORDER", "0"))    # (as the build: make BORDER=1, and VANISH in gen_render)
 PLAYER_Z = 191 if BORDER else 175
+SHIFT = 8 if BORDER == 2 else 0     # (the ground 8 lines down the screen: gen_gfx.py)
 GENTLE = int(os.environ.get("GENTLE", "0"))   # (experiment: bends this gentle or gentler in steps of 128 wherever they are)
-TOP, BOTTOM = 48, 127 if BORDER else 135   # ground lines on screen (above: the far city; below: the status bar)
+TOP, BOTTOM = 48 + SHIFT, (127 if BORDER else 135) + SHIFT   # ground lines on screen (above: the far city; below: the status bar)
 
 
 def s16(v):
@@ -264,7 +265,7 @@ def spans(bends, s_car, x_car, facing, maxv=MAXV):
 
     vx = TAN[((verts[-1][2] + 32) & 0xFFFF) >> 6]
     vanish = vx != -32768 and verts[-1][1] >= zn
-    vp = (vx, 39 * 256)
+    vp = (vx, (39 + SHIFT) * 256)
 
     def to_vp(e):
         if vanish and e[1] >= zn:
@@ -317,7 +318,7 @@ def finalize(sp, tables):
     out = {}
     for y in range(TOP, BOTTOM + 1):
         if sp.L[y] > sp.R[y]:
-            d = y - 39
+            d = y - 39 - SHIFT
             out[y] = (offscx[d - 1], (offline[d - 1] - y) & 255)
             continue
         L, R = sp.L[y], sp.R[y]

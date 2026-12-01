@@ -265,7 +265,7 @@ LateTurn:
     add hl, de
     add hl, de
     add hl, de
-IF BORDER                       ; (12: the car, and so the line that does not slide, is 8 higher)
+IF SHORT                        ; (12: the car, and so the line that does not slide, is 8 higher)
     add hl, de
 ENDC
     push hl
@@ -1213,7 +1213,7 @@ ProjectOnRoad:
     ld c, 0
 .normed
     ld l, a
-    ld h, HIGH(RDTH)            ; its line: 39 + DT[m] >> (k - 2), the whole of it
+    ld h, HIGH(RDTH)            ; its line: HORIZON - 1 + DT[m] >> (k - 2), the whole of it
     ld a, [hl]
     inc h
     ld b, [hl]                  ; (RSM: SM[m], for x)
@@ -2018,7 +2018,7 @@ Vanish:
     ld [wEX1 + 1], a
     xor a
     ld [wEY1], a
-    ld a, 39
+    ld a, HORIZON - 1
     ld [wEY1 + 1], a
     jp WalkScreen
 
@@ -2593,7 +2593,7 @@ Project:
     or c
     ld c, 0
 .normed                         ; a = m's low byte, c = k - 2
-    ld l, a                     ; d (8.8) = DT[m] >> (k - 2): y = 39 + d
+    ld l, a                     ; d (8.8) = DT[m] >> (k - 2): y = HORIZON - 1 + d
     ld h, HIGH(RDTL)
     ld e, [hl]
     inc h
@@ -2612,7 +2612,7 @@ Project:
     ld a, e
     ld [wPY], a
     ld a, d
-    add 39
+    add HORIZON - 1
     ld [wPY + 1], a
     pop de                      ; x = 640 + (u * SM[m] >> 8) >> (k - 3)
     ld a, c
@@ -2907,7 +2907,7 @@ LeanEdge:
     ld c, a
     cp R_TOP
     jr nc, .fromTop
-    ld a, [wESlope]             ; (the vanishing edges start at 39: a step down)
+    ld a, [wESlope]             ; (the vanishing edges start at HORIZON - 1: a step down)
     ld e, a
     ld a, [wESlope + 1]
     ld d, a
@@ -3340,7 +3340,7 @@ WalkScreen:
     ld c, a
     cp R_TOP
     jr nc, .fromTop
-    ld a, [RamWalk.slope + 1]   ; (the vanishing edges start at 39: a step down)
+    ld a, [RamWalk.slope + 1]   ; (the vanishing edges start at HORIZON - 1: a step down)
     ld e, a
     ld a, [RamWalk.slope + 2]
     ld d, a
@@ -3516,7 +3516,7 @@ WalkScreen:
     ld a, [wEFirst]
     ld c, a
 .above                          ; (lines above the ground only step: the vanishing edges
-    cp R_TOP                    ; start at 39)
+    cp R_TOP                    ; start at HORIZON - 1)
     jr nc, .ground
     ld hl, wEX                  ; x += slope
     ld a, [wESlope]

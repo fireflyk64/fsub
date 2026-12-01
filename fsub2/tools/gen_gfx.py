@@ -21,15 +21,25 @@ import sys
 W = 256                 # tilemap width in pixels
 HORIZON = 40            # the ground's horizon: ground d = 1 is this line
 GROUND = 104            # ground lines the perspective is built for, d = 1 (horizon) .. 104
-BORDER = int(os.environ.get("BORDER", "0"))   # make BORDER=1: the status bar two rows tall
+BORDER = int(os.environ.get("BORDER", "0"))   # make BORDER=1: the status bar two rows tall;
+                        # BORDER=2: the course map a tile row taller instead (the sky and the
+                        # ground 8 lines further down the screen, the status bar one row)
+SHIFT = 8 if BORDER == 2 else 0     # how far down the screen the pictures are shown.  Everything
+                        # in this file is in the pictures' own lines (the horizon at 40) but for
+                        # MAP_LINES; consts.inc gives fzero.asm the screen's (HORIZON + SHIFT...)
 VISIBLE = 88 if BORDER else 96      # ...of which the last 8 (or 16) are behind the status bar
 HUD_LINE = HORIZON + VISIBLE    # first line of the status bar (a window over the picture)
-MAP_LINES = 16          # lines 0..15: the course map (its last line blank: see fzero.asm StatISR)
+SKY_TOP = 16            # the sky picture's first line (above it on the screen: the course map)
+MAP_LINES = SKY_TOP + SHIFT     # the screen's lines 0..15 (or 23): the course map (its last line
+                        # blank: see fzero.asm StatISR)
 SKY_END = 48            # first ground line on screen.  Lines 40..47 are the far city, standing
                         # on the ground's furthest lines (d 1..8: further than the road is walked)
 SKY_STATIC = SKY_END    # no line work above the ground: each sky tile row has its own palette
 MAP_TILE = 52           # the course map's 40 tiles, VRAM bank 1 (after the recoloured objects)
 BAND_TILE = MAP_TILE + 40   # the far city's row, up to 32 tiles, VRAM bank 1
+if BORDER == 2:         # (three rows of 20: in bank 1's shared block, after gen_render.py's
+    MAP_TILE = 196      # ground with no road, which checks that it ends before them)
+MAP_TILES = 20 * (MAP_LINES // 8)
 CX = 128                # vanishing point, map pixel
 DEPTH = 16640.0         # z(d) = DEPTH / d, in world units (1 unit = 1 pixel on the bottom line)
 VIEW_X = 48             # SCX when the road is straight: shows map x 48..207
@@ -480,7 +490,7 @@ def sky_pixels(skyline):
     # Stars: three one-pixel patterns reused all over the sky the buildings leave (cheap in tiles).
     spots = ((2, 1), (6, 3), (3, 4))
     for i in range(40):
-        tx, ty, kind = hash8(i * 13 + 5) % 32, MAP_LINES // 8 + hash8(i * 29 + 1) % 2, i % 3
+        tx, ty, kind = hash8(i * 13 + 5) % 32, SKY_TOP // 8 + hash8(i * 29 + 1) % 2, i % 3
         ox, oy = spots[kind]
         if not any(px[ty * 8 + r][tx * 8 + c] for r in range(8) for c in range(8)):
             px[ty * 8 + oy][tx * 8 + ox] = 3
@@ -950,6 +960,7 @@ HUD_ORDER = ["BLANK", "1", "2", "3", "4", "5", "6", "7", "8", "P", "L", "SLASH",
              "FULL", "HALF", "EMPTY"]
 # The taller bar's top row: an energy gauge the width of the screen.  A tile is 4 of the car's
 # 64 energy: BAR0..BAR4 are lit that many quarters.  (Never lent to the painted place.)
+# (BORDER=2: the same tiles are the status bar's four cells of energy, each 16 of it.)
 BAR_TILES = ["BARL", "BAR0", "BAR1", "BAR2", "BAR3", "BAR4", "BARR"] if BORDER else []
 HUD_ORDER += BAR_TILES
 
@@ -1082,11 +1093,11 @@ def build():
            for name, t in glyphs.items()}
 
     skies = {}
-    map_rows = MAP_LINES // 8
-    map_ids = [MAP_TILE + r * 20 + c % 20 for r in range(map_rows) for c in range(32)]
+    map_rows = SKY_TOP // 8                       # (of the sky's picture: above the sky)
+    map_ids = [MAP_TILE + r * 20 + c % 20 for r in range(MAP_LINES // 8) for c in range(32)]
     for name in SKYLINE_NAMES:
         px = sky_pixels(name)
-        slots = cut_tiles(px[MAP_LINES:], map_rows, SKY_ROWS, bends)
+        slots = cut_tiles(px[SKY_TOP:], map_rows, SKY_ROWS, bends)
         band = cut_tiles(px[HORIZON:], SKY_ROWS, SKY_END // 8, bends, sky=True)
         band_tiles = sorted(set(band))
         assert len(band_tiles) <= 32, f"{name}: far city has {len(band_tiles)} tiles"
@@ -1134,7 +1145,7 @@ RESULT_BAR = 0
 RESULT_TEXTS = ["1ST", "2ND", "3RD", "4TH", "5TH", "6TH", "7TH", "8TH", "OUT"]
 SCRN0, SCRN1 = 0x9800, 0x9C00
 HUD_MAP = SCRN0                 # the status bar: the window's row 0 (the sky has $9C00)
-HUD_INFO = HUD_MAP + 32 * BORDER    # its row of place, lap and speed (the gauge above it, if any)
+HUD_INFO = HUD_MAP + 32 * (BORDER == 1)    # its row of place, lap and speed (the gauge above it, if any)
 RESULT_MARGIN = 1                                              # pixels clear at the near edge
 FONT4 = {     # 4x5, chunky: the letters are only 30-odd lines tall and 60 pixels across
     "1": ".##. ###. .##. .##. ####", "2": "###. ...# .##. #... ####", "3": "###. ...# .##. ...# ###.",
@@ -1316,10 +1327,13 @@ def main():
 
     with open(os.path.join(out, "consts.inc"), "w") as f:
         f.write("; generated by gen_gfx.py\n")
-        f.write(f"DEF HORIZON EQU {HORIZON}\nDEF GROUND_LINES EQU {GROUND}\n")
-        f.write(f"DEF VISIBLE_D EQU {VISIBLE}\nDEF HUD_LINE EQU {HUD_LINE}\nDEF BORDER EQU {BORDER}\n")
-        f.write(f"DEF SKY_STATIC EQU {SKY_STATIC}\nDEF HUD_BGP EQU {HUD_BGP}\n")
-        f.write(f"DEF SKY_END EQU {SKY_END}\nDEF MAP_LINES EQU {MAP_LINES}\n")
+        f.write(f"DEF HORIZON EQU {HORIZON + SHIFT}\nDEF GROUND_LINES EQU {GROUND}\n")
+        f.write(f"DEF VISIBLE_D EQU {VISIBLE}\nDEF HUD_LINE EQU {HUD_LINE + SHIFT}\nDEF BORDER EQU {BORDER}\n")
+        f.write(f"DEF SHORT EQU {int(BORDER != 0)}   ; 80 ground lines on screen, not 88\n")
+        f.write(f"DEF BAR2 EQU {int(BORDER == 1)}    ; the status bar two rows: the gauge above\n")
+        f.write(f"DEF TALLMAP EQU {int(BORDER == 2)} ; the course map three tile rows\n")
+        f.write(f"DEF SKY_STATIC EQU {SKY_STATIC + SHIFT}\nDEF HUD_BGP EQU {HUD_BGP}\n")
+        f.write(f"DEF SKY_END EQU {SKY_END + SHIFT}\nDEF MAP_LINES EQU {MAP_LINES}\nDEF MAP_TILES EQU {MAP_TILES}\n")
         f.write(f"DEF MAP_TILE EQU {MAP_TILE}\nDEF BAND_TILE EQU {BAND_TILE}\nDEF MAP_BGP EQU {MAP_BGP}\n")
         f.write(f"DEF SKY_PALS EQU 3   ; sky palettes a table has: rows 2-3, the glow, the far city\n")
         f.write("MACRO MAP_FADES\n    db " + ", ".join(str(darker(MAP_BGP, n)) for n in range(3)) + ", $FF\nENDM\n")
@@ -1331,7 +1345,7 @@ def main():
         f.write(f"DEF SHEAR_SPAN EQU {SHEAR_SPAN}\n")
         f.write(f"DEF SKY_8000_FIRST EQU {sky_slots[0]}\n")
         f.write(f"DEF SKY_8800_FIRST EQU {next(s for s in sky_slots if s >= 128) - 128}\n")
-        f.write(f"DEF SKY_MAP_BYTES EQU {SKY_ROWS * 32}\n")
+        f.write(f"DEF SKY_MAP_BYTES EQU {SKY_ROWS * 32}\nDEF SKY_ROWS_TOP EQU {SHIFT // 8}   ; tile rows the sky is down its map\n")
         f.write(f"DEF RESULT_ROW EQU {RESULT_ROW}\nDEF RESULT_COL EQU {RESULT_COL}\n")
         f.write(f"DEF RESULT_W EQU {RESULT_W}\nDEF RESULT_H EQU {RESULT_H}\nDEF RESULT_TEXTS EQU {len(RESULT_TEXTS)}\n")
         f.write(f"DEF NUM_CARS EQU {len(CARS)}\n")

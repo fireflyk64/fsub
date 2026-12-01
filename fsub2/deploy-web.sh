@@ -5,7 +5,7 @@
 #
 # usage: ./deploy-web.sh [--no-push] [pages-repo-dir]
 #   pages-repo-dir defaults to ../../fireflyk64.github.io (or $PAGES_DIR)
-#   MAIN="BORDER=1 VANISH=87"   the build the page plays (fsub2.gbc)
+#   MAIN="BORDER=2 VANISH=87"   the build the page plays (fsub2.gbc)
 #   The other builds are published beside it, for the page's ?build=NAME: fsub2-NAME.gbc
 #   (b0v70: BORDER=0 VANISH=70, and so on: the Makefile's options).
 # needs: rgbds (rgbasm/rgblink/rgbfix) on PATH, python3, make, git with push access.
@@ -16,7 +16,7 @@ if [[ "${1:-}" == "--no-push" ]]; then PUSH=0; shift; fi
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PAGES="$(cd "${1:-${PAGES_DIR:-$HERE/../../fireflyk64.github.io}}" && pwd)"
 DEST="$PAGES/fsub2"
-MAIN="${MAIN:-BORDER=1 VANISH=87}"
+MAIN="${MAIN:-BORDER=2 VANISH=87}"
 
 [[ -d "$PAGES/.git" ]] || { echo "not a git checkout: $PAGES" >&2; exit 1; }
 command -v rgbasm >/dev/null || { echo "rgbasm not found: install rgbds (e.g. sudo apt install rgbds)" >&2; exit 1; }
@@ -29,7 +29,7 @@ build() {   # build NAME OPTIONS...: the ROM and its symbols into $OUT
   cp "$HERE/fzero.gb" "$OUT/$name.gbc"; cp "$HERE/fzero.sym" "$OUT/$name.sym"
 }
 echo "== build ROMs"
-for b in 0 1; do for v in 70 87; do build "fsub2-b${b}v${v}" BORDER=$b VANISH=$v; done; done
+for b in 0 1 2; do for v in 70 87; do build "fsub2-b${b}v${v}" BORDER=$b VANISH=$v; done; done
 build fsub2 $MAIN            # (last: the tree is left built as the page's)
 
 echo "== update $DEST"
