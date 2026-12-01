@@ -8,13 +8,17 @@
 #              ground lines as BORDER=1
 #   VANISH=87  the road runs on to its vanishing point when turned up to 87 degrees off the
 #              view (70: past that it just ends)
-#   FARON=1    where a picture has no time to walk the road to the distance, its far end is one
-#              rough point further along the course (not straight on from where the walk
-#              stopped), at the cost of one nearer point: an experiment (render.asm FarOn)
+#   FARON=0    where a picture has no time to walk the road to the distance, its far end runs
+#              straight on from where the walk stopped (1, the default: it is one rough point
+#              further along the course, at the cost of one nearer point: render.asm FarOn)
+#   PHYS=30    the car is driven 30 times a second, not 60: every other frame, two steps of
+#              the same driving at once (it handles the same; the buttons are read half as
+#              often).  It saves next to nothing: an experiment in how it feels
 BORDER ?= 0
 VANISH ?= 70
-FARON ?= 0
-export BORDER VANISH FARON
+FARON ?= 1
+PHYS ?= 60
+export BORDER VANISH FARON PHYS
 SONGS = race ocean wind port
 OBJS = build/fzero.o build/hUGEDriver.o $(SONGS:%=build/%.o)
 
@@ -24,7 +28,7 @@ fzero.gb: $(OBJS)
 
 build/options: FORCE
 	@mkdir -p build
-	@echo "BORDER=$(BORDER) VANISH=$(VANISH) FARON=$(FARON)" | cmp -s - $@ || echo "BORDER=$(BORDER) VANISH=$(VANISH) FARON=$(FARON)" > $@
+	@echo "BORDER=$(BORDER) VANISH=$(VANISH) FARON=$(FARON) PHYS=$(PHYS)" | cmp -s - $@ || echo "BORDER=$(BORDER) VANISH=$(VANISH) FARON=$(FARON) PHYS=$(PHYS)" > $@
 FORCE:
 
 # tiles, tilemap and per-line lookup tables

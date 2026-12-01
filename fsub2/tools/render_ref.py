@@ -35,7 +35,7 @@ def level(bends, sub):
 
 
 FAR_STEPS, FAR_TURN, FAR_LOOK = 3, 32, 3     # render.asm FarOn (R_FAR_STEPS, R_FAR_TURN; chunks looked at)
-FAR_ON = int(os.environ.get("FARON", "0"))    # (as the build: make FARON=1)
+FAR_ON = int(os.environ.get("FARON", "1"))    # (as the build: make FARON=0 for the old way)
 
 
 def vec(table, ang):

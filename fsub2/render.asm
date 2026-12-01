@@ -199,6 +199,7 @@ DEF M_X      EQU 4  ; hX
 DEF M_FACING EQU 6  ; wFacing
 DEF M_SIZE   EQU 8
 wRMom:       ds M_SIZE  ; the picture being made
+wOwed:       db     ; make PHYS=30: frames the car has yet to be driven for (fzero.asm MainLoop)
 wRSpec:      db     ; ...is of the frame after the one it was begun in, guessed: RecordMoment
                     ; checks the guess when that frame comes, and has it begun again if it is out
 wRSpecN:     db     ; (tools: guesses made, guesses out)
@@ -427,12 +428,20 @@ PickMoment:
     and a
     ret
 .guess                          ; this frame's + (this frame's - the last frame's), each part
+IF PHYS != 60                   ; (make PHYS=30: the car is driven every other frame, so the
+    ld a, [wOwed]               ; frame after one it was driven on is the same, and the frame
+    or a                        ; after one it was not is a step on: as far again as the last
+    jr z, .copy                 ; step took it)
+ENDC
     ld a, c
     call HistAt
     ld d, h
     ld e, l                     ; de -> this frame's
     ld a, c
     dec a
+IF PHYS != 60
+    dec a
+ENDC
     call HistAt                 ; hl -> the last frame's
     ld a, [de]                  ; hPos: it moves less than 256 units a frame
     sub [hl]

@@ -1340,9 +1340,45 @@ MainLoop:
     ldh [hVBlank], a            ; that came while the last frame's tail was still running -- the
     ei                          ; music, after the frame was handed over -- starts this frame at
     STAGE 1
+IF PHYS == 60
     call UpdateKeys             ; once, a few lines late, rather than a whole frame later)
     call LinkIdle
     call Drive
+ELSE
+    ; make PHYS=30: the car is driven every other frame, two steps of the same driving at
+    ; once (so it handles the same, and the clock is the same); the d-pad and buttons are read
+    ; then, 30 times a second.  The frame it is driven on is the one a picture of the road is
+    ; due to go up on, where the next is begun: so a picture is of the car as new as can be.
+    ; Should the pictures slip a frame, one step is taken on its own to fall in with them.
+    ld hl, hFrame
+    inc [hl]
+    ld hl, wOwed
+    inc [hl]
+    ld a, [hl]
+    cp 2
+    jr nc, .drive
+    ldh a, [hFrame]
+    ld hl, wRLastShow
+    sub [hl]
+    cp R_CADENCE
+    jr c, .undriven
+.drive
+    call UpdateKeys
+    call LinkIdle
+    call Drive
+    ld hl, wOwed
+    ld a, [hl]
+    ld [hl], 0
+    cp 2
+    jr c, .driven
+    xor a
+    ldh [hNewKeys], a           ; (a press is a press once)
+    call Drive
+    jr .driven
+.undriven
+    call LinkIdle
+.driven
+ENDC
     call LinkPump
     call LinkApply
     call Finale
@@ -4690,8 +4726,10 @@ InitRace:
 ; ---------------------------------------------------------------------------------------
 ; Speed, bend, distance and the direction the skyline faces.
 Drive:
+IF PHYS == 60
     ld hl, hFrame
     inc [hl]
+ENDC
     ldh a, [hCurKeys]
     bit 0, a                    ; A brakes, as Down does
     jr z, .noBrakeButton
@@ -4840,7 +4878,11 @@ Drive:
     cp LOW_HEALTH
     jr nc, .noAlarm
     ldh a, [hFrame]
+IF PHYS == 60
     and 31
+ELSE
+    and 30                      ; (driven on every other frame, even or odd)
+ENDC
     jr nz, .noAlarm
     ld a, SFX_ALARM
     call Sfx
@@ -6876,7 +6918,11 @@ Steer:
     add hl, de
     pop de
     ldh a, [hFrame]
+IF PHYS == 60
     and 15
+ELSE
+    and 14
+ENDC
     jr nz, .steady
     ld a, SFX_SKID              ; (and you can hear it)
     call Sfx

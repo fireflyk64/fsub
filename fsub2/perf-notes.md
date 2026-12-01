@@ -287,6 +287,23 @@ vertices. In the game it costs a vertex, so the cap sits one lower; measured pop
 to 1, OLD PORT 5 to 3, NEO CITY 7 to 9, GOLD WIND 8 to 11, and one late picture in about 30,000
 frames. Mixed, so it is an option and not the default.
 
+## Round 6: the far point is the default; the car driven 30 times a second (`PHYS=30`)
+
+`FARON=1` is the default now (the user's verdict playing both: substantially better).
+
+`make PHYS=30`: the car is driven every other frame, two steps of the same driving at once, on
+the frame a picture is due to go up (where the next is begun: MainLoop, wOwed). The handling and
+the clock are the same; the buttons are read 30 times a second; a picture begun a frame early
+guesses a whole step ahead (PickMoment). The road is still bit-exact against render_ref.py.
+
+- It saves nothing as built (two steps cost what two steps cost), and its two-step frames are
+  heavier: the cap sits a little lower with rivals on (GOLD WIND mostly 4, not 5).
+- What a true 30 Hz step (one step of twice the size) could save was measured with a build that
+  took one step every other frame (a game at half speed), rivals off in both: the cap rose by
+  about a third of a vertex. Drive and Steer are about 1.3k cycles a step, of a picture's 70k.
+  Rescaling every rate and timer in Drive for that is not worth it.
+- So 30 Hz driving is not a lever for draw distance. The rivals are (off: cap 6 where it is 4-5).
+
 ## Dead ends: tried and dropped
 
 **Rendering:**
