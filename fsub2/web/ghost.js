@@ -26,7 +26,7 @@ const FPS = 4194304 / 70224;                       // the Game Boy's frame rate,
 export const TRACKS = ["NEO CITY", "BLUE DEEP", "GOLD WIND", "OLD PORT"];
 export const CARS = ["ARROW", "HORNET", "BISON", "COMET"];
 const recKey = (track, car) => car ? `${track}:${car}` : `${track}`;                 // (ARROW: as before)
-const ghostKey = (track, laps, car) => `fsub:ghost:${track}:${laps}` + (car ? `:${car}` : "");
+const ghostKey = (track, laps, car) => `fsub2:ghost:${track}:${laps}` + (car ? `:${car}` : "");
 const MODE_RACE = 0, MODE_LINK = 2, FINISHED = 1;
 
 export const clock = (frames) => {                 // 1:32.4
@@ -48,7 +48,7 @@ export class RaceLog {
     this.run = null;
   }
   records(track, car = 0) {
-    try { return JSON.parse(get(this.store, "fsub:records") || "{}")[recKey(track, car)] || {}; } catch (e) { return {}; }
+    try { return JSON.parse(get(this.store, "fsub2:records") || "{}")[recKey(track, car)] || {}; } catch (e) { return {}; }
   }
   ghost(track, laps, car = 0) {
     const s = get(this.store, ghostKey(track, laps, car));
@@ -78,7 +78,7 @@ export class RaceLog {
     const end = { state, place: rd(sym.hRank), track: r.track, car: r.car, laps: r.laps, total: r.frames, lapTimes: r.lapTimes,
                   bestLap: r.lapTimes.length ? Math.min(...r.lapTimes) : 0, kind: r.kind, counted, record: { race: false, lap: false } };
     if (counted) {
-      const all = (() => { try { return JSON.parse(get(this.store, "fsub:records") || "{}"); } catch (e) { return {}; } })();
+      const all = (() => { try { return JSON.parse(get(this.store, "fsub2:records") || "{}"); } catch (e) { return {}; } })();
       const rec = all[recKey(r.track, r.car)] || {}, key = `race${r.laps}`;
       end.record = { race: !rec[key] || r.frames < rec[key], lap: !rec.lap || end.bestLap < rec.lap };
       if (end.record.race) {
@@ -87,7 +87,7 @@ export class RaceLog {
       }
       if (end.record.lap) rec.lap = end.bestLap;
       all[recKey(r.track, r.car)] = rec;
-      put(this.store, "fsub:records", JSON.stringify(all));
+      put(this.store, "fsub2:records", JSON.stringify(all));
     }
     this.on("end", end);
   }

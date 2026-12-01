@@ -1,8 +1,8 @@
 // The lobby beside the player: a chat room where racers find each other, and
 // the two-seat rooms their races are linked through.
 //
-// The lobby is one room of the lobbylink server (FSUB-LOBBY; when it is full,
-// FSUB-LOBBY0, FSUB-LOBBY1, ...) whose chat goes from browser to browser; the
+// The lobby is one room of the lobbylink server (FSUB2-LOBBY; when it is full,
+// FSUB2-LOBBY0, FSUB2-LOBBY1, ...) whose chat goes from browser to browser; the
 // server only introduces the browsers to each other.  Its connection is the
 // dosbox page's public lobby's (the site's dosbox/hall.js,
 // "HallNet" below, copied with its notes): browsers link directly, and
@@ -12,7 +12,7 @@
 // every page says something to the server once in a while so that its own
 // seat is not taken.
 //
-// A race is a room of two seats with a code of its own (FSUB-K7Q2XM): "Race"
+// A race is a room of two seats with a code of its own (FSUB2-K7Q2XM): "Race"
 // next to a racer's name asks them, and when they say yes both pages join
 // it; "Invite a friend" makes one and gives a link (?race=CODE) that brings
 // whoever opens it into it.  Its connection is lobbylink's own client
@@ -33,12 +33,12 @@ import { P2PGame } from "./p2p-client.js";
 import { checkMessage, checkName, pickCallsign, makeBucket, lineEvery, whyText, MAX_CHARS, MAX_NAME } from "./chatfilter.js";
 
 export const LOBBY_SERVER = "https://pqrstuvw.xyz/lobbylink";
-const LOBBY_CODE = "FSUB-LOBBY";
+const LOBBY_CODE = "FSUB2-LOBBY";
 const lobbyCode = (n, base = LOBBY_CODE) => (n <= 0 ? base : base + (n - 1));
 
 const SEATS = 32;                 // asked for (what the public server gives a room; 32 racers at a line every ten seconds are three lines a second); a server that gives fewer says how many
 const CLAIM_SEATS = 256;          // a full lobby is asked for seats up to here: another page may have made it bigger
-const LOBBIES = 32;               // FSUB-LOBBY, FSUB-LOBBY0 ... FSUB-LOBBY30: how far a page goes for a seat
+const LOBBIES = 32;               // FSUB2-LOBBY, FSUB2-LOBBY0 ... FSUB2-LOBBY30: how far a page goes for a seat
 const CLAIM_BATCH = 32;           // seats of a full lobby asked for in one go
 const OFFER_SPREAD_MS = 25;       // per racer in the lobby: over how long the offers to a newcomer are spread
 const OFFER_SPREAD_MAX_MS = 6000;
@@ -366,8 +366,8 @@ class HallNet {
 // -- a race: a room of two seats, and the link cable through it -------------------
 
 const CODE_CHARS = "BCDFGHJKLMNPQRSTVWXZ23456789";   // no vowels and no 0/1: no words, nothing misread
-export const newRaceCode = () => "FSUB-" + Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => CODE_CHARS[b % CODE_CHARS.length]).join("");
-export const isRaceCode = (c) => /^FSUB-[A-Z0-9]{4,12}$/.test(String(c || "")) && !/^FSUB-LOBBY/.test(c);
+export const newRaceCode = () => "FSUB2-" + Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => CODE_CHARS[b % CODE_CHARS.length]).join("");
+export const isRaceCode = (c) => /^FSUB2-[A-Z0-9]{4,12}$/.test(String(c || "")) && !/^FSUB2-LOBBY/.test(c);
 const META = 0x7b;   // '{': a JSON message between the two pages; anything else is the cable's
 
 // on.change() something to show changed; on.over(why) the race is over.
@@ -387,7 +387,7 @@ class Race {
         server: this.server, code: this.code,
         create: { maxPlayers: 2, waitUntilFull: false, allowLateJoin: true, allowReconnect: true, allowReplacement: true,
                   reconnectPolicy: "token-or-claim-after-timeout", claimAfterMs: 15000 },
-        storageKey: "fsub:race:" + this.code, storage: "session",
+        storageKey: "fsub2:race:" + this.code, storage: "session",
       });
     } catch (err) {
       if (this.left) return;
@@ -473,18 +473,18 @@ export function initLobby({ cable, server = LOBBY_SERVER, listening = () => fals
   const buckets = new Map();         // seat -> what it may still say
 
   // -- names
-  let given = stored("fsub:given");
-  if (!given || !checkName(given).ok) { given = pickCallsign(); store("fsub:given", given); }
+  let given = stored("fsub2:given");
+  if (!given || !checkName(given).ok) { given = pickCallsign(); store("fsub2:given", given); }
   const nameBox = $("lobbyName");
   nameBox.maxLength = MAX_NAME;
   nameBox.placeholder = given;
-  nameBox.value = stored("fsub:name") || "";
+  nameBox.value = stored("fsub2:name") || "";
   const myName = () => { const r = checkName(nameBox.value); return r.ok ? r.text : given; };
   const theirName = (id) => (racers.get(id) || {}).name || `Racer ${id + 1}`;
   nameBox.addEventListener("change", () => {
     const r = checkName(nameBox.value);
-    if (nameBox.value.trim() && !r.ok) { note(whyText(r.why).replace("in the lobby", "as a name")); nameBox.value = stored("fsub:name") || ""; return; }
-    store("fsub:name", r.ok ? r.text : null);
+    if (nameBox.value.trim() && !r.ok) { note(whyText(r.why).replace("in the lobby", "as a name")); nameBox.value = stored("fsub2:name") || ""; return; }
+    store("fsub2:name", r.ok ? r.text : null);
     hellos();
     if (race) { race.name = myName(); race.hello(); }
     show();
@@ -517,7 +517,7 @@ export function initLobby({ cable, server = LOBBY_SERVER, listening = () => fals
 
   async function enter() {
     if (net || entering) return;
-    store("fsub:lobby", null);
+    store("fsub2:lobby", null);
     entering = true; clearTimeout(retry);
     show();
     const n = new HallNet({
@@ -559,11 +559,11 @@ export function initLobby({ cable, server = LOBBY_SERVER, listening = () => fals
   }
   function later() {
     clearTimeout(retry);
-    if (stored("fsub:lobby") === "off") return;
+    if (stored("fsub2:lobby") === "off") return;
     retry = setTimeout(() => { if (!net) enter(); }, Math.min(120000, 5000 * 2 ** retries++));
   }
   function leave() {
-    store("fsub:lobby", "off");
+    store("fsub2:lobby", "off");
     clearTimeout(retry);
     dropAsk();
     if (net) { net.close(); net = null; sys("You left the lobby."); }
@@ -710,7 +710,7 @@ export function initLobby({ cable, server = LOBBY_SERVER, listening = () => fals
     box.textContent = noted || (wait > 0 ? `You can send again in ${Math.ceil(wait / 1000)} s.` : left <= 15 ? `${left} characters left.` : "");
   }
   function show() {
-    $("lobbyState").textContent = inside() ? `${others().length + 1} here` : entering ? "connecting…" : stored("fsub:lobby") === "off" ? "left" : "offline";
+    $("lobbyState").textContent = inside() ? `${others().length + 1} here` : entering ? "connecting…" : stored("fsub2:lobby") === "off" ? "left" : "offline";
     $("lobbyEnter").hidden = !!net || entering;
     $("lobbyLeave").hidden = !net && !entering;
     $("chatInput").disabled = !inside();
@@ -775,7 +775,7 @@ export function initLobby({ cable, server = LOBBY_SERVER, listening = () => fals
   return {
     // The panel was opened: enter the lobby (unless the player left it on purpose:
     // "Enter the lobby" brings them back).
-    open: () => { if (!net && !entering && stored("fsub:lobby") !== "off") { retries = 0; enter(); } },
+    open: () => { if (!net && !entering && stored("fsub2:lobby") !== "off") { retries = 0; enter(); } },
     raceSend: (bytes, reliable) => { if (!race) throw new Error("no race"); race.send(bytes, reliable); },
     get race() { return race; }, get net() { return net; },
   };
