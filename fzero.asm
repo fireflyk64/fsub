@@ -916,6 +916,7 @@ StartRace:
     call StartSong
     call EngineApply
     call InitRace
+    call MomentFill
     ld a, STATF_LYC
     ldh [rSTAT], a
     xor a
@@ -1241,6 +1242,7 @@ MainLoop:
     call LinkApply
     call Finale
     call UpdateScene
+    call RecordMoment           ; (the car this frame, for the pictures: render.asm PickMoment)
     call UpdateRivals           ; (their moves and bumps; they are drawn with a picture)
     call UpdateObject           ; (the road objects' bumps, patches and ramps: every frame)
     call LinkPump
@@ -1507,6 +1509,105 @@ BuildLines:
     ldh [hBuiltScx], a          ; sprites look up where the road is on each line
     ld a, GFX_BANK
     ld [rROMB0], a
+    ret
+
+; The car as it is this frame, kept for the pictures of the road (render.asm PickMoment: each
+; is of the car two frames before it goes up).  And a picture begun last frame from a guess at
+; this one: if the guess is out by more than would show (the player changed the steering, the
+; car hit something), it is begun again from the car as it is.
+DEF SPEC_POS    EQU 255         ; a guess may be out by this: along the road (1/256 unit),
+DEF SPEC_X      EQU 96          ; ...across it (1/256 pixel),
+DEF SPEC_FACING EQU 24          ; ...the facing (1/256 step: a step is 1.9 degrees)
+RecordMoment:
+    ldh a, [hFrame]
+    call .frame
+    ld a, [wRSpec]
+    or a
+    ret z
+    xor a
+    ld [wRSpec], a
+    ld de, wRMom + M_POS        ; (hl -> this frame's, from .frame)
+    ld b, SPEC_POS
+    call .near
+    jr c, .out
+    inc hl                      ; (the third byte of hPos; the sky follows the facing)
+    inc hl
+    inc de
+    inc de
+    ld b, SPEC_X
+    call .near
+    jr c, .out
+    ld b, SPEC_FACING
+    call .near
+    ret nc
+.out
+    xor a
+    ld [wRPhase], a
+    ld hl, wRSpecBad
+    inc [hl]
+    ret
+.near                           ; carry if the word at de is not within b of the word at hl; both on 2
+    ld a, [de]
+    sub [hl]
+    ld c, a
+    inc de
+    inc hl
+    ld a, [de]
+    sbc [hl]
+    inc de
+    inc hl
+    bit 7, a
+    jr z, .positive
+    cpl                         ; (negative: -1 - it, near enough)
+    push af
+    ld a, c
+    cpl
+    ld c, a
+    pop af
+.positive
+    or a
+    scf
+    ret nz
+    ld a, b
+    cp c
+    ret
+.frame                          ; a = a frame: the car into its entry of wHist; hl -> it.  Keeps a.
+    push af
+    and 3
+    add a
+    add a
+    add a
+    add LOW(wHist)
+    ld l, a
+    ld h, HIGH(wHist)
+    push hl
+    ldh a, [hPos]
+    ld [hl+], a
+    ldh a, [hPos + 1]
+    ld [hl+], a
+    ldh a, [hPos + 2]
+    ld [hl+], a
+    ldh a, [hSkyX + 1]
+    ld [hl+], a
+    ldh a, [hX]
+    ld [hl+], a
+    ldh a, [hX + 1]
+    ld [hl+], a
+    ld a, [wFacing]
+    ld [hl+], a
+    ld a, [wFacing + 1]
+    ld [hl], a
+    pop hl
+    pop af
+    ret
+
+; The car's last four frames, for the pictures: all as it is (a new race).
+MomentFill:
+    xor a
+    REPT 4
+        call RecordMoment.frame
+        inc a
+    ENDR
     ret
 
 ; The road (render.asm): on with the picture until the line deadline, and the last finished one
@@ -3690,6 +3791,7 @@ LinkIdle:
     ldh [hLinkStale], a
     ldh [hLinkWhich], a
     call InitRace
+    call MomentFill
     call BuildPacket
     ld a, [wLinkTx]
     ldh [rSB], a

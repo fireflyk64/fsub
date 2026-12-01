@@ -180,6 +180,21 @@ wRPicSky:    db     ; ...hSkyX's whole part
 wRShowPos:   ds 3   ; the last finished picture's (the one held, or on screen)
 wRShowCoarse: db
 wRShowSky:   db
+; The moment a picture is of: the car as it was two frames before the picture goes up, always,
+; so that every picture moves on by as much as the time it follows the last by (PickMoment).
+; The car's last four frames are kept for that (RecordMoment, by hFrame & 3).
+DEF M_POS    EQU 0  ; hPos (3)
+DEF M_SKY    EQU 3  ; hSkyX's whole part
+DEF M_X      EQU 4  ; hX
+DEF M_FACING EQU 6  ; wFacing
+DEF M_SIZE   EQU 8
+wRMom:       ds M_SIZE  ; the picture being made
+wRSpec:      db     ; ...is of the frame after the one it was begun in, guessed: RecordMoment
+                    ; checks the guess when that frame comes, and has it begun again if it is out
+wRSpecN:     db     ; (tools: guesses made, guesses out)
+wRSpecBad:   db
+SECTION "moment history", WRAM0, ALIGN[5]
+wHist:       ds 4 * M_SIZE
 
 ; Render's own work RAM: bank 2 of WRAMX, switched in while it runs.  Bank 2 has its own copies
 ; of what interrupts and the multiplies read from bank 1 (wPalPages, the quarter squares), so
@@ -230,6 +245,8 @@ Render:
     ld b, R_T_START
     call DeadlineIn
     jp c, .yield
+    call PickMoment
+    jp c, .yield                ; (too soon)
     call Setup
     xor a
     ld [wRNS], a
@@ -422,6 +439,132 @@ TimeForVertex:
     ret
 .none
     scf
+    ret
+
+; The moment the picture now beginning is of, into wRMom: the car as it is, was or will be two
+; frames before the picture is due up (R_CADENCE after the last one shown, or after the one
+; waiting to be).  Begun in that frame: the car now.  Begun later (the last picture took long):
+; the car a frame ago.  Begun a frame sooner (the last one was quick): the car a frame on, guessed
+; from how it moved this frame, and checked when that frame comes (RecordMoment).  Sooner still:
+; carry, not yet.
+PickMoment:
+    ld a, [wRLastShow]
+    add R_CADENCE
+    ld b, a
+    ld a, [wRHeld]
+    or a
+    jr z, .target
+    ld a, b
+    add R_CADENCE
+    ld b, a
+.target
+    ldh a, [hFrame]
+    ld c, a
+    ld a, b
+    sub c
+    sub 2                       ; frames from now to the moment
+    jr z, .copy
+    bit 7, a
+    jr nz, .past
+    dec a
+    jr z, .guess
+    scf
+    ret
+.past
+    dec c
+.copy
+    ld a, c                     ; wRMom = frame c's
+    call HistAt
+    ld de, wRMom
+    ld b, M_SIZE
+.copyByte
+    ld a, [hl+]
+    ld [de], a
+    inc de
+    dec b
+    jr nz, .copyByte
+    and a
+    ret
+.guess                          ; this frame's + (this frame's - the last frame's), each part
+    ld a, c
+    call HistAt
+    ld d, h
+    ld e, l                     ; de -> this frame's
+    ld a, c
+    dec a
+    call HistAt                 ; hl -> the last frame's
+    ld a, [de]                  ; hPos: it moves less than 256 units a frame
+    sub [hl]
+    ld c, a
+    inc de
+    inc hl
+    ld a, [de]
+    sbc [hl]
+    ld b, a                     ; bc = how far it moved
+    dec de
+    add a
+    sbc a
+    ld [wRMom + M_POS + 2], a   ; (its sign, for the third byte)
+    ld a, [de]
+    add c
+    ld [wRMom + M_POS], a
+    inc de
+    ld a, [de]
+    adc b
+    ld [wRMom + M_POS + 1], a
+    inc de
+    ld a, [de]
+    ld c, a
+    ld a, [wRMom + M_POS + 2]
+    adc c
+    ld [wRMom + M_POS + 2], a
+    inc de
+    inc hl
+    inc hl
+    ld a, [de]                  ; the sky
+    sub [hl]
+    ld c, a
+    ld a, [de]
+    add c
+    ld [wRMom + M_SKY], a
+    inc de
+    inc hl
+    FOR N, M_X, M_SIZE, 2       ; hX, the facing
+        ld a, [de]
+        sub [hl]
+        ld c, a
+        inc de
+        inc hl
+        ld a, [de]
+        sbc [hl]
+        ld b, a
+        dec de
+        ld a, [de]
+        add c
+        ld [wRMom + N], a
+        inc de
+        ld a, [de]
+        adc b
+        ld [wRMom + N + 1], a
+        inc de
+        inc hl
+    ENDR
+    ld a, 1
+    ld [wRSpec], a
+    ld hl, wRSpecN
+    inc [hl]
+    and a
+    ret
+
+; a = a frame (hFrame) -> hl -> its entry of wHist
+HistAt:
+    and 3
+    add a
+    add a
+    add a
+    add LOW(wHist)
+    ld l, a
+    ld h, HIGH(wHist)
     ret
 
 ; hl -> the sample buffer being made
@@ -921,6 +1064,9 @@ RenderReset:
     ld [wRPhase], a
     ld [wRoadGen], a
     ld [wRHeld], a
+    ld [wRSpec], a
+    ld [wRSpecN], a
+    ld [wRSpecBad], a
     ldh a, [hFrame]             ; (the first picture shows as soon as it is done)
     sub R_CADENCE
     ld [wRLastShow], a
@@ -1556,20 +1702,25 @@ SetQ:
 ; Where the walk starts: the vertex at the start of the sub-segment before the car's, in camera
 ; space, and the heading there.
 Setup:
-    ldh a, [hPos]               ; (the moment this picture is of)
+    ld a, [wRMom + M_POS]       ; (the moment this picture is of: PickMoment)
     ld [wRPicPos], a
-    ldh a, [hPos + 1]
+    ld a, [wRMom + M_POS + 1]
     ld [wRPicPos + 1], a
-    ldh a, [hPos + 2]
+    swap a
+    and $0F
+    ld e, a
+    ld a, [wRMom + M_POS + 2]
     ld [wRPicPos + 2], a
-    ldh a, [hPosCoarse]
+    swap a                      ; (hPosCoarse: the same in steps of 16 units)
+    and $F0
+    or e
     ld [wRPicCoarse], a
-    ldh a, [hSkyX + 1]
+    ld a, [wRMom + M_SKY]
     ld [wRPicSky], a
     ; the camera's heading off the road: the facing, 1/192 of a turn 8.8, as 1/65536 (x 4 / 3)
-    ld a, [wFacing]
+    ld a, [wRMom + M_FACING]
     ld e, a
-    ld a, [wFacing + 1]
+    ld a, [wRMom + M_FACING + 1]
     ld d, a
     push de
     ld a, 85
@@ -1582,10 +1733,10 @@ Setup:
     ld a, h
     ld [wRPhi + 1], a
     ; the car's sub-segment and how far into it: s = hPos + PLAYER_Z
-    ldh a, [hPos + 1]
+    ld a, [wRMom + M_POS + 1]
     add PLAYER_Z
     ld c, a                     ; s units, low
-    ldh a, [hPos + 2]
+    ld a, [wRMom + M_POS + 2]
     adc 0
     ld b, a                     ; s units, high (chunk)
     ld a, c                     ; sub = s >> 6
@@ -1614,7 +1765,7 @@ Setup:
     add a
     add a
     ld e, a
-    ldh a, [hPos]
+    ld a, [wRMom + M_POS]
     rlca
     rlca
     and 3
@@ -1740,7 +1891,7 @@ XTimes:
     srl d
     rr e
     ld a, e
-    ld hl, hX
+    ld hl, wRMom + M_X
     ld e, [hl]
     inc hl
     ld d, [hl]
