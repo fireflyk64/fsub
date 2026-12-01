@@ -182,6 +182,16 @@ DEF LINK_TIMA     EQU 256 - 8   ; the master leaves 8 timer ticks (2 ms) between
 DEF LINK_TIMEOUT  EQU 180       ; frames without a good packet before giving up
 DEF REMOTE        EQU %10000000 ; lane byte: placed by the other console, not moved here
 DEF FREE_X        EQU %01000000 ; lane byte: not in a lane; x is in the skill byte
+DEF SCHED         EQU %00100000 ; lane byte: out of sight on its schedule (UpdateRivals)
+DEF SCHED_BIT     EQU 5
+DEF LEAVING       EQU %00010000 ; lane byte: off the grid and away, until it is over the horizon
+DEF LEAVING_BIT   EQU 4
+DEF LEAVE_PACE    EQU 72        ; ...this much quicker than its own pace (1/16 unit a frame)
+DEF LIVE_MAX      EQU 3         ; rivals raced against at once: at most two ahead of the player...
+DEF LIVE_AHEAD    EQU 2
+DEF SCHED_FAR     EQU 9         ; a scheduled rival ahead keeps this far off (x 256 units: sight is 8)...
+DEF SCHED_BACK    EQU $FE       ; ...and one behind, this far back (the high byte: 257 units or more)
+DEF START_RIVALS  EQU 3         ; the back of the grid: they pull away as the player's car can
 DEF HIDDEN        EQU -30000    ; a distance no car is ever seen at
 DEF FACING_CONE   EQU 26        ; the car points no more than this off the road (steps, 192 a
                                 ; turn: 49 degrees).  (FACING_MAX, 90, is a square-on hit.)
@@ -2005,7 +2015,75 @@ ENDC
 ; entries, which simply keep their last position in between.  Its paint has to go into
 ; every frame's OBP1 lines though, so that is redone from a remembered line.  They are
 ; visited far to near so that where two share scanlines the nearer one's paint wins.
+;
+; Only LIVE_MAX of them are raced against at a time: at most LIVE_AHEAD ahead of the player, and
+; one on its tail.  The rest are on their schedule (SCHED): moved a quarter as often, never
+; drawn, never hit, and kept out of sight -- one ahead no nearer than the horizon, one behind
+; well behind the camera -- until there is a place for it.  So passing one of the two ahead
+; brings the next one over the horizon, and the one behind, once by, is one of the two ahead.
+; (The grid is the exception: everyone is on it.  Its back three pull away as the player's car
+; can (wRampCap); the rest are off at once, and go onto their schedule over the horizon.)
 UpdateRivals:
+    ld a, [wRampCap]            ; the start: what full throttle from rest would have by now
+    inc a
+    jr z, .ramped
+    ldh a, [hCount]
+    or a
+    jr z, .ramping
+    xor a
+    ld [wRamp], a
+    ld [wRamp + 1], a
+    jr .rampSet
+.ramping
+    ld hl, wRamp
+    ld a, [hl+]
+    ld h, [hl]
+    ld l, a
+    ld a, h
+    cp 16
+    jr nc, .rampDone
+    add a
+    add a
+    ld e, a
+    ld a, l
+    rlca
+    rlca
+    and 3
+    or e
+    add LOW(wAccelTab)
+    ld e, a
+    ld d, HIGH(wAccelTab)
+    ld a, [de]
+    or a
+    jr z, .rampDone
+    ld e, a
+    ld d, 0
+    add hl, de
+    ld a, l
+    ld [wRamp], a
+    ld a, h
+    ld [wRamp + 1], a
+    ld a, [wTop]
+    dec a
+    cp h
+    jr c, .rampDone             ; (within a unit of its top speed: near enough)
+    jr z, .rampDone
+    ld a, l
+    swap a
+    and $0F
+    ld e, a
+    ld a, h
+    swap a
+    or e
+    jr .rampSet
+.rampDone
+    ld a, 255
+.rampSet
+    ld [wRampCap], a
+.ramped
+    xor a
+    ld [wRivLiveN], a
+    ld [wRivAheadN], a
     ; wOrder is kept far-to-near by comparing one neighbouring pair a frame: the order
     ; only changes when somebody overtakes
     ldh a, [hSortAt]
@@ -2068,13 +2146,64 @@ UpdateRivals:
     add a
     add a
     add a
-    ld l, a
     ld h, HIGH(wRivals)
     ldh [hRivalRec], a
+    add 5
+    ld l, a
+    ld a, [hl]                  ; its lane byte, with the flags
+    ldh [hRLane], a
+    ld b, a
+    dec l
+    dec l
+    dec l
+    ld e, [hl]                  ; (how far ahead: the high byte, the low)
+    dec l
+    ld d, [hl]
+    dec l                       ; hl -> its record
+    bit SCHED_BIT, b            ; one being raced against (and in the race at all)?  Count it
+    jr z, .raced
+    ldh a, [hFrame]             ; on its schedule: every fourth frame, four frames' worth;
+    xor c                       ; between, it is ahead of us or behind by where it waits
+    rra
+    jr c, .schedRest
+    ldh a, [hFrame]
+    srl a
+    add c
+    rra
+    jr nc, .itsFrame
+.schedRest
+    bit 7, e
+    jr nz, .next
+    ldh a, [hRankCount]
+    inc a
+    ldh [hRankCount], a
+    jr .next
+.raced
+    ld a, e
+    add 3
+    cp SCHED_FAR + 4
+    jr nc, .counted
+    ld a, [wRivLiveN]
+    inc a
+    ld [wRivLiveN], a
+    bit 7, e
+    jr nz, .counted
+    ld a, e
+    or a
+    jr nz, .liveAhead
+    ld a, d
+    cp PLAYER_Z
+    jr c, .counted
+.liveAhead
+    ld a, [wRivAheadN]
+    inc a
+    ld [wRivAheadN], a
+.counted
     ldh a, [hFrame]
     xor c
     rra
     jr c, .resting
+.itsFrame
     call .move
     jr .next
 .resting                        ; not its frame: just count it (its sprites stay put)
@@ -2089,6 +2218,10 @@ UpdateRivals:
     inc a
     cp NUM_RIVALS
     jp nz, .each
+    ld a, [wRivLiveN]
+    ld [wRivLive], a
+    ld a, [wRivAheadN]
+    ld [wRivAhead], a
     ldh a, [hState]             ; our place: one more than the cars ahead (frozen at the flag)
     cp STATE_FINISHED
     ret z
@@ -2263,6 +2396,8 @@ UpdateRivals:
     cp RAMP_WINDOW              ; (just past the start of the chunk, where the ramp sits)
     jr nc, .awake
     ldh a, [hRLane]
+    bit SCHED_BIT, a            ; (on its schedule: it is not seen to fly)
+    jr nz, .awake
     and 3
     inc a
     ld d, a
@@ -2333,6 +2468,24 @@ UpdateRivals:
     ld a, 255
 .fullPace
     ld c, a
+    ldh a, [hRivalRec]          ; the back of the grid pulls away as the player's car can
+    cp START_RIVALS * 8
+    jr nc, .ramped2
+    ld a, [wRampCap]
+    cp c
+    jr nc, .ramped2
+    ld c, a
+.ramped2
+    ldh a, [hRLane]             ; the front of the grid is off and away
+    bit LEAVING_BIT, a
+    jr z, .staying
+    ld a, c
+    add LEAVE_PACE
+    jr nc, .left
+    ld a, 255
+.left
+    ld c, a
+.staying
     ldh a, [hCount]             ; nobody moves until the start
     or a
     ld a, c
@@ -2357,6 +2510,13 @@ UpdateRivals:
     ld d, a                     ; de = its speed - ours
     sla e
     rl d                        ; two frames of it
+    ldh a, [hRLane]
+    bit SCHED_BIT, a
+    jr z, .twoFrames
+    sla e                       ; (on its schedule: four)
+    rl d
+.twoFrames
+    ld a, d
     add a
     sbc a
     ld b, a                     ; sign, for the top byte
@@ -2373,6 +2533,84 @@ UpdateRivals:
     ld [hl], a
     ld b, a                     ; bc = whole units ahead of the camera
 .moved
+    ; --- raced against, or on its schedule?  (hl -> the high byte of its distance, bc)
+    ldh a, [hRLane]
+    bit 7, a
+    jr nz, .placed              ; (the other console's: always as it says)
+    bit SCHED_BIT, a
+    jr nz, .scheduled
+    ld a, b                     ; raced against: gone over the horizon, or dropped well back,
+    add 3                       ; and it goes onto its schedule
+    cp SCHED_FAR + 4
+    jr nc, .retire
+    bit 7, b                    ; behind the camera, and another on the player's tail already:
+    jr z, .placed               ; this one drops back (there is one place there)
+    ld a, [wRivAhead]
+    ld e, a
+    ld a, [wRivLive]
+    sub e
+    cp 2
+    jr c, .placed
+    ld a, [wRivLive]
+    dec a
+    ld [wRivLive], a
+.retire
+    inc l
+    inc l
+    inc l
+    set SCHED_BIT, [hl]
+    res LEAVING_BIT, [hl]
+    dec l
+    dec l
+    dec l
+    jp .aheadOfUs
+.scheduled
+    ld a, b                     ; on its schedule: out of sight still?
+    inc a
+    cp SCHED_FAR + 1
+    jr nc, .unseen
+    ld a, [wRivLive]            ; no: it has come up to where it would be seen.  A place for it?
+    cp LIVE_MAX
+    jr nc, .keepOut
+    ld e, a
+    ld a, [wRivAhead]
+    bit 7, b
+    jr nz, .fromBehind
+    cp LIVE_AHEAD               ; (from ahead: fewer than two ahead already)
+    jr nc, .keepOut
+    inc a
+    ld [wRivAhead], a
+    jr .join
+.fromBehind
+    cp e                        ; (from behind: nobody on the player's tail)
+    jr c, .keepOut
+.join
+    ld a, e
+    inc a
+    ld [wRivLive], a
+    inc l
+    inc l
+    inc l
+    res SCHED_BIT, [hl]
+    ld a, [hl]
+    ldh [hRLane], a
+    dec l
+    dec l
+    dec l
+    jr .placed
+.keepOut                        ; none: it waits where it cannot be seen
+    bit 7, b
+    ld bc, SCHED_FAR << 8
+    jr z, .waits
+    ld bc, (SCHED_BACK << 8) | $FF
+.waits
+    ld [hl], b
+    dec l
+    ld [hl], c
+    inc l
+.unseen
+    jp .aheadOfUs
+.placed
     call .aheadOfUs
     ld a, b
     cp 8
@@ -2429,6 +2667,7 @@ UpdateRivals:
     ld a, [hl]
     bit 7, a                    ; a remote car only moves when its own console says so
     jr nz, .knocked
+    and 3
     bit 7, d
     jr z, .knockLeft
     cp 3                        ; we are on its left: it goes right
@@ -2606,6 +2845,8 @@ DrawRivals:
     inc l
     ld a, [hl]
     ldh [hRLane], a
+    bit SCHED_BIT, a            ; (on its schedule: never seen)
+    jr nz, .hide
     srl b
     rr c
     srl b
@@ -4663,6 +4904,11 @@ InitRace:
     ldh [hLap], a
     ld a, NUM_RIVALS + 1
     ldh [hRank], a
+    xor a
+    ld [wRampCap], a
+    ld a, NUM_RIVALS            ; (the grid: everyone is on it)
+    ld [wRivLive], a
+    ld [wRivAhead], a
     call SetLevel
 
     ld de, RivalStart
@@ -5794,10 +6040,10 @@ RivalStart:                     ; the grid: everyone starts ahead of the player,
     RIVAL PLAYER_Z + 40, 8, 1, %11100100   ; grey, black trim
     RIVAL PLAYER_Z + 80, 11, 2, %00101100   ; black, white trim
     RIVAL PLAYER_Z + 120, 14, 0, %01101100  ; black, grey trim
-    RIVAL PLAYER_Z + 160, 17, 3, %01100000  ; white, grey trim
-    RIVAL PLAYER_Z + 200, 20, 1, %00100100  ; grey, white trim
-    RIVAL PLAYER_Z + 240, 23, 2, %11101000  ; dark, black trim: the two to beat
-    RIVAL PLAYER_Z + 280, 26, 0, %00101000  ; dark, white trim
+    RIVAL PLAYER_Z + 160, 17, 3 | LEAVING, %01100000  ; white, grey trim
+    RIVAL PLAYER_Z + 200, 20, 1 | LEAVING, %00100100  ; grey, white trim
+    RIVAL PLAYER_Z + 240, 23, 2 | LEAVING, %11101000  ; dark, black trim: the two to beat
+    RIVAL PLAYER_Z + 280, 26, 0 | LEAVING, %00101000  ; dark, white trim
 
 DmaCode:                        ; runs from HRAM: nothing else is readable during DMA
     ld a, HIGH(wOam)
@@ -8361,6 +8607,12 @@ wPalBank:   db                  ; bank of the track's palette tables
 wTight:     db                  ; the chunk we are in is a "special tight" corner
 wTurn:      ds 2                ; last frame's bend * speed (signed): how hard we were turning
 wAdvance:   ds 2                ; how far the car went along the course this frame (8.8)
+wRivLive:   db                  ; rivals being raced against (not on their schedule), last frame...
+wRivAhead:  db                  ; ...and those of them ahead of the player
+wRivLiveN:  db                  ; (this frame's count, as it is made)
+wRivAheadN: db
+wRamp:      ds 2                ; the start: the speed the player's car could have by now (8.8)...
+wRampCap:   db                  ; ...as a rival's pace (1/16 unit a frame); 255 once it is up to speed
 wShake:     db                  ; frames left of the jolt after a hit
 wSlide:     db                  ; frames left of the slide after landing from a ramp
 wRev:       db                  ; the engine note's rev above (or below) the speed's, signed

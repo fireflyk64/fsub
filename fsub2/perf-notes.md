@@ -304,6 +304,23 @@ guesses a whole step ahead (PickMoment). The road is still bit-exact against ren
   Rescaling every rate and timer in Drive for that is not worth it.
 - So 30 Hz driving is not a lever for draw distance. The rivals are (off: cap 6 where it is 4-5).
 
+## Round 7: three rivals raced at a time (fzero.asm UpdateRivals, SCHED)
+
+The user's idea: outside the start there are never more than three rivals worth seeing, so only
+three are raced against (at most two ahead of the player, one on its tail). The other four are
+on their schedule: moved every fourth frame, never drawn or hit, and held out of sight (ahead:
+no nearer than 2304 units; behind: 257 or more behind the camera) until a place opens. Passing
+one of the two ahead brings the next over the horizon. On the grid all seven show; the back
+three pull away on the player's own acceleration curve (wRampCap), the front four race off
+(LEAVE_PACE) and are on their schedule within about 5 seconds.
+
+- The weaving test driver used to sit in the pack with all 7 in sight on OLD PORT; now 3.
+- Per picture: ProjectOnRoad 3.5k -> 1.9k; UpdateRivals about the same (4k: three cars moved,
+  drawn and painted, and the loop over seven). About 2k saved in all.
+- Cap, 1500 pictures a track, before -> after: BLUE DEEP mostly 4 -> mostly 5; OLD PORT 4-5 ->
+  mostly 5, 6 more often; GOLD WIND and NEO CITY about the same. 0 late pictures in 20 runs.
+- What is left of the rivals is three cars' worth: with none at all the cap is 6.
+
 ## Dead ends: tried and dropped
 
 **Rendering:**
