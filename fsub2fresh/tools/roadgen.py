@@ -4,6 +4,8 @@ Changing this file regenerates the road data (minutes).  The run-time side is ro
 """
 import math
 
+import os
+
 import numpy as np
 
 from common import CAR_D, CAR_Z, D_END, D_TOP, H, XB_OFF, X9_OFF
@@ -218,9 +220,23 @@ def encode_chain(items):
     return bytes(out)
 
 
+PIC_MAX = int(os.environ.get("PIC_MAX", "999"))      # bytes a picture may take: what the game
+                                                    # pays per frame grows with every vertex
+TOLS = (0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0)
+
+
 def encode_picture(left, right):
-    """Chains for both edges.  Spans are stored half-open: left = first pixel, right = one past."""
-    return encode_chain(fit_chain(left)) + encode_chain(fit_chain(right))
+    """Chains for both edges.  Spans are stored half-open: left = first pixel, right = one past.
+    The few pictures that would need more than PIC_MAX bytes are fitted more loosely."""
+    global TOL
+    try:
+        for TOL in TOLS:
+            out = encode_chain(fit_chain(left)) + encode_chain(fit_chain(right))
+            if len(out) <= PIC_MAX:
+                break
+    finally:
+        TOL = TOLS[0]
+    return out
 
 
 def exact_bytes(course, s, theta, a_world):

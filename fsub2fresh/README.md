@@ -2,13 +2,16 @@
 
 A from-scratch rewrite of fsub2's road, following `FSUB2-DESIGN.md` and using the assets in
 `design/` (both in `../fsub2/` in this repository). Game Boy Color, double speed. So far: the road renderer, driving on NEO CITY's
-real course, the rail, the skyline, the city's stripes. Not yet: rivals, objects, HUD, menu,
-sound, the other three tracks, and the 30 Hz build for the original Game Boy.
+real course, the rail, the skyline, the city's stripes, the track's song. Not yet: rivals,
+objects, HUD, menu, the car's sounds, the owner's handling, the other three tracks, link play.
+The rest of fsub2 is being layered onto this road one part at a time, the frame's load
+measured after each (`tools/profmax.cjs`): see "The frame's budget" below.
 
 ## Build and run
 
     make                 # build/fsub2.gb  (needs rgbds 1.0, python3 with numpy + Pillow)
     make road            # only when tools/roadgen.py changes: regenerates the road data (minutes)
+    make PIC_MAX=40      # no road picture over 40 bytes of vertices: see the Makefile
 
 Controls: Left/Right steer, B accelerate, A or Down brake.
 
@@ -51,6 +54,8 @@ curvature times the change in `wS`. The rail is read off the picture itself, on 
 | `tools/ref.py` | check a run against the reference: spans and SCY/SCX of every line, bit for bit |
 | `tools/check_road.py` | accuracy of the reference against exact geometry on random car states |
 | `tools/pops.py`, `tools/prof.cjs`, `tools/shots.py` | twitch detector, profiler, screenshot sheets |
+| `tools/profmax.cjs` | per-frame profile: the average frame and the heaviest ones, by routine |
+| `src/hUGEDriver.asm`, `tools/uge.py` | the music driver and the song converter, as in `../fsub2` |
 
 ## Testing
 
@@ -68,3 +73,22 @@ leaning on the rail, random), 2,400 frames each:
 * 0 lines differ from the reference in 9,584 frames
 * against exact geometry, on random car states: 97.6% of visible edges within 1 px, 99.3%
   within 2 px
+
+## The frame's budget
+
+A frame is 35,112 cycles and every frame is a picture, so the heaviest frame is what counts.
+`node tools/profmax.cjs 1500 weave` (also `auto`, `wall`, `rand`):
+
+| Part | Average | Heaviest frames |
+|---|---|---|
+| Chain walk (`DrawChain`) | 10.7k | 16-17.8k |
+| Line interrupt | 5.9k | 6.3k |
+| `Finalize` (spans to SCY/SCX) | 4.0k | 4.4k |
+| `RenderRoad` set-up, multiplies, stripes | 3.2k | 3.5k |
+| Driving, keys | 0.9k | 1.0k |
+| Music | 0.45k | 1.5k |
+| **Busy** | **25.3k** | **32.5k** |
+
+The chain walk is about 1.7k + 240 cycles per stored byte of the picture (two bytes a vertex);
+everything else is flat. `PIC_MAX=40` caps the pictures (see the Makefile): the heaviest frame
+then ends on line 123 of 154, not 144.

@@ -28,7 +28,8 @@ DEF BANK_GFX    EQU 2
 DEF BANK_DIR    EQU 3
 DEF BANK_FWD    EQU 4
 DEF BANK_PALN   EQU 5
-DEF BANK_ROAD   EQU 6
+DEF BANK_SONG   EQU 6                       ; four songs, a bank each
+DEF BANK_ROAD   EQU 10
 
 DEF LCDC_SKY    EQU LCDCF_ON | LCDCF_WIN9C00 | LCDCF_WINON | LCDCF_OBJ16 | LCDCF_OBJON | LCDCF_BGON | LCDCF_BG9C00
 DEF LCDC_GROUND EQU LCDCF_ON | LCDCF_WIN9C00 | LCDCF_WINON | LCDCF_OBJ16 | LCDCF_OBJON | LCDCF_BGON
@@ -298,6 +299,22 @@ Start:
     dec b
     jr nz, .spR
 
+    ; --- sound: the track's song
+    ld de, note_table_rom                   ; the driver plays from a RAM copy of its note table
+    ld hl, wNoteTable
+    ld bc, 144
+    call Copy
+    ld a, $80
+    ldh [rAUDENA], a
+    ld a, $FF
+    ldh [rAUDTERM], a
+    ld a, $77
+    ldh [rAUDVOL], a
+    ld a, BANK_SONG
+    BANK_A
+    ld hl, race_song
+    call hUGE_init
+
     ld a, BANK_TAB                          ; the bank the main loop expects between frames
     BANK_A
     ld a, FIRST_LINE - 1
@@ -335,6 +352,12 @@ MainLoop:
     call RenderRoad
     call Finalize
     call BuildPal
+
+    ld a, BANK_SONG
+    BANK_A
+    call hUGE_dosound
+    ld a, BANK_TAB
+    BANK_A
 
     ld a, [wSky + 1]
     ldh [hSkyNext], a
@@ -2154,6 +2177,7 @@ wThetaOld: ds 2
 wBend:     ds 2
 wCurve:    ds 1
 wARender:  ds 2                             ; wA of the picture last drawn
+wNoteTable:: ds 144
 wStack:    ds 128
 wStackTop:
 

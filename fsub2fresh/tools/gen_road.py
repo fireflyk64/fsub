@@ -34,10 +34,10 @@ def _one(si):
 
 
 def pictures(t):
-    cache = os.path.join(BUILD, f"road{t}.pkl")
+    cache = os.path.join(BUILD, f"road{t}_{roadgen.PIC_MAX}.pkl")
     here = os.path.dirname(os.path.abspath(__file__))
     stamp = hashlib.sha1(b"".join(open(os.path.join(here, n), "rb").read()
-                                  for n in ("roadgen.py", "common.py"))).hexdigest()
+                                  for n in ("roadgen.py", "common.py"))).hexdigest() + f"/{roadgen.PIC_MAX}"
     if os.path.exists(cache):
         with open(cache, "rb") as f:
             old_stamp, pics = pickle.load(f)

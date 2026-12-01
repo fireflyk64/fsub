@@ -4,20 +4,52 @@ RGBASM  ?= rgbasm
 RGBLINK ?= rgblink
 RGBFIX  ?= rgbfix
 PY      ?= python3
+DESIGN  ?= ../fsub2/design
+BANK_race = 6
+BANK_ocean = 7
+BANK_wind = 8
+BANK_port = 9
+
+# Options (changing one rebuilds what it touches):
+#   PIC_MAX=40   no road picture stored with more than 40 bytes of vertices (the few that want
+#                more are fitted more loosely).  The heaviest frames get about 5,000 cycles
+#                lighter; edges are within 1 px of true 95.3% of the time, not 97.6%.
+PIC_MAX ?= 999
+export PIC_MAX
 
 all: build/fsub2.gb
 
-build/road0.bin: tools/gen_road.py tools/roadgen.py tools/common.py
+build/options: FORCE
+	@mkdir -p build
+	@echo "PIC_MAX=$(PIC_MAX)" | cmp -s - $@ || echo "PIC_MAX=$(PIC_MAX)" > $@
+FORCE:
+
+build/road0.bin: tools/gen_road.py tools/roadgen.py tools/common.py build/options
 	$(PY) tools/gen_road.py 0
 
 build/data.inc: tools/gen_data.py tools/road.py tools/common.py
 	$(PY) tools/gen_data.py
 
-build/fsub2.gb: src/main.asm build/data.inc build/road0.bin
-	$(RGBASM) -I ../include -o build/main.o src/main.asm
-	$(RGBLINK) -o build/fsub2.gb -n build/fsub2.sym -m build/fsub2.map build/main.o
+SONGS = race ocean wind port
+OBJS = build/main.o build/hUGEDriver.o $(SONGS:%=build/%.o)
+
+build/main.o: src/main.asm build/data.inc build/road0.bin
+	$(RGBASM) -I . -I include -o $@ src/main.asm
+
+build/hUGEDriver.o: src/hUGEDriver.asm
+	$(RGBASM) -I . -I include -o $@ $<
+
+# the songs are hUGETracker files (the design's sound/); this is the tracker's own asm export
+build/%.asm: $(DESIGN)/sound/%.uge tools/uge.py
+	$(PY) tools/uge.py $< $@ --name $*_song --bank $(BANK_$*)
+build/%.o: build/%.asm
+	$(RGBASM) -I . -I include -o $@ $<
+.PRECIOUS: build/%.asm
+
+build/fsub2.gb: $(OBJS)
+	$(RGBLINK) -o build/fsub2.gb -n build/fsub2.sym -m build/fsub2.map $(OBJS)
 	$(RGBFIX) -v -C -m MBC5 -p 0xFF -t FSUB2 build/fsub2.gb
 
 road: build/road0.bin
 
-.PHONY: all road
+.PHONY: all road FORCE
