@@ -123,6 +123,7 @@ wRKeep:  ds 5       ; (RoadUnit: wRUnit, wRSub, wRMode, wRStage, wRQ as they wer
 wRResume: db        ; a quick walk was stopped part way: on from wRResLine, x wRResX
 wRResLine: db
 wRResX:  ds 2
+wRResXH: db         ; (the slow walk's x has a third byte)
 ; The course near the car, for placing sprites (ProjectOnRoad): a sample at every step of the
 ; walk (where it is along the road from the car, in camera space, the heading on to the next),
 ; for the picture being made and for the one on screen.
@@ -836,8 +837,12 @@ TimeLines:
     jr .left
 .late
     ld a, d
-    cp 60
-    jr c, .none                 ; (round through VBlank into the next frame)
+    cp 144
+    jr nc, .lateIn
+    ldh a, [hVBlank]            ; (round through VBlank into the next frame: none)
+    or a
+    jr nz, .none
+.lateIn
     ld a, R_LATE - 3
 .left
     sub d
@@ -867,9 +872,9 @@ TimeLines:
     xor a
     ret
 
-; carry if what would take b lines from now would not end by the deadline: R_DEADLINE, or
-; after the frame is handed over (RenderLate) R_LATE.  Not in VBlank before the frame's work
-; (its start), but past VBlank into the next frame after it.
+; carry if what would take b lines from now would not end by the deadline: wRDeadline, or
+; after the frame's work (RenderLate) R_LATE.  Not in VBlank before the frame's work (its
+; start); after it, hVBlank tells the frame's own lines from the next frame's.
 DeadlineIn:
     ld a, [wRLate]
     or a
@@ -889,8 +894,15 @@ DeadlineIn:
     ret
 .late
     ldh a, [rLY]
-    cp 60
-    ret c
+    cp 144
+    jr nc, .lateIn
+    ld c, a
+    ldh a, [hVBlank]            ; (round through VBlank into the next frame: no time.  A frame
+    or a                        ; whose work ended early has all the lines to R_LATE)
+    scf
+    ret nz
+    ld a, c
+.lateIn
     add b
     cp R_LATE + 1
     ccf
@@ -2242,6 +2254,8 @@ LeanEdge:
     ld a, R_BOTTOM
 .lastOk
     ld [wELast], a
+    cp R_TOP
+    ret c                       ; (all of it above the ground: no line takes it)
     ld b, a
     ld a, e                     ; first: ceil(y0)
     add $FF
@@ -2696,6 +2710,8 @@ WalkScreen:
     ld a, R_BOTTOM
 .lastOk
     ld [wELast], a
+    cp R_TOP
+    ret c                       ; (all of it above the ground: no line takes it)
     ld b, a
     ld a, [wEFirst]
     cp b
@@ -2948,24 +2964,8 @@ WalkScreen:
     ld d, a
     ret
 .slow
-    ; far off the screen: 16.8 x, a 24-bit slope, a line at a time (all of it before the
-    ; deadline: 3/4 of a line each, as a quad's visits take)
-    ld a, [wEFirst]
-    ld c, a
-    ld a, [wELast]
-    sub c
-    srl a
-    ld c, a
-    srl a
-    add c                       ; (3/4)
-    add 4
-    ld b, a
-    call DeadlineIn
-    jr nc, .slowFits
-    ld a, 1
-    ld [wRAbort], a
-    ret
-.slowFits
+    ; far off the screen: 16.8 x, a 24-bit slope, a line at a time (RamSlowQ, RamSlowS), as far
+    ; as there is time for
     ld bc, 13 * 256             ; slope = 2^(log |dx| - log dy + 13): 16.8 pixels a line
     call SlopeExp
     ld a, e
@@ -3028,34 +3028,11 @@ WalkScreen:
     ld a, [wEX + 2]
     adc c
     ld [wEX + 2], a
-    ; and down the lines (those above the ground only step: the vanishing edges start at 39)
     ld a, [wEFirst]
     ld c, a
-.line
-    ld a, c
-    cp R_TOP
-    jr c, .step
-    ld a, [wEX + 2]             ; x's pixel: 0 if negative, 160 if past 160
-    or a
-    jr z, .inRange
-    rla
-    ld a, 0
-    jr c, .code
-    ld a, 160
-    jr .code
-.inRange
-    ld a, [wEX + 1]
-    cp 161
-    jr c, .code
-    ld a, 160
-.code
-    ld e, a
-    call Visit
-.step
-    ld a, [wELast]
-    cp c
-    ret z
-    inc c
+.above                          ; (lines above the ground only step: the vanishing edges
+    cp R_TOP                    ; start at 39)
+    jr nc, .ground
     ld hl, wEX                  ; x += slope
     ld a, [wESlope]
     add [hl]
@@ -3066,7 +3043,131 @@ WalkScreen:
     ld a, [wESlope + 2]
     adc [hl]
     ld [hl], a
-    jr .line
+    inc c
+    ld a, c
+    jr .above
+.ground
+    ld a, [wRResume]            ; put off part way last time: on from there
+    or a
+    jr z, .slowFresh
+    xor a
+    ld [wRResume], a
+    ld a, [wRResX]
+    ld [wEX], a
+    ld a, [wRResX + 1]
+    ld [wEX + 1], a
+    ld a, [wRResXH]
+    ld [wEX + 2], a
+    ld a, [wRResLine]
+    ld c, a
+.slowFresh
+    ld a, [wELast]
+    inc a
+    sub c
+    ret z
+    ret c
+    ld e, a                     ; e = lines to go
+    call TimeLines              ; a = lines there is time for (at a quad's rate: a side's
+    ld b, a                     ; lines are not so quick here)
+    ld a, [wRMode]
+    or a
+    ld a, b
+    jr z, .slowTime
+    srl a
+.slowTime
+    cp e
+    jr nc, .slowAll
+    cp 4
+    jr nc, .slowPart
+    ld a, 1                     ; (hardly any: put off, from here)
+    ld [wRAbort], a
+    ld hl, wEX
+    ld a, [hl+]
+    ld b, [hl]
+    inc hl
+    ld d, [hl]
+    ld h, b
+    ld l, a
+    jr .slowStopped
+.slowPart
+    ld e, a
+    ld a, 1
+    ld [wRAbort], a
+.slowAll
+    ld a, c
+    add e
+    ld b, a                     ; b = the line to stop at
+    ld a, [wRMode]
+    or a
+    jr nz, .slowSide
+    ld a, b
+    ld [RamSlowQ.last + 1], a
+    ld hl, wESlope
+    ld a, [hl+]
+    ld [RamSlowQ.s0 + 1], a
+    ld a, [hl+]
+    ld [RamSlowQ.s1 + 1], a
+    ld a, [hl]
+    ld [RamSlowQ.s2 + 1], a
+    ld a, [wRQ]
+    ld [RamSlowQ.q1 + 1], a
+    ld [RamSlowQ.q2 + 1], a
+    ld [RamSlowQ.q3 + 1], a
+    dec a
+    ld [RamSlowQ.q0 + 1], a
+    ld hl, wEX
+    ld a, [hl+]
+    ld b, [hl]
+    inc hl
+    ld d, [hl]
+    ld h, b
+    ld l, a
+    call RamSlowQ
+    jr .slowWalked
+.slowSide
+    dec a
+    ld a, b
+    ld [RamSlowS.last + 1], a
+    ld a, SPAN_L
+    ld b, $38                   ; (left: jr c, the leftmost stays; right: jr nc)
+    jr z, .slowLeft
+    inc a
+    ld b, $30
+.slowLeft
+    ld [RamSlowS.page + 1], a
+    ld a, b
+    ld [RamSlowS.keep], a
+    ld hl, wESlope
+    ld a, [hl+]
+    ld [RamSlowS.s0 + 1], a
+    ld a, [hl+]
+    ld [RamSlowS.s1 + 1], a
+    ld a, [hl]
+    ld [RamSlowS.s2 + 1], a
+    ld hl, wEX
+    ld a, [hl+]
+    ld b, [hl]
+    inc hl
+    ld d, [hl]
+    ld h, b
+    ld l, a
+    call RamSlowS
+.slowWalked
+    ld a, [wRAbort]             ; stopped part way: where, for next time
+    or a
+    ret z
+.slowStopped
+    ld a, l
+    ld [wRResX], a
+    ld a, h
+    ld [wRResX + 1], a
+    ld a, d
+    ld [wRResXH], a
+    ld a, c
+    ld [wRResLine], a
+    ld a, 1
+    ld [wRResume], a
+    ret
 
 ; hl = v (1..65535) -> hl = log2 v, 256 a doubling (RLog: 8 bits of fraction)
 Log2:
@@ -3392,6 +3493,125 @@ RamWriteFast:
 .last
     cp 0
     jr nz, .pair
+    ret
+; The slow walks (an edge with an end far off the screen): d:h:l = x (16.8), c = the first
+; line; the slope, the last line, the quad or the side are in their instructions (WalkScreen).
+; Each line: x's pixel (0 if it is off to the left, 160 off to the right), then as Visit.
+RamSlowQ:                       ; quads and tags
+.line
+    ld a, d
+    or a
+    jr z, .inRange
+    rla
+    ld a, 0
+    jr c, .code
+    ld a, 160
+    jr .code
+.inRange
+    ld a, h
+    cp 161
+    jr c, .code
+    ld a, 160
+.code
+    ld e, a
+    ld b, SPAN_T
+    ld a, [bc]
+.q1
+    cp 0
+    jr z, .widen
+.q0
+    cp 0
+    jr z, .widen
+    or a
+    jr nz, .next
+.q2
+    ld a, 0
+    ld [bc], a
+    dec b
+    ld a, e
+    ld [bc], a
+    dec b
+    ld [bc], a
+    jr .next
+.widen
+.q3
+    ld a, 0
+    ld [bc], a
+    dec b                       ; R
+    ld a, [bc]
+    cp e
+    jr nc, .rKept
+    ld a, e
+    ld [bc], a
+.rKept
+    dec b                       ; L
+    ld a, [bc]
+    cp e
+    jr c, .next
+    ld a, e
+    ld [bc], a
+.next
+    ld a, l
+.s0
+    add 0
+    ld l, a
+    ld a, h
+.s1
+    adc 0
+    ld h, a
+    ld a, d
+.s2
+    adc 0
+    ld d, a
+    inc c
+    ld a, c
+.last
+    cp 0
+    jr nz, .line
+    ret
+RamSlowS:                       ; one side of a road that only runs away: the outermost x
+.line
+    ld a, d
+    or a
+    jr z, .inRange
+    rla
+    ld a, 0
+    jr c, .code
+    ld a, 160
+    jr .code
+.inRange
+    ld a, h
+    cp 161
+    jr c, .code
+    ld a, 160
+.code
+    ld e, a
+.page
+    ld b, SPAN_L
+    ld a, [bc]
+    cp e
+.keep
+    jr c, .next
+    ld a, e
+    ld [bc], a
+.next
+    ld a, l
+.s0
+    add 0
+    ld l, a
+    ld a, h
+.s1
+    adc 0
+    ld h, a
+    ld a, d
+.s2
+    adc 0
+    ld d, a
+    inc c
+    ld a, c
+.last
+    cp 0
+    jr nz, .line
     ret
 ENDL
 RamFastRomEnd:
