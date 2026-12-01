@@ -1065,6 +1065,10 @@ LoadCourseMap:
     ld hl, _VRAM8000 + MAP_TILE * 16
     ld bc, 40 * 16
     call Copy
+    ld de, ArrowTiles           ; (the player's arrow on it: MapArrow)
+    ld hl, _VRAM8000 + ARROW_TILE * 16
+    ld bc, ArrowTiles.end - ArrowTiles
+    call Copy
     ld hl, _SCRN1
     ld de, SkyRowAttrs
     ld c, SKY_END / 8
@@ -7659,7 +7663,12 @@ UpdateMap:
     ld e, a
     pop hl
     ld [hl], a                  ; (wMapAt)
-    jr StageMapPixel
+    ld a, c
+    cp 3
+    jr nz, StageMapPixel
+    ld a, BANK(CourseMaps)      ; you: not a dot but an arrow, a sprite over the map, pointing
+    ld [rROMB0], a              ; the way you are going round it
+    jp MapArrow
 .putBack
     ld a, [wMapBeforeOn]
     or a
@@ -7713,6 +7722,141 @@ StageMapPixel:
 SECTION "course maps", ROMX, ALIGN[8]
 CourseMaps:                     ; gen_minimap.py: per track 6 pages
     INCBIN "build/minimap.bin"
+
+; The player on the course map: an arrow (a sprite, so that it stands out from the rivals' dots
+; and shows which way round you are going).  e = the lap's step it is at.  Where that is on the
+; screen comes from the dot tables (the pixel's place in the map's tiles); which way it points,
+; from where it was last.  Tiles ARROW_TILE.. of VRAM bank 1 (LoadCourseMap), in the last sprite
+; but one.
+DEF ARROW_TILE EQU 124          ; (bank 1: after the far city's 32)
+DEF ARROW_OAM  EQU 38 * 4
+    ASSERT BAND_TILE + 32 <= ARROW_TILE
+MapArrow:
+    ld a, [wMapPage]
+    ld d, a
+    ld a, [de]
+    ld l, a
+    inc d
+    ld a, [de]
+    ld h, a                     ; hl = the pixel's byte in VRAM
+    inc d
+    ld a, [de]
+    ld b, a                     ; b = its bit
+    ld a, l                     ; the line within its tile
+    and 15
+    rrca
+    ld c, a
+    ld a, l                     ; the tile: (hl - $8000) / 16 - MAP_TILE, 20 to a row
+    swap a
+    and $0F
+    ld l, a
+    ld a, h
+    swap a
+    and $F0
+    or l
+    sub MAP_TILE
+    cp 20
+    jr c, .row
+    sub 20
+    ld l, a
+    ld a, c
+    add 8
+    ld c, a
+    ld a, l
+.row
+    add a
+    add a
+    add a
+    ld l, a
+    ld a, b
+.bit
+    add a
+    jr c, .found
+    inc l
+    jr .bit
+.found                          ; l = x, c = y on the screen
+    ld a, [wArrowX]
+    ld h, a
+    ld a, [wArrowY]
+    ld b, a
+    ld a, l
+    ld [wArrowX], a
+    ld a, c
+    ld [wArrowY], a
+    ld a, l                     ; which way: across if it moved across, else up or down, else
+    sub h                       ; as it was
+    jr z, .upDown
+    ld a, 0                     ; right
+    jr nc, .dir
+    inc a                       ; left
+    jr .dir
+.upDown
+    ld a, c
+    sub b
+    ld a, [wArrowDir]
+    jr z, .dir
+    ld a, 2                     ; down
+    jr nc, .dir
+    inc a                       ; up
+.dir
+    ld [wArrowDir], a
+    add a
+    add LOW(.looks)
+    ld e, a
+    adc HIGH(.looks)
+    sub e
+    ld d, a
+    ld a, [de]                  ; (how far up its picture starts: 3, or 11 turned upside down)
+    ld b, a
+    inc de
+    ld a, [de]
+    ld h, a                     ; its flips
+    ld a, [wArrowDir]
+    and 2
+    add ARROW_TILE
+    ld e, a                     ; its tile: the one pointing right, or the one pointing up
+    ld a, c
+    add 16
+    sub b
+    ld d, a
+    ld a, l
+    add 8 - 3
+    ld l, a
+    ld a, d
+    ld [wOam + ARROW_OAM], a
+    ld a, l
+    ld [wOam + ARROW_OAM + 1], a
+    ld a, e
+    ld [wOam + ARROW_OAM + 2], a
+    ld a, h
+    ld [wOam + ARROW_OAM + 3], a
+    ret
+.looks                          ; right, left, down, up: rows above its middle, attributes
+    db 3, OAMF_BANK1
+    db 3, OAMF_BANK1 | OAMF_XFLIP
+    db 11, OAMF_BANK1 | OAMF_YFLIP
+    db 3, OAMF_BANK1
+ArrowTiles:                     ; pointing right, a blank (the 8x16 sprite's lower half),
+                                ; pointing up, a blank.  1 white, 3 black.
+    dw `03300000
+    dw `03130000
+    dw `03113000
+    dw `03111300
+    dw `03113000
+    dw `03130000
+    dw `03300000
+    dw `00000000
+    ds 16, 0
+    dw `00030000
+    dw `00313000
+    dw `03111300
+    dw `31111130
+    dw `33333330
+    dw `00000000
+    dw `00000000
+    dw `00000000
+    ds 16, 0
+.end
 
 SECTION "sky bands", ROMX, ALIGN[8]
 SkyBands:                       ; the far city's row of tiles, per skyline (512 bytes each)
@@ -8099,6 +8243,9 @@ wMapOn:     ds 8                ; ...and whether it is drawn
 wMapBefore: db                  ; the dot the car being done had before
 wMapBeforeOn: db
 wMapStep:   db                  ; 0..15: the car (/ 2) and which of its two frames
+wArrowX:    db                  ; the player's arrow on the map: where it is, and which way it
+wArrowY:    db                  ; points (0 right, 1 left, 2 down, 3 up)
+wArrowDir:  db
 wMapPage:   db                  ; the track's tables in CourseMaps
 wMapJob:    ds 5                ; for VBlank: address (high 0: none), the bit clear, the
                                 ; colour's low and high bit planes

@@ -221,6 +221,30 @@ Three drivers x four tracks, 1500 frames each (late pictures), and the cut walks
 Also fixed for every build: the energy bar's low blink only happened when something else on the
 bar changed, so it could stay dark.
 
+## Round 4: the far road no longer comes and goes
+
+Found by capturing 1200 consecutive frames a track (bshot.js) and looking for pictures unlike
+both neighbours while those are like each other (scratch pops.py; worth keeping as a tool).
+The worst were all the far road flipping between "sweeps on round the corner" and "ends in a
+flat stub": each picture drew as far as its own time allowed (about a quarter of pictures cut),
+and a cut walk turned past the vanishing limit just ended.
+
+- **wRCap**: how many vertices a walk may have is a steady number. Short of time under the
+  cap, the picture stops there and the cap comes down one; at the cap with time for two more,
+  wRRiseNeed pictures running (12; doubled, up to 8 times, when a rise does not hold), it goes
+  up one. In render_ref.py a fixed cap gives no one-picture pops at all (2 in 28,000).
+- **RunOn**: a walk that stops short of the distance with no vanishing point to run on to gets
+  one vertex more, 512 units straight on, always drawn as a quad (as part of the run-away
+  prefix a road running across the screen is not filled). render_ref.py has it; rtest.py takes
+  the walked count as wRNV - wRRunOn.
+- R_MINV 4 (a road cut that near now runs on, so it is safe), R_V_FIXED 78.
+- Worst one-picture pop, pixels of the ground changed beyond its neighbours' difference:
+  NEO CITY 3517 -> 1754, BLUE DEEP 2458 -> 1313, OLD PORT 3424 -> 1356. Late pictures: 0 in
+  20 runs (BORDER=1 VANISH=87).
+- ROM0 and bank 11 are full: UpdateHud's body is in CGB_BANK, PickMoment in ROM0.
+- The player on the course map is an arrow (a sprite, OAM 38, tiles 124.. of VRAM bank 1)
+  pointing the way it last moved; the rivals stay dots.
+
 ## Dead ends: tried and dropped
 
 **Rendering:**
