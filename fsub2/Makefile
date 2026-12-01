@@ -87,3 +87,8 @@ clean:
 	rm -rf build fzero.gb fzero.sym
 
 .PHONY: clean FORCE
+
+# design/: the art, data, sound and captures a from-scratch rewrite works from (FSUB2-DESIGN.md)
+design: FORCE
+	$(MAKE) BORDER=2 VANISH=87 fzero.gb
+	python3 tools/export_design.py

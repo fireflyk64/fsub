@@ -304,6 +304,21 @@ guesses a whole step ahead (PickMoment). The road is still bit-exact against ren
   Rescaling every rate and timer in Drive for that is not worth it.
 - So 30 Hz driving is not a lever for draw distance. The rivals are (off: cap 6 where it is 4-5).
 
+## Round 7: three rivals raced at a time (branch `fsub2-three-rivals`, not on master)
+
+The owner's idea: outside the start there are never more than three rivals worth seeing, so
+only three are raced against (at most two ahead, one on the tail); the other four are moved
+every fourth frame, never drawn or hit, and held out of sight until a place opens. On the grid
+the back three pull away on the player's own acceleration curve and the front four race off.
+
+- Built and working: after the start never more than 3 in sight on any track; 0 late pictures
+  in 20 runs.
+- It saved about 2k cycles a picture (ProjectOnRoad 3.5k -> 1.9k; UpdateRivals stayed about 4k:
+  three cars moved, drawn and painted, and the loop over seven). Cap: BLUE DEEP mostly 4 ->
+  mostly 5, OLD PORT a little higher, the other two the same.
+- The owner went back to seven rivals on master and asked for a new strategy
+  (FSUB2-DESIGN.md is the knowledge dump for it).
+
 ## Dead ends: tried and dropped
 
 **Rendering:**

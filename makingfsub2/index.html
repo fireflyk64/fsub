@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>F-Sub 2: real corners on a Game Boy Color (draft)</title>
+<meta name="description" content="How F-Sub 2 shows true 90-degree corners on a Game Boy Color by rewriting SCX, SCY and the palette on every scanline, what it costs, and where the method runs out.">
+<meta name="robots" content="noindex">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #fbfaf7;
+    --text: #1d1f22;
+    --muted: #5b6370;
+    --rule: #e4e1da;
+    --card: #f2f0ea;
+    --code-bg: #f2f0ea;
+    --link: #2e6b1f;
+    --reuse: #3f7d22;
+    --reuse-bg: #eef4e6;
+    /* the diagram colors (the SVGs use these names) */
+    --cds-text-primary: #1d1f22;
+    --cds-text-secondary: #5b6370;
+    --cds-chart-axis: #8a8f98;
+    --cds-chart-grid: #e4e1da;
+    --cds-chart-muted: #9aa0a8;
+    --cds-chart-categorical-1: #2f6fd6;
+    --cds-chart-reference-tint: rgba(120, 120, 120, 0.12);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #131518;
+      --text: #e6e8ec;
+      --muted: #9aa3ad;
+      --rule: #2a2e35;
+      --card: #1b1e23;
+      --code-bg: #1b1e23;
+      --link: #9fd66e;
+      --reuse: #9fd66e;
+      --reuse-bg: #1c2418;
+      --cds-text-primary: #e6e8ec;
+      --cds-text-secondary: #9aa3ad;
+      --cds-chart-axis: #6f7782;
+      --cds-chart-grid: #2c3138;
+      --cds-chart-muted: #6f7782;
+      --cds-chart-categorical-1: #5b9cff;
+      --cds-chart-reference-tint: rgba(255, 255, 255, 0.07);
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 17px/1.65 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  main { max-width: 680px; margin: 0 auto; padding: 0 16px 64px; }
+  a { color: var(--link); text-underline-offset: 2px; }
+  header.post { padding: 40px 0 8px; }
+  .kicker { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0 0 12px; }
+  h1 { font-size: clamp(30px, 6vw, 44px); line-height: 1.1; margin: 0 0 16px; letter-spacing: -.01em; }
+  .dek { font-size: 20px; line-height: 1.5; margin: 0 0 16px; }
+  .byline { color: var(--muted); font-size: 15px; margin: 0; }
+  .links { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 12px 0 0; font-size: 15px; }
+  /* the related-article plug: kept small and above the hero, so it is seen with the first picture */
+  a.related {
+    display: flex; gap: 14px; align-items: center; margin: 20px 0 0; padding: 10px 14px 10px 10px;
+    border: 1px solid var(--rule); border-radius: 10px; background: var(--card);
+    color: var(--text); text-decoration: none; transition: border-color .15s ease;
+  }
+  a.related:hover, a.related:focus-visible { border-color: var(--link); }
+  a.related img { flex: none; width: 128px; height: 80px; border-radius: 6px; object-fit: cover; }
+  .related-kicker { display: block; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .related-title { display: block; font-weight: 600; line-height: 1.3; margin: 2px 0; }
+  a.related:hover .related-title { color: var(--link); }
+  .related-dek { display: block; font-size: 14px; line-height: 1.4; color: var(--muted); }
+  @media (max-width: 480px) { a.related img { width: 96px; height: 60px; } .related-dek { display: none; } }
+  h2 { font-size: 26px; line-height: 1.25; margin: 56px 0 16px; letter-spacing: -.005em; scroll-margin-top: 16px; }
+  ul, ol { padding-left: 1.25em; }
+  li { margin: .45em 0; }
+  li.reuse {
+    list-style: none; margin: 1em 0 0 -1.25em; padding: 12px 16px;
+    background: var(--reuse-bg); border-left: 4px solid var(--reuse); border-radius: 6px;
+  }
+  li.reuse strong { color: var(--reuse); }
+  code { font: .88em/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--code-bg); padding: .1em .3em; border-radius: 4px; }
+  pre { background: var(--code-bg); padding: 16px; border-radius: 8px; overflow-x: auto; font-size: 14px; line-height: 1.5; }
+  pre code { background: none; padding: 0; font-size: inherit; }
+  pre .c { color: var(--muted); }
+  figure { margin: 28px 0; }
+  figure img, figure video { display: block; width: 100%; height: auto; border-radius: 6px; }
+  figure.wide { width: min(1000px, calc(100vw - 32px)); margin-left: 50%; transform: translateX(-50%); }
+  figure.splash { max-width: 650px; }
+  figure.pixel img { image-rendering: pixelated; width: min(480px, 100%); margin: 0 auto; }
+  figure.diagram { width: min(760px, calc(100vw - 32px)); margin-left: 50%; transform: translateX(-50%);
+    background: var(--card); border-radius: 10px; padding: 8px 4px; }
+  figure.diagram svg { display: block; width: 100%; height: auto; font-family: inherit; }
+  figcaption { color: var(--muted); font-size: 14px; line-height: 1.5; margin: 8px 2px 0; text-align: center; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; margin: 20px 0; display: block; overflow-x: auto; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-weight: 600; }
+  td code { white-space: nowrap; }
+  math[display="block"] { margin: 16px 0; font-size: 1.1em; overflow-x: auto; }
+  math .v { font-style: italic; }   /* (single-letter variables: plain italic, no math font needed) */
+  .math-note { color: var(--muted); font-size: 15px; text-align: center; margin-top: -8px; }
+  nav.toc { border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); margin: 32px 0 0; padding: 12px 0; font-size: 15px; }
+  nav.toc ol { columns: 2 260px; margin: 8px 0 0; }
+  nav.toc li { margin: .2em 0; break-inside: avoid; }
+  nav.toc summary { cursor: pointer; font-weight: 600; }
+  footer { border-top: 1px solid var(--rule); margin-top: 64px; padding-top: 16px; color: var(--muted); font-size: 14px; }
+  .map-key {
+    list-style: none;
+    padding: 0;
+  }
+
+  .map-key li {
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+    margin: 0.4em 0;
+  }
+
+  .map-key .number {
+    display: inline-grid;
+    place-items: center;
+    flex: 0 0 1.6em;
+    height: 1.6em;
+    border: 1px solid #777;
+    border-radius: 4px;
+    font-weight: 700;
+    color: #111;
+  }
+
+  .map-key .value-0 { background: #1b2a41; color: #fff; }
+  .map-key .value-1 { background: #8d99ae; }
+  .map-key .value-2 { background: #2ec4b6; }
+  .map-key .value-3 { background: #ff9f1c; }
+</style>
+</head>
+<body>
+<main>
+<header class="post">
+  <!-- EDIT: this page is a draft kept apart from makingfsub for now. It is written plainly so
+       that it can also brief whoever redesigns fsub2 from scratch; the hook, the voice and the
+       ending are yours to write. The full technical dump is fsub2/FSUB2-DESIGN.md. -->
+  <p class="kicker">Game Boy Color · assembly · raster tricks</p>
+  <h1>F-Sub 2: real corners on a Game Boy Color</h1>
+  <p class="dek">F-Sub faked its bends by sliding a fixed picture sideways. F-Sub 2 gives the track a true shape and the car a heading, and shows a 90-degree corner as a road running off across the screen, still without drawing a single pixel. This is how it works, what it costs, and where it runs out.</p>
+  <p class="byline">Draft · November 2026</p>
+  <p class="links"><a href="https://fireflyk64.github.io/fsub2/">Play the current build</a><a href="https://fireflyk64.github.io/fsub/">Play F-Sub, for comparison</a></p>
+</header>
+
+<figure class="wide">
+  <img src="img/bend.png" width="480" height="432" alt="F-Sub 2 on Neo City: the road sweeps left across the screen, with a row of chevrons on the bend">
+  <figcaption>Neo City, entering a left-hander. The road's edges are where the real course is; nothing in video memory was redrawn to show it.</figcaption>
+</figure>
+
+<nav class="toc" aria-label="Contents">
+  <details open>
+    <summary>Contents</summary>
+    <ol>
+      <li><a href="#why">Why a sequel</a></li>
+      <li><a href="#scy">One more register: SCY</a></li>
+      <li><a href="#geometry">A real course, walked every picture</a></li>
+      <li><a href="#budget">70,000 cycles</a></li>
+      <li><a href="#thirty">Thirty pictures a second, evenly</a></li>
+      <li><a href="#far">The far end of the road</a></li>
+      <li><a href="#layout">The screen layout</a></li>
+      <li><a href="#rivals">Rivals</a></li>
+      <li><a href="#deadends">What did not work</a></li>
+      <li><a href="#limits">Where it runs out</a></li>
+      <li><a href="#next">What a redesign should keep</a></li>
+    </ol>
+  </details>
+</nav>
+
+<section id="why">
+<h2>Why a sequel</h2>
+<p>F-Sub draws a bend by sliding each scanline of one fixed road picture sideways by a different amount. It is cheap enough to run at 60 frames a second on a 1989 Game Boy, but the bend is only a lean: the road never leaves the screen, the car never turns, and a hairpin looks like a gentle curve taken for a long time.</p>
+<figure>
+  <img src="img/fsub-scx.png" alt="F-Sub's bends: the same road picture with its lines slid left or right">
+  <figcaption>F-Sub: bends are a per-line sideways slide (SCX) of one picture.</figcaption>
+</figure>
+<p>F-Sub 2 started from a simple wish: corners at their true angle. The course has a shape in two dimensions, the car has a facing, the d-pad turns the car and not the road, and if you do not steer you meet the outside rail. It is for the Game Boy Color only, running at double speed, because the method needs every cycle that machine has.</p>
+<!-- EDIT: the moment that started it: seeing another GBC racer with real 90-degree turns. -->
+</section>
+
+<section id="scy">
+<h2>One more register: SCY</h2>
+<p>The ground is still one static picture: a road and a city in perspective, 256 pixels wide, the road narrow at the top row and wide at the bottom.</p>
+<figure class="wide">
+  <img src="img/ground.png" width="768" height="312" alt="The ground picture: a road in perspective between stripes of city, one row for every ground line">
+  <figcaption>The whole ground, as stored (colour numbers shown as greys). Every row holds a road of a different width.</figcaption>
+</figure>
+<p>F-Sub rewrote two things on every scanline: the palette, which makes the city flow toward you, and SCX, which slides the line sideways. F-Sub 2 rewrites a third, SCY, the vertical scroll. With SCY set per line, a screen line no longer has to show "its" row of the picture: it can show any row.</p>
+<p>That turns the picture into a lookup table of roads. If the real road is 40 pixels wide where it crosses a screen line, that line shows the row whose road is 40 pixels wide, slid to where the road is. A road seen at an angle is wide on one line and much narrower two lines up, and both come out of the same fixed picture.</p>
+<ul>
+  <li><strong>SCY</strong> chooses the row by the road's width on this line.</li>
+  <li><strong>SCX</strong> slides it to the road's position on this line.</li>
+  <li><strong>The palette</strong> still animates the stripes for speed and scenery.</li>
+</ul>
+<p>So the renderer's entire output is two numbers for each of 80 ground lines: where the road's left edge is and where its right edge is.</p>
+</section>
+
+<section id="geometry">
+<h2>A real course, walked every picture</h2>
+<p>A lap is 64 chunks of 256 units, each with a bend level. For every picture the game walks the course's centre line from just behind the car, in the camera's own coordinates, and puts down a vertex where a corner starts or ends and every 64 units through one. Each vertex has a left and a right edge point, projected to the screen. Between one vertex and the next the road is a four-sided shape whose edges are walked down the screen, leaving a left and a right x on each line they cross.</p>
+<p>Most of the time the road only runs away from the camera, and each side is one chain of edges that crosses every line once. A hairpin or a corner seen side on needs more care: pieces are drawn nearest first and a line keeps the first piece to reach it.</p>
+<p>The same arithmetic exists in Python, integer for integer. Every change to the assembly was checked against it, every picture, for 1500 frames on all four tracks. That reference is the single most useful tool the project has.</p>
+<figure class="wide">
+  <img src="img/course-maps.png" alt="The four course maps as drawn at the top of the screen">
+  <figcaption>The four courses as the map strip draws them: straights in eight directions, with the legs stretched just enough for the lap to close.</figcaption>
+</figure>
+</section>
+
+<section id="budget">
+<h2>70,000 cycles</h2>
+<p>At double speed a frame is 35,112 machine cycles. A road picture does not fit in one, so the game shows a new picture every two frames and has about 70,000 cycles for each.</p>
+<table>
+  <thead><tr><th>Part</th><th>Cycles per picture</th></tr></thead>
+  <tbody>
+    <tr><td>The line interrupt (80 ground lines, twice)</td><td>about 11,500</td></tr>
+    <tr><td>The road: walk, edges, final table look-ups</td><td>about 30,000</td></tr>
+    <tr><td>Seven rivals: moving, placing on the road, drawing</td><td>8,000 to 9,500</td></tr>
+    <tr><td>Road objects</td><td>about 2,000</td></tr>
+    <tr><td>Driving, twice</td><td>about 2,600</td></tr>
+    <tr><td>Stripes, sky, status bar, map, sound, link</td><td>about 10,000</td></tr>
+    <tr><td>Idle</td><td>3,000 to 4,000</td></tr>
+  </tbody>
+</table>
+<p>A road picture costs roughly 11,000 cycles plus 3,500 for each vertex, and counting everything that scales with it, a vertex is worth 5,000 to 6,000. A bend drawn all the way to the horizon wants nine vertices. There is time for four or five.</p>
+</section>
+
+<section id="thirty">
+<h2>Thirty pictures a second, evenly</h2>
+<p>The first builds drew as fast as they could: 60 on a straight, 20 in a corner. It felt worse than a steady 30. Getting to "every picture on screen for exactly two frames" took most of the work:</p>
+<ul>
+  <li><strong>The renderer is a resumable job.</strong> Each piece of work knows how many scanlines it takes and is not started unless it will finish before the frame's deadline.</li>
+  <li><strong>Hold frames.</strong> In the frame between two pictures nothing on the display is rebuilt, and the road gets the whole frame.</li>
+  <li><strong>One moment.</strong> The road, the ground's stripes, the sky and all seven rivals are drawn from the same instant. Before that, the stripes and rivals ran at 60 against a road at 30, and the game felt unpredictable.</li>
+  <li><strong>Every picture is of the car two frames before it appears</strong>, however long it took to draw.</li>
+  <li><strong>Late turn.</strong> As a picture goes up, its lines are slid by whatever the car has turned since. Steering shows about one frame after the button.</li>
+</ul>
+<p>Over 30,000 frames of deliberately rough driving the current build shows zero to two late pictures and never misses a frame.</p>
+</section>
+
+<section id="far">
+<h2>The far end of the road</h2>
+<p>With time for only four or five vertices, the road has to end somewhere short of the horizon in a bend, and what happens there was the game's worst glitch. Each picture used to draw as far as its own time allowed, so the far road flipped between "sweeps on round the corner" and "flat stub" on alternate pictures.</p>
+<ul>
+  <li><strong>A steady cap.</strong> The number of vertices is now a slowly changing value. It drops by one when a picture runs short and rises only after a dozen pictures in a row had time to spare.</li>
+  <li><strong>The far point.</strong> Where the walk stops early, one rough vertex is placed further along the real course, so the road bends the right way before it ends. Against a fully drawn road its edges are about five times closer than running straight on.</li>
+  <li><strong>No road with one side.</strong> A vertex with an edge point behind the camera cannot be the last one; a picture once came out with no road at all because of it.</li>
+</ul>
+</section>
+
+<section id="layout">
+<h2>The screen layout</h2>
+<figure class="wide">
+  <img src="img/grid.png" width="480" height="432" alt="The starting grid on Neo City: map strip, skyline, ground with seven rivals, status bar">
+  <figcaption>The grid on Neo City: course map, skyline and far city, 80 ground lines, a one-row status bar with the energy gauge at the right.</figcaption>
+</figure>
+<p>Only the ground needs work on every scanline, so everything above it is arranged to need none: the course map and the sky each take a single scroll value. Moving the status bar's top edge up by eight lines hides the rows where wide angles break up, saves eight interrupts a frame, and removed most of the late pictures on its own.</p>
+<figure class="wide">
+  <img src="img/blue-deep.png" width="240" height="216" alt="Blue Deep"> <img src="img/gold-wind.png" width="240" height="216" alt="Gold Wind"> <img src="img/old-port.png" width="240" height="216" alt="Old Port">
+  <figcaption>Blue Deep, Gold Wind and Old Port.</figcaption>
+</figure>
+</section>
+
+<section id="rivals">
+<h2>Rivals</h2>
+<p>Rivals are placed through the picture that is on screen: the walk leaves a handful of samples of the course behind, and a rival's spot is found from the nearest sample. That keeps cars on the road as drawn. It also makes each visible car expensive, about 650 cycles to place before it is drawn.</p>
+<p>Two experiments tried to buy road time from the rivals. Racing against only three at a time, with the other four out of sight on a schedule, kept at most three in view but saved only about 2,000 cycles. Running the car's physics at 30 Hz would save about 1,300. Neither is a vertex.</p>
+</section>
+
+<section id="deadends">
+<h2>What did not work</h2>
+<ul>
+  <li>Drawing the road as strips about its centre line: wrong beyond about 66 degrees.</li>
+  <li>A big table of pictures: the picture depends on where the car is along the lap, across the road and which way it points, and that is far too many pictures.</li>
+  <li>Updating far rivals less often: they float off the road in a turn.</li>
+  <li>Letting a hurried picture have as few as three vertices: the road ends a few lines up the screen.</li>
+  <li>Showing a picture before it is finished: the same work in the same two frames.</li>
+  <li>Measuring with a gentle test driver: it hid a four-second freeze that a rough one found at once.</li>
+</ul>
+</section>
+
+<section id="limits">
+<h2>Where it runs out</h2>
+<ul>
+  <li><strong>Draw distance in bends</strong> is four or five vertices where nine are wanted, a gap of a quarter of the whole budget.</li>
+  <li><strong>The car may point at most 49 degrees off the road</strong>, because nearer the camera at wider angles the row-matching breaks up.</li>
+  <li><strong>One road per line</strong>: both legs of a hairpin cannot be seen at once.</li>
+  <li><strong>Only the road's edges are true.</strong> The city beside an angled road is the wrong city; it passes because it is moving stripes.</li>
+  <li><strong>The per-line interrupt is a fixed sixth of the machine</strong>, paid whether or not anything changed.</li>
+</ul>
+<!-- EDIT: this is where the story currently stops: the decision to design it again from scratch. -->
+</section>
+
+<section id="next">
+<h2>What a redesign should keep</h2>
+<ul>
+  <li>A reference renderer in a high-level language, compared bit for bit.</li>
+  <li>Rough test drivers, and measurements with the whole field in view.</li>
+  <li>One moment for everything on screen, a fixed two-frame cadence, and the late turn.</li>
+  <li>A level of detail that changes slowly, never picture by picture.</li>
+  <li>Build switches for anything whose look is in question, so two versions can be played side by side.</li>
+</ul>
+<p>And what it should question: computing each picture from nothing when the last one was almost the same; computing at run time what depends only on the track; and whether the ground needs a palette write on every line.</p>
+</section>
+</main>
+<footer>
+  <p>F-Sub 2 is released under the BSD 2-Clause license. Music plays through hUGEDriver; the browser build runs on binjgb.</p>
+</footer>
+</body>
+</html>
