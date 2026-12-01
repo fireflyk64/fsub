@@ -1,0 +1,2193 @@
+; fsub2 (cleanroom): a hover racer for the Game Boy Color with true corners at 60 Hz.
+;
+; The ground is one static tilemap: a road of every width drawn in perspective, one row per
+; depth.  Per scanline, in HBlank, three things are rewritten: SCY (which row of that picture
+; the line shows, i.e. how wide the road is there), SCX (where the road is) and the palette
+; (the city flowing past).
+;
+; What is new here is where the per-line road comes from.  Nothing is projected at run time.
+; For every 8 units along the lap and every 3.75 degrees of heading the ROM holds the road's
+; two edges as short chains of (line, x) vertices (tools/road.py, tools/gen_road.py).  A frame
+; picks the picture for where the car is, turns it by the last fraction of heading with
+; lookup tables, slides it sideways in proportion to depth for the car's offset across the
+; road (exact for any sideways move), and walks the chains into one span per line.
+;
+; The car's state is kept in the picture's own terms, which is why no geometry is needed:
+;   wS      where the line through the car, square to its heading, crosses the centre line
+;   wA      how far along that line the car is from the centre line (+ = right)
+;   wTheta  the car's heading against the road's direction at wS
+; Driving forward by u moves wS by u/cos(theta) and wA by u*tan(theta); a bend turns theta
+; by its curvature times the change in wS.  That is exact on straights and arcs alike.
+
+INCLUDE "hardware.inc"
+INCLUDE "build/data.inc"
+INCLUDE "build/road0.inc"
+
+DEF BANK_TAB    EQU 1
+DEF BANK_GFX    EQU 2
+DEF BANK_DIR    EQU 3
+DEF BANK_FWD    EQU 4
+DEF BANK_PALN   EQU 5
+DEF BANK_ROAD   EQU 6
+
+DEF LCDC_SKY    EQU LCDCF_ON | LCDCF_WIN9C00 | LCDCF_WINON | LCDCF_OBJ16 | LCDCF_OBJON | LCDCF_BGON | LCDCF_BG9C00
+DEF LCDC_GROUND EQU LCDCF_ON | LCDCF_WIN9C00 | LCDCF_WINON | LCDCF_OBJ16 | LCDCF_OBJON | LCDCF_BGON
+DEF FIRST_LINE  EQU HORIZON_Y + D_TOP       ; first ground line on screen (56)
+DEF HUD_LINE    EQU HORIZON_Y + D_END       ; status bar (136)
+DEF REC_START   EQU $FE                     ; line buffer: wait for HBlank, switch to the ground
+DEF REC_END     EQU $FF                     ; line buffer: no more lines this frame
+ASSERT HIGH(XO_BASE) == 1
+DEF BUF_FIRST   EQU 1                       ; offset of the first line's record
+DEF BUF_END     EQU BUF_FIRST + 3 * (D_END - D_TOP)
+DEF CAR_LINE    EQU 80                      ; ground line the car sits on
+DEF CAR_HALF    EQU 8                       ; px either side of screen x 80 the car needs
+DEF SPEED_MAX   EQU $0800
+
+MACRO BANK_A                                ; switch ROM bank to a (banks below 256)
+    ld [rROMB0], a
+ENDM
+
+; ---------------------------------------------------------------------------------------
+SECTION "vblank vector", ROM0[$40]
+    jp VBlankISR
+
+; Line interrupt.  Reads the next record of the line buffer: flag, SCY, SCX.
+;   flag 0        scroll only
+;   flag 8..$F8   low byte of an 8-byte palette in PalData: load it, then scroll
+;   REC_START     (LY=LYC at the last sky line) wait for HBlank, show the ground map
+;   REC_END       back to waiting for LYC
+SECTION "stat vector", ROM0[$48]
+StatISR:
+    push af
+    push hl
+    ldh a, [hLinePtr]
+    ld l, a
+    ldh a, [hLinePtr + 1]
+    ld h, a
+    ld a, [hl+]
+    or a
+    jr nz, .special
+.scroll
+    ld a, [hl+]
+    ldh [rSCY], a
+    ld a, [hl+]
+    ldh [rSCX], a
+    ld a, l
+    ldh [hLinePtr], a
+.out
+    pop hl
+    pop af
+    reti
+.special
+    cp REC_START
+    jr nc, .control
+.palette
+    push de
+    or 4                                    ; colours 0 and 1 never change: load 2 and 3
+    ld e, a
+    ld d, HIGH(PalData)
+    ld a, BCPSF_AUTOINC | 4
+    ldh [rBCPS], a
+    REPT 3
+        ld a, [de]
+        ldh [rBCPD], a
+        inc e
+    ENDR
+    ld a, [de]
+    ldh [rBCPD], a
+    pop de
+    jr .scroll
+.control
+    jr nz, .end
+.wait                                       ; REC_START: to the HBlank of the last sky line
+    ldh a, [rSTAT]
+    and STATF_LCD
+    jr nz, .wait
+    ld a, LCDC_GROUND
+    ldh [rLCDC], a
+    ld a, STATF_MODE00
+    ldh [rSTAT], a
+    ldh a, [rIF]
+    res 1, a
+    ldh [rIF], a
+    ld a, [hl+]                             ; the first ground line always loads a palette
+    jr .palette
+.end
+    ld a, STATF_LYC
+    ldh [rSTAT], a
+    jr .out
+
+SECTION "header", ROM0[$100]
+    nop
+    jp Start
+    ds $150 - @, 0
+
+; ---------------------------------------------------------------------------------------
+SECTION "main", ROM0
+
+VBlankISR:
+    push af
+    ldh a, [hReady]                         ; a finished buffer?  it becomes the picture
+    or a
+    jr z, .keep
+    ldh [hFrontHi], a
+    xor a
+    ldh [hReady], a
+    ldh a, [hSkyNext]
+    ldh [hSkyX], a
+.keep
+    ldh a, [hFrontHi]
+    ldh [hLinePtr + 1], a
+    xor a
+    ldh [hLinePtr], a
+    ld a, LCDC_SKY
+    ldh [rLCDC], a
+    ld a, 8
+    ldh [rSCY], a
+    ldh a, [hSkyX]
+    ldh [rSCX], a
+    ld a, STATF_LYC
+    ldh [rSTAT], a
+    ld a, 1
+    ldh [hVBlank], a
+    pop af
+    reti
+
+Start:
+    di
+    ld sp, wStackTop
+.waitVBlank
+    ldh a, [rLY]
+    cp 144
+    jr c, .waitVBlank
+    xor a
+    ldh [rLCDC], a
+
+    ; double speed
+    ldh a, [rKEY1]
+    bit 7, a
+    jr nz, .fast
+    ld a, 1
+    ldh [rKEY1], a
+    ld a, $30
+    ldh [rP1], a
+    stop
+.fast
+
+    ; clear work RAM page 0 area and HRAM
+    ld hl, $C000
+    ld bc, $1000
+.clearRam
+    xor a
+    ld [hl+], a
+    dec bc
+    ld a, b
+    or c
+    jr nz, .clearRam
+    ld hl, $FF80
+    ld b, $7F
+    xor a
+.clearHram
+    ld [hl+], a
+    dec b
+    jr nz, .clearHram
+
+    ld de, RamCodeSrc
+    ld hl, RamCode
+    ld bc, RamCodeSrcEnd - RamCodeSrc
+    call Copy
+
+    ; --- video memory
+    ld a, BANK_GFX
+    BANK_A
+    xor a
+    ldh [rVBK], a
+    ld de, BgTiles0
+    ld hl, $8800
+    ld bc, $1000
+    call Copy
+    ld de, CarTiles
+    ld hl, $8000
+    ld bc, CarTiles.end - CarTiles
+    call Copy
+    ld de, GroundMap
+    ld hl, $9800
+    ld bc, GroundMap.end - GroundMap
+    call Copy
+    ld de, SkyMap
+    ld hl, $9C00
+    ld bc, SkyMap.end - SkyMap
+    call Copy
+    ld a, 1
+    ldh [rVBK], a
+    ld de, BgTiles1
+    ld hl, $8800
+    ld bc, $1000
+    call Copy
+    ld de, GroundAttr
+    ld hl, $9800
+    ld bc, GroundAttr.end - GroundAttr
+    call Copy
+    ld de, SkyAttr
+    ld hl, $9C00
+    ld bc, SkyAttr.end - SkyAttr
+    call Copy
+    xor a
+    ldh [rVBK], a
+
+    ld a, BCPSF_AUTOINC
+    ldh [rBCPS], a
+    ldh [rOCPS], a
+    ld hl, BgPal
+    ld b, 64
+.bgPal
+    ld a, [hl+]
+    ldh [rBCPD], a
+    dec b
+    jr nz, .bgPal
+    ld b, 64
+.objPal
+    ld a, [hl+]
+    ldh [rOCPD], a
+    dec b
+    jr nz, .objPal
+
+    ; --- sprites: the car is two 8x16 objects
+    ld hl, _OAMRAM
+    ld b, 160
+    xor a
+.clearOam
+    ld [hl+], a
+    dec b
+    jr nz, .clearOam
+    ld hl, _OAMRAM
+    ld a, HORIZON_Y + CAR_LINE - 8 + 16
+    ld [hl+], a
+    ld a, 72 + 8
+    ld [hl+], a
+    xor a
+    ld [hl+], a
+    ld [hl+], a
+    ld a, HORIZON_Y + CAR_LINE - 8 + 16
+    ld [hl+], a
+    ld a, 80 + 8
+    ld [hl+], a
+    ld a, 2
+    ld [hl+], a
+    xor a
+    ld [hl+], a
+
+    ; --- both line buffers start as a plain picture
+    ld h, HIGH(wLineA)
+    call InitLines
+    ld h, HIGH(wLineB)
+    call InitLines
+    ld a, HIGH(wLineA)
+    ldh [hFrontHi], a
+    ld hl, wSpanL                           ; spans: road everywhere, so no wall yet
+    ld b, 0
+.spL
+    ld [hl], 0
+    inc l
+    dec b
+    jr nz, .spL
+    ld hl, wSpanR
+.spR
+    ld [hl], 255
+    inc l
+    dec b
+    jr nz, .spR
+
+    ld a, BANK_TAB                          ; the bank the main loop expects between frames
+    BANK_A
+    ld a, FIRST_LINE - 1
+    ldh [rLYC], a
+    ld a, HUD_LINE
+    ldh [rWY], a
+    ld a, 7
+    ldh [rWX], a
+    ld a, STATF_LYC
+    ldh [rSTAT], a
+    xor a
+    ldh [rIF], a
+    ld a, IEF_VBLANK | IEF_STAT
+    ldh [rIE], a
+    ld a, LCDC_SKY
+    ldh [rLCDC], a
+    ei
+
+MainLoop:
+    xor a
+    ldh [hVBlank], a
+.wait
+    halt
+    nop
+    ldh a, [hVBlank]
+    or a
+    jr z, .wait
+
+    ldh a, [hFrontHi]                       ; draw into the buffer that is not on screen
+    xor HIGH(wLineA) ^ HIGH(wLineB)
+    ldh [hBackHi], a
+
+    call ReadKeys
+    call Drive
+    call RenderRoad
+    call Finalize
+    call BuildPal
+
+    ld a, [wSky + 1]
+    ldh [hSkyNext], a
+    ldh a, [hBackHi]
+    ldh [hReady], a                         ; VBlank shows it
+
+    ld hl, hFrame
+    inc [hl]
+    ldh a, [rLY]                            ; load meter: the line this frame's work ended on
+    ldh [hLoad], a                          ; (work starts at 144, wraps 153 -> 0; 143 = full)
+    add 256 - 144                           ; lines since VBlank began, mod 154
+    jr c, .gotLines
+    add 154
+.gotLines
+    ld hl, hLoadMax
+    cp [hl]
+    jr c, MainLoop
+    ld [hl], a
+    jr MainLoop
+
+; h = buffer page
+InitLines:
+    ld l, 0
+    ld a, REC_START
+    ld [hl+], a
+    ld b, D_END - D_TOP
+    ld c, 8                                 ; first line loads palette 1
+.line
+    ld a, c
+    ld [hl+], a
+    ld c, 0
+    ld a, LOW(104 - FIRST_LINE)             ; some row of the picture
+    ld [hl+], a
+    ld a, 48
+    ld [hl+], a
+    dec b
+    jr nz, .line
+    ld [hl], REC_END
+    ret
+
+; de = source, hl = destination, bc = length
+Copy:
+    ld a, [de]
+    ld [hl+], a
+    inc de
+    dec bc
+    ld a, b
+    or c
+    jr nz, Copy
+    ret
+
+ReadKeys:
+    ld a, P1F_GET_BTN
+    call .nibble
+    ld b, a
+    ld a, P1F_GET_DPAD
+    call .nibble
+    swap a
+    xor b
+    ld b, a
+    ld a, P1F_GET_NONE
+    ldh [rP1], a
+    ldh a, [hKeys]
+    xor b
+    and b
+    ldh [hNewKeys], a
+    ld a, b
+    ldh [hKeys], a
+    ret
+.nibble
+    ldh [rP1], a
+    call .ret
+    ldh a, [rP1]
+    ldh a, [rP1]
+    ldh a, [rP1]
+    or $F0
+.ret
+    ret
+
+; ---------------------------------------------------------------------------------------
+; Arithmetic helpers
+
+; de * c -> a:hl (24 bit), all unsigned
+MulU16U8:
+    ld hl, 0
+    xor a
+    ld b, 8
+.loop
+    add hl, hl
+    rla
+    rl c
+    jr nc, .skip
+    add hl, de
+    adc 0
+.skip
+    dec b
+    jr nz, .loop
+    ret
+
+; de (signed) * c (unsigned) -> a:hl (24 bit signed)
+MulS16U8:
+    bit 7, d
+    jr z, MulU16U8
+    xor a
+    sub e
+    ld e, a
+    sbc a
+    sub d
+    ld d, a
+    call MulU16U8
+    ; negate a:hl
+    ld b, a
+    xor a
+    sub l
+    ld l, a
+    ld a, 0
+    sbc h
+    ld h, a
+    ld a, 0
+    sbc b
+    ret
+
+; hl = -hl
+NegHL:
+    xor a
+    sub l
+    ld l, a
+    sbc a
+    sub h
+    ld h, a
+    ret
+
+; ---------------------------------------------------------------------------------------
+; Driving.  See the top of the file for what the three state variables mean.
+Drive:
+    ; --- steering: wTurn (steps a frame, 8.8) eases toward the stick
+    ld a, [wSpeed]
+    ld l, a
+    ld a, [wSpeed + 1]
+    ld h, a
+    srl h
+    rr l
+    srl h
+    rr l                                    ; speed / 4: no turning at rest
+    ld a, l
+    sub LOW(TURN_MAX)
+    ld a, h
+    sbc HIGH(TURN_MAX)
+    jr c, .turnCap
+    ld hl, TURN_MAX
+.turnCap                                    ; hl = most the car may turn now
+    ldh a, [hKeys]
+    ld b, a
+    ld de, 0                                ; target
+    bit PADB_RIGHT, b
+    jr z, .notRight
+    ld d, h
+    ld e, l
+.notRight
+    bit PADB_LEFT, b
+    jr z, .notLeft
+    call NegHL
+    ld d, h
+    ld e, l
+.notLeft
+    ; step wTurn toward de by TURN_STEP (or straight to it if nearer)
+    ld a, [wTurn]
+    ld l, a
+    ld a, [wTurn + 1]
+    ld h, a
+    ld a, e
+    sub l
+    ld c, a
+    ld a, d
+    sbc h
+    ld b, a                                 ; bc = target - turn
+    bit 7, b
+    jr nz, .turnDown
+    or a
+    jr nz, .stepUp
+    ld a, c
+    cp TURN_STEP
+    jr c, .turnSet
+.stepUp
+    ld bc, TURN_STEP
+    add hl, bc
+    jr .turnStore
+.turnDown
+    inc a
+    jr nz, .stepDown
+    ld a, c
+    cp LOW(-TURN_STEP)
+    jr nc, .turnSet
+.stepDown
+    ld bc, -TURN_STEP
+    add hl, bc
+    jr .turnStore
+.turnSet
+    ld h, d
+    ld l, e
+.turnStore
+    ld a, l
+    ld [wTurn], a
+    ld a, h
+    ld [wTurn + 1], a
+
+    ; --- speed: B accelerates, A or Down brakes, otherwise it coasts down
+    ld a, [wSpeed]
+    ld l, a
+    ld a, [wSpeed + 1]
+    ld h, a
+    add hl, hl
+    add hl, hl
+    ld e, h                                 ; speed in quarter units
+    ld d, 0
+    ld a, [wSpeed]
+    ld l, a
+    ld a, [wSpeed + 1]
+    ld h, a
+    ldh a, [hKeys]
+    ld b, a
+    and PADF_A | PADF_DOWN
+    jr z, .noBrake
+    push hl
+    ld hl, BrakeTab
+    add hl, de
+    ld c, [hl]
+    pop hl
+    jr .slow
+.noBrake
+    bit PADB_B, b
+    jr z, .coast
+    push hl
+    ld hl, AccelTab
+    add hl, de
+    ld c, [hl]
+    pop hl
+    ld b, 0
+    add hl, bc
+    ld a, h
+    cp HIGH(SPEED_MAX)
+    jr c, .speedOk
+    ld hl, SPEED_MAX
+    jr .speedOk
+.coast
+    ld c, 4
+.slow
+    ld a, l
+    sub c
+    ld l, a
+    jr nc, .speedOk
+    dec h
+    bit 7, h
+    jr z, .speedOk
+    ld hl, 0
+.speedOk
+    ld a, l
+    ld [wSpeed], a
+    ld a, h
+    ld [wSpeed + 1], a
+
+    ; --- u = speed + turn * a: turning the car swings its across-axis along the road
+    ld a, [wTurn]
+    ld e, a
+    ld a, [wTurn + 1]
+    ld d, a
+    ld a, [wA + 1]
+    bit 7, a
+    jr z, .aPos
+    cpl
+    inc a
+.aPos
+    ld c, a
+    call MulS16U8                           ; a:hl = turn * |a|, want >> 8
+    ld l, h
+    ld h, a
+    ld a, [wA + 1]
+    bit 7, a
+    call nz, NegHL
+    ; * 13.5  (pi/96 steps -> radians, 104/64 units, 8.8)
+    ld d, h
+    ld e, l
+    sra d
+    rr e                                    ; x/2
+    ld b, h
+    ld c, l                                 ; x
+    add hl, hl
+    add hl, hl                              ; 4x
+    push hl
+    add hl, hl                              ; 8x
+    add hl, bc
+    add hl, de
+    pop bc
+    add hl, bc                              ; 13.5x
+    ld a, [wSpeed]
+    add l
+    ld l, a
+    ld a, [wSpeed + 1]
+    adc h
+    ld h, a
+    ld a, l
+    ld [wU], a
+    ld a, h
+    ld [wU + 1], a
+
+    ; --- heading index in quarter steps
+    ld a, [wTheta + 1]
+    ld l, a
+    ld a, [wTheta + 2]
+    add 27
+    ld h, a
+    add hl, hl
+    add hl, hl
+    ld a, h
+    ld [wThetaIdx], a
+
+    ; --- ds = u / cos(theta)
+    ld e, a
+    ld d, 0
+    ld hl, SecTab
+    add hl, de
+    ld c, [hl]
+    ld a, [wU]
+    ld e, a
+    ld a, [wU + 1]
+    ld d, a
+    call MulS16U8
+    ld l, h
+    ld h, a
+    ld a, [wU]
+    add l
+    ld l, a
+    ld a, [wU + 1]
+    adc h
+    ld h, a
+    ld a, l
+    ld [wDs], a
+    ld a, h
+    ld [wDs + 1], a
+    ; wS += ds (24 bit, wraps at the lap)
+    ld e, l
+    ld d, h
+    ld a, d
+    rla
+    sbc a
+    ld b, a                                 ; sign extension of ds
+    ld hl, wS
+    ld a, [hl]
+    add e
+    ld [hl+], a
+    ld a, [hl]
+    adc d
+    ld [hl+], a
+    ld a, [hl]
+    adc b
+    and $3F
+    ld [hl], a
+
+    ; --- da = u * tan(theta)
+    ld a, [wThetaIdx]
+    ld e, a
+    ld d, 0
+    ld hl, TanTab
+    add hl, de
+    ld c, [hl]
+    ld a, [wU]
+    ld e, a
+    ld a, [wU + 1]
+    ld d, a
+    call MulS16U8
+    ld l, h
+    ld h, a
+    ld a, [wTheta + 2]
+    bit 7, a
+    call nz, NegHL
+    ld a, [wA]
+    add l
+    ld [wA], a
+    ld a, [wA + 1]
+    adc h
+    ld [wA + 1], a
+
+    ; --- the bend turns the road under the car: theta -= 3 * level * ds / 256
+    ld a, [wTheta + 1]
+    ld [wThetaOld], a
+    ld a, [wTheta + 2]
+    ld [wThetaOld + 1], a
+    ld a, [wS + 1]
+    ld l, a
+    ld a, [wS + 2]
+    ld h, a
+    ld a, h                                 ; chunk = s >> 8
+    ld e, a
+    ld d, 0
+    ld hl, Curve3
+    add hl, de
+    ld a, [hl]
+    ld [wCurve], a
+    bit 7, a
+    jr z, .curvePos
+    cpl
+    inc a
+.curvePos
+    ld c, a
+    ld a, [wDs]
+    ld e, a
+    ld a, [wDs + 1]
+    ld d, a
+    call MulS16U8                           ; a:hl = ds * |3 level|  (8.16 steps)
+    ld b, a
+    ld a, [wCurve]
+    bit 7, a
+    jr nz, .curveAdd
+    ; right bend: negate the product, then add
+    xor a
+    sub l
+    ld l, a
+    ld a, 0
+    sbc h
+    ld h, a
+    ld a, 0
+    sbc b
+    ld b, a
+.curveAdd                                   ; b:hl = change of theta from the bend
+    ld a, h
+    ld [wBend], a
+    ld a, b
+    ld [wBend + 1], a
+    ld a, [wTheta]
+    add l
+    ld [wTheta], a
+    ld a, [wTheta + 1]
+    adc h
+    ld l, a
+    ld a, [wTheta + 2]
+    adc b
+    ld h, a
+    ; + steering
+    ld a, [wTurn]
+    add l
+    ld l, a
+    ld a, [wTurn + 1]
+    adc h
+    ld h, a
+    ; the cone
+    bit 7, h
+    jr nz, .thetaNeg
+    ld a, h
+    cp THETA_MAX
+    jr c, .thetaOk
+    ld hl, THETA_MAX << 8
+    jr .thetaOk
+.thetaNeg
+    ld a, h
+    cp LOW(-THETA_MAX)
+    jr nc, .thetaOk
+    ld hl, -(THETA_MAX << 8)
+.thetaOk
+    ld a, l
+    ld [wTheta + 1], a
+    ld a, h
+    ld [wTheta + 2], a
+
+    ; --- the sky follows the car's true heading: (theta change) - (the bend's part)
+    ld a, [wThetaOld]
+    ld e, a
+    ld a, [wThetaOld + 1]
+    ld d, a
+    ld a, l
+    sub e
+    ld l, a
+    ld a, h
+    sbc d
+    ld h, a
+    ld a, [wBend]
+    ld e, a
+    ld a, [wBend + 1]
+    ld d, a
+    ld a, l
+    sub e
+    ld l, a
+    ld a, h
+    sbc d
+    ld h, a                                 ; hl = heading change, steps 8.8
+    ; * 5.64 px a step
+    ld d, h
+    ld e, l
+    ld b, h
+    ld c, l
+    add hl, hl
+    add hl, hl
+    add hl, bc                              ; 5x
+    sra d
+    rr e
+    add hl, de                              ; + x/2
+    sra d
+    rr e
+    sra d
+    rr e
+    add hl, de                              ; + x/8
+    sra d
+    rr e
+    sra d
+    rr e
+    sra d
+    rr e
+    add hl, de                              ; + x/64
+    ld a, [wSky]
+    add l
+    ld [wSky], a
+    ld a, [wSky + 1]
+    adc h
+    ld [wSky + 1], a
+
+    ; --- the rail.  The picture last drawn has the road's edges on the car's own line;
+    ;     with the wA it was drawn for, that places both rails in wA's terms, and the car
+    ;     is simply kept between them.
+    ld a, [wSpanL + CAR_LINE]
+    ld b, a
+    ld a, [wSpanR + CAR_LINE]
+    ld c, a
+    cp b
+    ret c                                   ; no road on that line: nothing to lean on
+    ret z
+    push bc
+    ld a, b
+    sub 48 + 80 - CAR_HALF
+    ld e, a
+    sbc a
+    ld d, a                                 ; px from the car's left side to the left rail
+    ld c, 205
+    call MulS16U8                           ; x 0.8: the same in wA's units
+    ld a, [wARender]
+    add l
+    ld l, a
+    ld a, [wARender + 1]
+    adc h
+    ld h, a                                 ; hl = furthest left the car may be
+    ld a, [wA]
+    sub l
+    ld a, [wA + 1]
+    sbc h
+    pop bc
+    bit 7, a
+    jr nz, .hitRail
+    ld a, c
+    sub 48 + 80 + CAR_HALF
+    ld e, a
+    sbc a
+    ld d, a
+    ld c, 205
+    call MulS16U8
+    ld a, [wARender]
+    add l
+    ld l, a
+    ld a, [wARender + 1]
+    adc h
+    ld h, a                                 ; hl = furthest right
+    ld a, l
+    ld e, a
+    ld a, [wA]
+    ld d, a
+    ld a, e
+    sub d
+    ld a, [wA + 1]
+    ld d, a
+    ld a, h
+    sbc d
+    bit 7, a
+    ret z
+.hitRail
+    ld a, l
+    ld [wA], a
+    ld a, h
+    ld [wA + 1], a
+    ; touching the rail costs speed ...
+    ld a, [wSpeed]
+    ld l, a
+    ld a, [wSpeed + 1]
+    ld h, a
+    ld d, h
+    ld e, l
+    REPT 5
+        srl d
+        rr e
+    ENDR
+    ld a, l
+    sub e
+    ld l, a
+    ld a, h
+    sbc d
+    ld h, a
+    ld a, l
+    ld [wSpeed], a
+    ld a, h
+    ld [wSpeed + 1], a
+    ; ... and turns the car along it: an eighth of its heading against the road, each frame
+    ld a, [wTheta + 1]
+    ld l, a
+    ld a, [wTheta + 2]
+    ld h, a
+    ld d, h
+    ld e, l
+    REPT 3
+        sra d
+        rr e
+    ENDR
+    ld a, l
+    sub e
+    ld [wTheta + 1], a
+    ld a, h
+    sbc d
+    ld [wTheta + 2], a
+    ret
+
+DEF TURN_MAX  EQU 300                       ; steps a frame, 8.8 (about 2.2 degrees)
+DEF TURN_STEP EQU 40
+
+; ---------------------------------------------------------------------------------------
+; The road: picture -> spans.
+RenderRoad:
+    ; --- heading cell, sub-rotation and what is left over
+    ; --- how far the car is past the picture's position (1/16 units), and what the bend
+    ;     does over that distance: the heading against the road *at the picture*
+    ld a, [wS]
+    swap a
+    and $0F
+    ld b, a
+    ld a, [wS + 1]
+    swap a
+    and $F0
+    or b
+    ldh [hEps], a
+    ld e, a
+    ld d, 0
+    ld a, [wS + 2]
+    ld c, a
+    ld b, 0
+    ld hl, Curve3
+    add hl, bc
+    ld a, [hl]
+    ldh [hTmp], a
+    bit 7, a
+    jr z, .levelPos
+    cpl
+    inc a
+.levelPos
+    ld c, a
+    call MulU16U8
+    REPT 4
+        srl h
+        rr l
+    ENDR                                    ; hl = the road's turn since the picture, steps 8.8
+    ld d, h
+    ld e, l
+    srl d
+    rr e                                    ; de = half of it
+    ldh a, [hTmp]
+    bit 7, a
+    jr z, .bendPos
+    call NegHL
+    xor a
+    sub e
+    ld e, a
+    sbc a
+    sub d
+    ld d, a
+.bendPos
+    ld a, [wTheta + 1]
+    ld c, a
+    ld a, [wTheta + 2]
+    ld b, a
+    add hl, bc
+    push hl                                 ; heading at the picture
+    ld h, d
+    ld l, e
+    add hl, bc                              ; heading half way there: the way the car came
+    ld a, h
+    ldh [hTmp], a
+    add 32
+    ld h, a
+    add hl, hl
+    add hl, hl
+    ld c, h
+    ld b, 0                                 ; bc = that heading in quarter steps, for tables
+    ld hl, CosTab
+    add hl, bc
+    ld a, [hl]
+    push bc
+    ld c, a
+    ldh a, [hEps]
+    ld e, a
+    ld d, 0
+    call MulU16U8                           ; h = distance along the view, 1/16 units
+    ld a, h
+    add 4
+    jr c, .tiMax
+    srl a
+    srl a
+    srl a
+    jr .tiOk
+.tiMax
+    ld a, FWD_LEVELS - 1
+.tiOk
+    ldh [hTi], a
+    pop bc
+    ld hl, SinATab
+    add hl, bc
+    ld c, [hl]
+    ldh a, [hEps]
+    ld e, a
+    ld d, 0
+    call MulU16U8
+    REPT 4
+        srl h
+        rr l
+    ENDR                                    ; hl = distance across the view (8.8, wA's units)
+    ldh a, [hTmp]
+    bit 7, a
+    call nz, NegHL
+    ld a, l
+    ldh [hLat], a
+    ld a, h
+    ldh [hLat + 1], a
+    pop hl
+    ld a, h
+    add CELLS
+    ld h, a                                 ; hl = heading at the picture + CELLS steps
+    ld a, h
+    srl a
+    ldh [hCell], a
+    ld a, l
+    rlca
+    rlca
+    rlca
+    and 7
+    bit 0, h
+    jr z, .evenStep
+    or 8
+.evenStep
+    ldh [hSub], a
+    ld a, h
+    and 1
+    dec a
+    ld h, a                                 ; hl = heading inside the cell, -256..255 (8.8)
+    ; the car turns about itself, not the camera: slide by 128 * sin(delta) = delta * 67/16
+    ld d, h
+    ld e, l
+    REPT 6
+        add hl, hl
+    ENDR
+    add hl, de
+    add hl, de
+    add hl, de                              ; * 67
+    REPT 4
+        sra h
+        rr l
+    ENDR
+    ld a, [wA]
+    ld [wARender], a
+    sub l
+    ld l, a
+    ld a, [wA + 1]
+    ld [wARender + 1], a
+    sbc h
+    ld h, a
+    ldh a, [hLat]
+    ld e, a
+    ldh a, [hLat + 1]
+    ld d, a
+    ld a, l
+    sub e
+    ld l, a
+    ld a, h
+    sbc d
+    ld h, a                                 ; hl = a'
+    ; K = a' >> 6: px of slide per line, 8.8
+    ld a, h
+    add hl, hl
+    add hl, hl
+    ld l, h
+    rlca
+    rlca
+    and 3
+    bit 1, a
+    jr z, .kPos
+    or $FC
+.kPos
+    ld h, a                                 ; hl = K
+    ldh [hKeep + 1], a
+    ld a, l
+    ldh [hKeep], a                          ; (kept for the test harness)
+    bit 7, h
+    jr z, .slideLeft
+    call NegHL
+    ld a, $86                               ; add a, [hl]
+    ld [DrawChain.shearLo], a
+    ld a, $0C                               ; inc c
+    ld [DrawChain.shearFix], a
+    jr .haveMag
+.slideLeft
+    ld a, $96                               ; sub [hl]
+    ld [DrawChain.shearLo], a
+    ld a, $0D                               ; dec c
+    ld [DrawChain.shearFix], a
+.haveMag
+    ld a, h
+    cp HIGH(SHEAR_MAX)
+    jr c, .magOk
+    jr nz, .magClamp
+    ld a, l
+    cp LOW(SHEAR_MAX)
+    jr c, .magOk
+.magClamp
+    ld hl, SHEAR_MAX
+.magOk
+    ld d, h
+    ld e, l
+    ld hl, 128
+    ld bc, wShear
+    REPT SHEAR_LINES
+        ld a, h
+        ld [bc], a
+        inc c
+        add hl, de
+    ENDR
+
+    ; --- find the picture: directory entry for s / 8, then the cell's pointer in its block
+    ld a, BANK_DIR
+    BANK_A
+    ld a, [wS + 1]
+    ld l, a
+    ld a, [wS + 2]
+    ld h, a
+    srl h
+    rr l
+    srl h
+    rr l
+    ld a, l
+    and $FC
+    ld l, a
+    set 6, h                                ; $4000 + (s / 16) * 4
+    ld a, [hl+]
+    ld b, a
+    inc hl                                  ; (bank high byte: not needed below 256 banks)
+    ld a, [hl+]
+    ld h, [hl]
+    ld l, a
+    ld a, b
+    add BANK_ROAD
+    BANK_A
+    ldh a, [hCell]
+    add a
+    add l
+    ld l, a
+    jr nc, .noCarry
+    inc h
+.noCarry
+    ld a, [hl+]
+    ld h, [hl]
+    ld l, a
+    ld a, [hl+]                             ; length
+    ld b, a
+    ld de, wPic
+.copy
+    ld a, [hl+]
+    ld [de], a
+    inc e
+    dec b
+    jr nz, .copy
+
+    ; --- walk both chains, with the tables for this frame's forward move and turn
+    ld a, BANK_FWD
+    BANK_A
+    ldh a, [hTi]
+    add HIGH(FwdTables)
+    ld [DrawChain.fwdPage + 1], a
+    ldh a, [hSub]
+    add ROT_PAGE
+    ld [DrawChain.rotPage + 1], a
+    ldh a, [hSub]
+    srl a
+    add ROT_PAGE + SUBS
+    ld [DrawChain.rotCPage + 1], a
+    ld de, wPic
+    ld a, HIGH(wSpanL)
+    ldh [hDest], a
+    ld a, 255
+    ldh [hNone], a
+    call DrawChain
+    ld a, HIGH(wSpanR)
+    ldh [hDest], a
+    xor a
+    ldh [hNone], a
+    call DrawChain
+    ld a, BANK_TAB
+    BANK_A
+    ret
+
+; ---------------------------------------------------------------------------------------
+; Spans -> SCY and SCX of every ground line, into the back buffer.
+Finalize:
+    ldh a, [hBackHi]
+    ld b, a
+    ld c, BUF_FIRST + 1
+    ld hl, wSpanL + D_TOP
+.line
+    ld a, [hl]
+    cp 49
+    jr c, .leftOff
+    inc h
+    ld d, [hl]
+    dec h
+    ld a, d
+    cp 208
+    jr nc, .rightOff
+    sub [hl]                                ; width
+    jr c, .noneR
+    jr z, .noneR
+    ; both edges on screen: the row of this width, centred on the span
+    ld e, a
+    ld d, HIGH(RowN)
+    ld a, [de]
+    sub l
+    ld [bc], a
+    inc c
+    ld a, e
+    srl a
+    add [hl]
+    cpl
+    add 177
+.store
+    ld [bc], a
+    inc c
+    inc c
+    inc l
+    ld a, l
+    cp D_END
+    jr nz, .line
+    ret
+.leftOff
+    inc h
+    ld a, [hl]
+    dec h
+    cp 208
+    jr nc, .full
+    cp 49
+    jr c, .noneL
+    ; right edge showing: a row at least this wide, its right edge on the span's
+    sub [hl]
+    ld e, a
+    ld d, HIGH(RowC)
+    ld a, [de]
+    sub l
+    ld [bc], a
+    inc c
+    ld d, HIGH(RightAlign)
+    ld a, [de]
+    inc h
+    sub [hl]
+    dec h
+    jr .store
+.rightOff
+    ld a, [hl]
+    cp 208
+    jr nc, .noneR
+    ld a, d
+    sub [hl]
+    ld e, a
+    ld d, HIGH(RowC)
+    ld a, [de]
+    sub l
+    ld [bc], a
+    inc c
+    ld d, HIGH(LeftAlign)
+    ld a, [de]
+    sub [hl]
+    jr .store
+.noneL                                      ; nothing to show, the road being off to the left
+    ld e, l
+    ld d, HIGH(NoneScy)
+    ld a, [de]
+    ld [bc], a
+    inc c
+    ld d, HIGH(NoneLeft)
+    ld a, [de]
+    jr .store
+.noneR                                      ; ... off to the right, or there being none at all
+    ld e, l
+    ld d, HIGH(NoneScy)
+    ld a, [de]
+    ld [bc], a
+    inc c
+    ld d, HIGH(NoneRight)
+    ld a, [de]
+    jr .store
+.full
+    ld e, l
+    ld d, HIGH(FullScy)
+    ld a, [de]
+    ld [bc], a
+    inc c
+    xor a
+    jr .store
+
+; Which palette each ground line loads.  A line's depth plus the distance driven picks the
+; city's stripes; all of that is worked out in advance (tools/gen_data.py flag_tables), so
+; this only copies one row of flags per band into the back buffer.
+BuildPal:
+    ldh a, [hBackHi]
+    ld d, a
+    ld e, BUF_FIRST
+    ld a, [wS + 1]
+    ld l, a
+    ld a, [wS + 2]
+    ld h, a
+    REPT 4
+        srl h
+        rr l
+    ENDR
+    ld h, 0                                 ; distance / 16, low byte
+    REPT 5
+        add hl, hl
+    ENDR
+    ld bc, PalFlagsFar
+    add hl, bc
+    REPT FAR_LINES
+        ld a, [hl+]
+        ld [de], a
+        inc e
+        inc e
+        inc e
+    ENDR
+    ld a, BANK_PALN
+    BANK_A
+    ld a, [wS + 1]
+    ld l, a
+    ld h, 0
+    REPT 6
+        add hl, hl
+    ENDR
+    set 6, h
+    REPT NEAR_LINES
+        ld a, [hl+]
+        ld [de], a
+        inc e
+        inc e
+        inc e
+    ENDR
+    ld a, BANK_TAB
+    BANK_A
+    ret
+
+; ---------------------------------------------------------------------------------------
+; Code that runs from RAM because it patches its own operands.
+SECTION "ram code", ROM0
+RamCodeSrc:
+LOAD "ram code live", WRAM0[$C700]
+RamCode:
+
+; Walk one chain of the picture (wPic) into a span page.
+; in: de = chain, hDest = page of the span bytes, hNone = byte for "no road"
+; out: de = just past the chain
+; hNcur = next line to draw; (hYcur, hXcur) = the vertex we are at, y in quarter lines.
+; Each stored vertex (line, x) is first moved to where this frame sees it:
+;   y = FwdY[forward][line] +- Adj[turn class of x][line]
+;   x = x + Corr[forward class of line][x] + RotD[turn][x] - slide[y / 4]
+DrawChain:
+    ld [.spSave + 1], sp
+    ld h, d
+    ld l, e
+    ld sp, hl                               ; the chain is read with pop: two bytes an item.
+                                            ; (an interrupt only writes below sp: bytes already read)
+    ld a, D_TOP
+    ldh [hNcur], a
+    xor a
+    ldh [hMode], a
+.next
+    pop bc                                  ; c = line - 8 and x bit 8, b = x low; or a marker twice
+    ld a, c
+    and $7F
+    cp CH_HOLDA
+    jp nc, .marker
+    ld l, a
+.fwdPage
+    ld h, 0                                 ; (patched) forward tables for this frame
+    ld d, [hl]                              ; y low
+    set 7, l
+    ld a, [hl]                              ; bit 7 = y bit 8, the rest = page of x corrections
+    ld h, a
+    rlca
+    and 1
+    ld e, a                                 ; y high
+    res 7, h
+    ld a, c
+    rla
+    ld a, b
+    rra
+    ld l, a                                 ; x9 / 2
+    ld a, [hl]
+.rotPage
+    ld h, 0                                 ; (patched) x shift of this sub-rotation
+    add [hl]
+    ldh [hTmp], a                           ; px to add to x (+ 64)
+.rotCPage
+    ld h, 0                                 ; (patched) its y stretch classes
+    ld a, [hl]                              ; page of that class's quarter lines, bit 7 = up
+    ld h, a
+    ld l, c
+    res 7, l
+    res 7, h
+    rla
+    ld a, [hl]
+    jr c, .adjUp
+    add d
+    ld d, a
+    jr nc, .yDone
+    inc e
+    jr .yDone
+.adjUp
+    ld l, a
+    ld a, d
+    sub l
+    ld d, a
+    jr nc, .yDone
+    dec e
+.yDone                                      ; e:d = y in quarter lines
+    ld a, e
+    rra
+    ld a, d
+    rra
+    srl a
+    ld l, a                                 ; the line the vertex is in
+    ld a, d
+    and 3
+    ld a, l
+    jr z, .whole
+    inc a
+.whole
+    ldh [hD1], a                            ; first line at or below the vertex
+    ld a, c
+    rlca
+    and 1
+    inc a
+    ld c, a                                 ; x high: bit 8 + HIGH(XO_BASE)
+    ldh a, [hTmp]
+    add b
+    jr nc, .xNoCarry1
+    inc c
+.xNoCarry1
+    add LOW(XO_BASE)
+    jr nc, .xNoCarry2
+    inc c
+.xNoCarry2
+    ld h, HIGH(wShear)
+.shearLo
+    sub [hl]                                ; (patched: add)
+    jr nc, .xNoCarry3
+.shearFix
+    dec c                                   ; (patched: inc c)
+.xNoCarry3
+    ld l, a
+    ld h, c                                 ; hl = the vertex's x as drawn
+    ldh a, [hMode]
+    cp 2
+    jr c, .plain
+    jr nz, .setXOnly                        ; a jump on the line before: only its x counts
+    push hl                                 ; a jump on this vertex's line: the old x down to it
+    call .satXcur
+    jr .doFill
+.plain
+    ldh a, [hNcur]
+    ld c, a
+    ldh a, [hD1]
+    cp c
+    jr z, .setX
+    jr c, .setX                             ; not below the line we are on: only its place counts
+    ldh a, [hMode]
+    or a
+    jr nz, .segment
+    push hl
+    ldh a, [hNone]
+.doFill
+    ld b, a
+    ldh a, [hD1]
+    ld c, a
+    ld a, b
+    call .fill
+    pop hl
+.segDone
+    ldh a, [hD1]
+    ldh [hNcur], a
+.setX
+    ld a, d
+    ldh [hYcur], a
+    ld a, e
+    ldh [hYcur + 1], a
+.setXOnly
+    ld a, l
+    ldh [hXcur], a
+    ld a, h
+    ldh [hXcur + 1], a
+    ld a, 1
+    ldh [hMode], a
+    jp .next
+
+.marker
+    sub CH_HOLDA
+    jr z, .holdA
+    dec a
+    jr z, .hold
+    dec a
+    jr nz, .end
+    ldh [hMode], a                          ; gap: no road until the next vertex
+    jp .next
+.holdA
+    ld a, 3
+    ldh [hMode], a
+    jp .next
+.hold
+    ld a, 2
+    ldh [hMode], a
+    jp .next
+.end
+    ld c, D_END
+    ldh a, [hMode]
+    or a
+    jr z, .endNone
+    call .satXcur
+    jr .endFill
+.endNone
+    ldh a, [hNone]
+.endFill
+    call .fill
+    ld hl, 0
+    add hl, sp
+    ld d, h
+    ld e, l                                 ; de = the next chain
+.spSave
+    ld sp, 0                                ; (patched)
+    ret
+
+; a = byte, c = line to stop before: fill from hNcur
+.fill
+    ld b, a
+    ld a, c
+    cp D_END
+    jr c, .fillStop
+    ld c, D_END
+.fillStop
+    ldh a, [hDest]
+    ld h, a
+    ldh a, [hNcur]
+    ld l, a
+.fillLoop
+    ld a, l
+    cp c
+    ret nc
+    ld [hl], b
+    inc l
+    jr .fillLoop
+
+.satXcur
+    ldh a, [hXcur + 1]
+    cp 2
+    jr nz, .satOff
+    ldh a, [hXcur]
+    ret
+.satOff
+    ccf
+    sbc a
+    ret
+
+; A straight edge from (hYcur, hXcur) to (e:d, hl): one x per line, hNcur .. hD1-1.
+; in: c = hNcur.  The vertex we are at becomes the new one on the way.
+.segment
+    ld a, c
+    cp D_END
+    jr nc, .segDone
+    ld b, a
+    ldh a, [hD1]
+    cp D_END
+    jr c, .segStop
+    ld a, D_END
+.segStop
+    sub b
+    ldh [hN], a                             ; lines to draw
+    ldh a, [hYcur]
+    ld c, a
+    ld a, b
+    add a
+    add a
+    sub c
+    ldh [hO], a                             ; quarter lines from the old vertex to the first line
+    ld a, d
+    ldh [hYcur], a
+    sub c
+    ld c, a
+    ldh a, [hYcur + 1]
+    ld b, a
+    ld a, e
+    ldh [hYcur + 1], a
+    sbc b
+    jr z, .ddOk
+    ld c, 255
+.ddOk                                       ; c = dd, quarter lines between the vertices
+    ldh a, [hXcur]
+    ld e, a
+    ld a, l
+    ldh [hXcur], a
+    sub e
+    ld l, a
+    ldh a, [hXcur + 1]
+    ld d, a
+    ld a, h
+    ldh [hXcur + 1], a
+    sbc d
+    ld h, a                                 ; hl = dx, de = x at the old vertex
+    bit 7, h
+    jp nz, .neg
+
+    call .slope
+    add hl, de
+    ld d, h
+    ld e, l                                 ; de = x on the first line
+    ld l, a
+    ld a, b
+    or a
+    jr nz, .posAny
+    ld a, l                                 ; under 1 px a line: the loop that mostly stays put
+    ld [.pzR + 1], a
+    ld a, c
+    ld [.pzD1 + 1], a
+    ld [.pzD2 + 1], a
+    ldh a, [hErr]
+    ld c, a
+    ldh a, [hN]
+    ld b, a
+    ldh a, [hDest]
+    ld h, a
+    ldh a, [hNcur]
+    ld l, a
+.pzOuter
+    ld a, d
+    cp 2
+    jr nz, .pzOff
+.pzLoop
+    ld [hl], e
+    inc l
+    ld a, c
+.pzR
+    add 0
+    jr c, .pzStep
+.pzD1
+    cp 0
+    jr nc, .pzStep
+    ld c, a
+    dec b
+    jr nz, .pzLoop
+    jp .segEnd
+.pzStep
+.pzD2
+    sub 0
+    ld c, a
+    inc de
+    dec b
+    jr nz, .pzOuter
+    jp .segEnd
+.pzOff                                      ; off the screen: carry on in the general loop
+    xor a
+    ld [.posQ + 1], a
+    ld a, [.pzR + 1]
+    ld [.posR + 1], a
+    ld a, [.pzD1 + 1]
+    ld [.posD1 + 1], a
+    ld [.posD2 + 1], a
+    jr .posLoop
+.posAny
+    ld [.posQ + 1], a
+    ld a, l
+    ld [.posR + 1], a
+    ld a, c
+    ld [.posD1 + 1], a
+    ld [.posD2 + 1], a
+    ldh a, [hErr]
+    ld c, a
+    ldh a, [hN]
+    ld b, a
+    ldh a, [hDest]
+    ld h, a
+    ldh a, [hNcur]
+    ld l, a
+.posLoop
+    ld a, d
+    cp 2
+    jr nz, .posSat
+    ld a, e
+.posPut
+    ld [hl], a
+    inc l
+    ld a, e
+.posQ
+    add 0
+    ld e, a
+    jr nc, .posNoCarry
+    inc d
+.posNoCarry
+    ld a, c
+.posR
+    add 0
+    jr c, .posStep
+.posD1
+    cp 0
+    jr c, .posNoStep
+.posStep
+.posD2
+    sub 0
+    inc de
+.posNoStep
+    ld c, a
+    dec b
+    jr nz, .posLoop
+.segEnd
+    ldh a, [hD1]
+    ldh [hNcur], a
+    jp .next
+.posSat
+    ccf
+    sbc a
+    jr .posPut
+
+.neg
+    xor a
+    sub l
+    ld l, a
+    sbc a
+    sub h
+    ld h, a
+    call .slope
+    push af
+    ld a, e
+    sub l
+    ld e, a
+    ld a, d
+    sbc h
+    ld d, a                                 ; de = x on the first line
+    pop af
+    ld l, a
+    ld a, b
+    or a
+    jr nz, .negAny
+    ld a, l
+    ld [.nzR + 1], a
+    ld a, c
+    ld [.nzD1 + 1], a
+    ld [.nzD2 + 1], a
+    ldh a, [hErr]
+    ld c, a
+    ldh a, [hN]
+    ld b, a
+    ldh a, [hDest]
+    ld h, a
+    ldh a, [hNcur]
+    ld l, a
+.nzOuter
+    ld a, d
+    cp 2
+    jr nz, .nzOff
+.nzLoop
+    ld [hl], e
+    inc l
+    ld a, c
+.nzR
+    add 0
+    jr c, .nzStep
+.nzD1
+    cp 0
+    jr nc, .nzStep
+    ld c, a
+    dec b
+    jr nz, .nzLoop
+    jp .segEnd
+.nzStep
+.nzD2
+    sub 0
+    ld c, a
+    dec de
+    dec b
+    jr nz, .nzOuter
+    jp .segEnd
+.nzOff
+    xor a
+    ld [.negQ + 1], a
+    ld a, [.nzR + 1]
+    ld [.negR + 1], a
+    ld a, [.nzD1 + 1]
+    ld [.negD1 + 1], a
+    ld [.negD2 + 1], a
+    jr .negLoop
+.negAny
+    ld [.negQ + 1], a
+    ld a, l
+    ld [.negR + 1], a
+    ld a, c
+    ld [.negD1 + 1], a
+    ld [.negD2 + 1], a
+    ldh a, [hErr]
+    ld c, a
+    ldh a, [hN]
+    ld b, a
+    ldh a, [hDest]
+    ld h, a
+    ldh a, [hNcur]
+    ld l, a
+.negLoop
+    ld a, d
+    cp 2
+    jr nz, .negSat
+    ld a, e
+.negPut
+    ld [hl], a
+    inc l
+    ld a, e
+.negQ
+    sub 0
+    ld e, a
+    jr nc, .negNoBorrow
+    dec d
+.negNoBorrow
+    ld a, c
+.negR
+    add 0
+    jr c, .negStep
+.negD1
+    cp 0
+    jr c, .negNoStep
+.negStep
+.negD2
+    sub 0
+    dec de
+.negNoStep
+    ld c, a
+    dec b
+    jr nz, .negLoop
+    jp .segEnd
+.negSat
+    ccf
+    sbc a
+    jr .negPut
+
+; The walk's numbers for an edge.  in: hl = |dx|, c = dd, hO.  de and c are kept.
+; out: hl = px along at the first line, hErr = the error term there,
+;      b = px per line (Q), a = error per line (R)
+; With q1, r1 = |dx| / dd: the first line is hO * |dx| / dd along; a line adds 4 * |dx| / dd.
+.slope
+    ld a, h
+    or a
+    jr nz, .slopeAny
+    ld a, l
+    cp c
+    jr nc, .slopeAny
+    ; under 4 px a line (nearly every edge): no division.  One "micro step" adds |dx| to
+    ; an error term and carries into x when it passes dd; hO of them reach the first
+    ; line, 4 of them make a line's step.
+    ld b, l
+    ldh a, [hO]
+    ld h, a
+    ld l, 0
+    ld a, c
+    srl a
+    inc h
+    dec h
+    jr z, .fastStart
+.fastO
+    add b
+    jr c, .fastOStep
+    cp c
+    jr c, .fastONone
+.fastOStep
+    sub c
+    inc l
+.fastONone
+    dec h
+    jr nz, .fastO
+.fastStart
+    ldh [hErr], a
+    xor a
+    ld h, a
+    REPT 4
+        add b
+        jr c, .step\@
+        cp c
+        jr c, .none\@
+.step\@
+        sub c
+        inc h
+.none\@
+    ENDR
+    ld b, h
+    ld h, 0
+    ret
+.slopeAny
+    push de
+    ld a, h
+    or a
+    jr nz, .divLong
+    ld h, l
+    ld l, 0
+    ld b, 8
+    jr .divGo
+.divLong
+    REPT 5
+        add hl, hl
+    ENDR
+    ld b, 11
+.divGo
+    xor a
+.divLoop
+    add hl, hl
+    rla
+    jr c, .divSub
+    cp c
+    jr c, .divSkip
+.divSub
+    sub c
+    inc l
+.divSkip
+    dec b
+    jr nz, .divLoop
+    ldh [hR1], a
+    ld a, l
+    ldh [hQ1], a
+    ld a, h
+    ldh [hQ1 + 1], a
+    ; where the first line is: de = px along, l = error term
+    ld a, c
+    srl a
+    ld l, a
+    ld h, 0
+    ld de, 0
+    ldh a, [hO]
+    or a
+    jr z, .startDone
+    ld b, a
+.oLoop
+    ldh a, [hR1]
+    add l
+    ld l, a
+    jr nc, .oNoCarry
+    inc h
+.oNoCarry
+    ldh a, [hQ1]
+    add e
+    ld e, a
+    ldh a, [hQ1 + 1]
+    adc d
+    ld d, a
+    dec b
+    jr nz, .oLoop
+.oNorm
+    ld a, h
+    or a
+    jr nz, .oSub
+    ld a, l
+    cp c
+    jr c, .startDone
+.oSub
+    ld a, l
+    sub c
+    ld l, a
+    jr nc, .oNoBorrow
+    dec h
+.oNoBorrow
+    inc de
+    jr .oNorm
+.startDone
+    ld a, l
+    ldh [hErr], a
+    ; per line: Q = 4 * q1 + (4 * r1) / dd, R = (4 * r1) mod dd
+    ldh a, [hR1]
+    ld l, a
+    ld h, 0
+    add hl, hl
+    add hl, hl
+    ld b, 0
+.rNorm
+    ld a, h
+    or a
+    jr nz, .rSub
+    ld a, l
+    cp c
+    jr c, .rDone
+.rSub
+    ld a, l
+    sub c
+    ld l, a
+    jr nc, .rNoBorrow
+    dec h
+.rNoBorrow
+    inc b
+    jr .rNorm
+.rDone
+    ldh a, [hQ1 + 1]
+    or a
+    jr nz, .qMax
+    ldh a, [hQ1]
+    cp 64
+    jr nc, .qMax
+    add a
+    add a
+    add b
+    jr nc, .qOk
+.qMax
+    ld a, 255
+.qOk
+    ld b, a
+    ld a, l
+    ld h, d
+    ld l, e
+    pop de
+    ret
+
+RamCodeEnd:
+ENDL
+RamCodeSrcEnd:
+
+; ---------------------------------------------------------------------------------------
+; Page-aligned tables in bank 0 (the interrupt and Finalize index them by low byte).
+SECTION "PalData", ROM0, ALIGN[8]
+PalData:
+    INCBIN "build/paldata.bin"
+
+SECTION "turn tables", ROM0[ROT_PAGE << 8]
+RotD:
+    INCBIN "build/rot.bin"
+
+; Page-aligned tables for Finalize and BuildPal (BANK_TAB is mapped while they run).
+MACRO PAGE
+SECTION "\1", ROMX, BANK[BANK_TAB], ALIGN[8]
+\1:
+    INCBIN \2
+ENDM
+    PAGE RowN,       "build/row_n.bin"
+    PAGE RowC,       "build/row_c.bin"
+    PAGE LeftAlign,  "build/la.bin"
+    PAGE RightAlign, "build/ra.bin"
+    PAGE NoneScy,    "build/none_scy.bin"
+    PAGE NoneLeft,   "build/none_l.bin"
+    PAGE NoneRight,  "build/none_r.bin"
+    PAGE FullScy,    "build/full_scy.bin"
+
+SECTION "small tables", ROMX, BANK[BANK_TAB]
+SecTab:   INCBIN "build/sec.bin"
+TanTab:   INCBIN "build/tan.bin"
+AccelTab: INCBIN "build/accel.bin"
+BrakeTab: INCBIN "build/brake.bin"
+Curve3:   INCBIN "build/curve3.bin"
+CosTab:   INCBIN "build/cos.bin"
+SinATab:  INCBIN "build/sina.bin"
+
+SECTION "palette flags far", ROMX, BANK[BANK_TAB]
+PalFlagsFar:
+    INCBIN "build/palflags_far.bin"
+
+SECTION "palette flags near", ROMX[$4000], BANK[BANK_PALN]
+    INCBIN "build/palflags_near.bin"
+
+SECTION "forward tables", ROMX[$4000], BANK[BANK_FWD]
+FwdTables:
+    INCBIN "build/fwd.bin"
+
+SECTION "graphics", ROMX, BANK[BANK_GFX]
+BgTiles0:   INCBIN "build/bg_tiles0.bin"
+BgTiles1:   INCBIN "build/bg_tiles1.bin"
+CarTiles:   INCBIN "build/car.bin"
+.end
+GroundMap:  INCBIN "build/ground_map.bin"
+.end
+GroundAttr: INCBIN "build/ground_attr.bin"
+.end
+SkyMap:     INCBIN "build/sky_map.bin"
+.end
+SkyAttr:    INCBIN "build/sky_attr.bin"
+.end
+BgPal:      INCBIN "build/bgpal.bin"
+ObjPal:     INCBIN "build/objpal.bin"
+
+SECTION "road directory", ROMX[$4000], BANK[BANK_DIR]
+RoadDir:
+    INCBIN "build/road0_dir.bin"
+
+FOR N, ROAD0_BANKS
+SECTION "road {d:N}", ROMX[$4000], BANK[BANK_ROAD + N]
+    INCBIN "build/road0.bin", N * $4000, $4000
+ENDR
+
+; ---------------------------------------------------------------------------------------
+SECTION "line buffers", WRAM0[$C000]
+wLineA: ds 256                              ; REC_START, 80 x (flag, SCY, SCX), REC_END
+wLineB: ds 256
+wSpanL: ds 256                              ; per ground line (index = d): left edge, x + 48
+wSpanR: ds 256                              ; ... one past the right edge
+wShear: ds 256                              ; per line: px the picture slides for wA
+wPic:   ds 256                              ; the picture's two chains, copied out of its bank
+
+SECTION "variables", WRAM0[$CB00]
+wS:        ds 3                             ; along the lap: fraction, units low, units high
+wA:        ds 2                             ; across (8.8, units of 104/64)
+wTheta:    ds 3                             ; heading against the road: steps, 8.16
+wSpeed:    ds 2                             ; units a frame, 8.8
+wTurn:     ds 2                             ; steps a frame, 8.8, signed
+wSky:      ds 2                             ; skyline scroll, px 8.8
+wU:        ds 2
+wDs:       ds 2
+wThetaIdx: ds 1
+wThetaOld: ds 2
+wBend:     ds 2
+wCurve:    ds 1
+wARender:  ds 2                             ; wA of the picture last drawn
+wStack:    ds 128
+wStackTop:
+
+SECTION "hram", HRAM
+hLinePtr:  ds 2                             ; the interrupt's place in the front buffer
+hFrontHi:  ds 1                             ; page of the buffer on screen
+hBackHi:   ds 1                             ; page of the one being drawn
+hReady:    ds 1                             ; page of a finished buffer, 0 if none
+hVBlank:   ds 1
+hSkyX:     ds 1
+hSkyNext:  ds 1
+hKeys:     ds 1
+hNewKeys:  ds 1
+hFrame:    ds 1
+hLoad:     ds 1
+hLoadMax:  ds 1
+hCell:     ds 1
+hSub:      ds 1
+hKeep:     ds 2
+hNcur:     ds 1
+hXcur:     ds 2
+hYcur:     ds 2
+hO:        ds 1
+hQ1:       ds 2
+hR1:       ds 1
+hErr:      ds 1
+hOut:      ds 1
+hMode:     ds 1
+hTmp:      ds 1
+hD1:       ds 1
+hN:        ds 1
+hDest:     ds 1
+hNone:     ds 1
+hPosFar:   ds 1
+hEps:      ds 1
+hTi:       ds 1
+hLat:      ds 2

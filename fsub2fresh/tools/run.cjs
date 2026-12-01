@@ -1,0 +1,107 @@
+// Run the ROM headless in binjgb (CGB, double speed modelled).
+// (VIDEO=file.rgba writes every frame raw; ffmpeg -f rawvideo -pix_fmt rgba -s 160x144 -r 59.73 turns it into a film)
+// usage: node tools/run.cjs FRAMES "B:0-999,R:100-160,L:300-330" OUTDIR [shotEvery]
+//   writes OUTDIR/states.json (per frame: car state, the finished line buffer, spans, load)
+//   and OUTDIR/f####.rgba screenshots (raw 160x144 RGBA) every shotEvery frames.
+const fs = require('fs');
+const path = require('path');
+const BINJGB = process.env.BINJGB || path.join(__dirname, '../../../binjgb/out/Wasm');
+const Binjgb = require(path.join(BINJGB, 'binjgb.js'));
+
+function symbols(file) {
+  const out = {};
+  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+    const m = /^([0-9a-f]+):([0-9a-f]+) (\S+)/i.exec(line);
+    if (m) out[m[3]] = parseInt(m[2], 16);
+  }
+  return out;
+}
+
+function parseScript(text) {
+  const ev = [];
+  for (const part of (text || '').split(',').filter(Boolean)) {
+    const m = /^([A-Za-z]+):(\d+)-(\d+)$/.exec(part);
+    if (!m) throw new Error('bad script item ' + part);
+    ev.push({ key: m[1], from: +m[2], to: +m[3] });
+  }
+  return ev;
+}
+
+(async () => {
+  const root = path.join(__dirname, '..');
+  const frames = +(process.argv[2] || 300);
+  const script = parseScript(process.argv[3]);
+  const outDir = process.argv[4] || path.join(root, 'build/run');
+  const shotEvery = +(process.argv[5] || 0);
+  fs.mkdirSync(outDir, { recursive: true });
+  const sym = symbols(path.join(root, 'build/fsub2.sym'));
+  const rom = fs.readFileSync(path.join(root, 'build/fsub2.gb'));
+  const wasm = fs.readFileSync(path.join(BINJGB, 'binjgb.wasm'));
+  const m = await Binjgb({
+    instantiateWasm: (info, done) => { WebAssembly.instantiate(wasm, info).then((r) => done(r.instance)); return {}; },
+  });
+  const romPtr = m._malloc(rom.length);
+  m.HEAPU8.set(rom, romPtr);
+  const e = m._emulator_new_simple(romPtr, rom.length, 44100, 4096, 0);
+  if (!e) throw new Error('emulator_new failed');
+  const joy = m._joypad_new();
+  m._emulator_set_default_joypad_callback(e, joy);
+  const setters = { A: m._set_joyp_A, B: m._set_joyp_B, U: m._set_joyp_up, D: m._set_joyp_down,
+                    L: m._set_joyp_left, R: m._set_joyp_right, S: m._set_joyp_start, s: m._set_joyp_select };
+  const wram = m._emulator_get_wram_ptr(e);
+  const hram = m._emulator_get_hram_ptr(e);
+  const rb = (a) => (a >= 0xFF80 ? m.HEAPU8[hram + a - 0xFF80] : m.HEAPU8[wram + a - 0xC000]);
+  const rw = (a) => rb(a) | (rb(a + 1) << 8);
+  const page = (hi) => Array.from(m.HEAPU8.subarray(wram + (hi << 8) - 0xC000, wram + (hi << 8) - 0xC000 + 256));
+  const fbPtr = m._get_frame_buffer_ptr(e);
+  const video = process.env.VIDEO ? fs.openSync(process.env.VIDEO, 'w') : 0;   // raw RGBA, every frame
+  const states = [];
+  let rng = 12345, mood = 0;
+  for (let f = 0; f < frames; f++) {
+    const held = {};
+    for (const k of Object.keys(setters)) held[k] = script.some((s) => s.key === k && f >= s.from && f <= s.to);
+    if (script.some((s) => s.key === 'auto' && f >= s.from && f <= s.to)) {
+      // a plain driver: hold the throttle, aim back at the middle of the road
+      const a = (rw(sym.wA) << 16 >> 16) / 256, th = (rw(sym.wTheta + 1) << 16 >> 16) / 256;
+      const want = Math.max(-12, Math.min(12, -a * 0.35));
+      held.B = true;
+      if (th < want - 0.6) held.R = true;
+      if (th > want + 0.6) held.L = true;
+    }
+    const on = (name) => script.some((s) => s.key === name && f >= s.from && f <= s.to);
+    if (on('weave')) { held.B = true; held[(f >> 5) & 1 ? 'L' : 'R'] = true; }       // rough: swing side to side
+    if (on('wall')) { held.B = true; held[(f >> 8) & 1 ? 'L' : 'R'] = true; }        // lean on a rail
+    if (on('rand')) {                                                                // random stabs
+      rng = (rng * 1103515245 + 12345) >>> 0;
+      if (f % 12 === 0) mood = (rng >>> 16) % 5;
+      held.B = mood !== 4; held.A = mood === 4; held.L = mood === 1; held.R = mood === 2;
+    }
+    for (const k of Object.keys(setters)) setters[k](e, held[k] ? 1 : 0);
+    for (;;) {
+      const ev = m._emulator_run_until_f64(e, m._emulator_get_ticks_f64(e) + 70224 * 4);
+      if (ev & 16) throw new Error('invalid opcode at frame ' + f);
+      if (ev & 1) break;
+    }
+    const ready = rb(sym.hReady);
+    states.push({
+      f, ready,
+      s: rb(sym.wS) | (rb(sym.wS + 1) << 8) | (rb(sym.wS + 2) << 16),
+      a: rw(sym.wA), theta: rb(sym.wTheta) | (rb(sym.wTheta + 1) << 8) | (rb(sym.wTheta + 2) << 16),
+      speed: rw(sym.wSpeed), turn: rw(sym.wTurn), cell: rb(sym.hCell), sub: rb(sym.hSub), ti: rb(sym.hTi),
+      k: rw(sym.hKeep), load: rb(sym.hLoad), loadMax: rb(sym.hLoadMax), frame: rb(sym.hFrame),
+      buf: ready ? page(ready) : null,
+      spanL: page(sym.wSpanL >> 8).slice(8, 88), spanR: page(sym.wSpanR >> 8).slice(8, 88),
+    });
+    if (video) fs.writeSync(video, m.HEAPU8.subarray(fbPtr, fbPtr + 160 * 144 * 4));
+    if (shotEvery && f % shotEvery === 0) {
+      fs.writeFileSync(path.join(outDir, 'f' + String(f).padStart(5, '0') + '.rgba'),
+                       m.HEAPU8.subarray(fbPtr, fbPtr + 160 * 144 * 4));
+    }
+  }
+  fs.writeFileSync(path.join(outDir, 'states.json'), JSON.stringify(states));
+  const last = states[states.length - 1];
+  const loads = states.map((s) => (s.load >= 144 ? s.load - 144 : s.load + 10));
+  console.log(`ran ${frames} frames; game frames ${last.frame}; s=${(last.s / 256).toFixed(1)} a=${((last.a << 16 >> 16) / 256).toFixed(2)} ` +
+              `theta=${((last.theta << 8 >> 8) / 65536).toFixed(2)} speed=${(last.speed / 256).toFixed(2)}; ` +
+              `work ends on line (of 154 from VBlank): avg ${(loads.reduce((x, y) => x + y, 0) / loads.length).toFixed(1)} max ${Math.max(...loads)}; loadMax=${last.loadMax}`);
+})().catch((err) => { console.error(err); process.exit(1); });
