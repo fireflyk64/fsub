@@ -56,7 +56,7 @@ DEF R_LATE      EQU 146             ; ...until this one (a little into VBlank: t
                                     ; starts that much later), and on in the next frame
 DEF R_CADENCE   EQU 2               ; a new picture is shown this many frames after the last at
                                     ; the soonest: an even 30 a second, not 30 to 60 by turns
-DEF R_MINV      EQU 3               ; vertices a picture has (if the road goes that far), time or
+DEF R_MINV      EQU 5               ; vertices a picture has (if the road goes that far), time or
                                     ; not; past that, each only if there is time (TimeForVertex):
 DEF R_V_STEP    EQU 12              ; ...lines of the screen its step of the walk takes,
 DEF R_V_EDGES   EQU 22              ; ...each vertex's edges,
@@ -125,6 +125,7 @@ wRResume: db        ; a quick walk was stopped part way: on from wRResLine, x wR
 wRResLine: db
 wRResX:  ds 2
 wRResXH: db         ; (the slow walk's x has a third byte)
+wESide:  db         ; (the slow walk: off the screen to one side all the way, that side's x + 1)
 ; The course near the car, for placing sprites (ProjectOnRoad): a sample at every step of the
 ; walk (where it is along the road from the car, in camera space, the heading on to the next),
 ; for the picture being made and for the one on screen.
@@ -181,6 +182,8 @@ wRPicSky:    db     ; ...hSkyX's whole part
 wRShowPos:   ds 3   ; the last finished picture's (the one held, or on screen)
 wRShowCoarse: db
 wRShowSky:   db
+wRShowX:     ds 2   ; ...its hX and its facing (LateTurn)
+wRShowFacing: ds 2
 ; The moment a picture is of: the car as it was two frames before the picture goes up, always,
 ; so that every picture moves on by as much as the time it follows the last by (PickMoment).
 ; The car's last four frames are kept for that (RecordMoment, by hFrame & 3).
@@ -194,6 +197,8 @@ wRSpec:      db     ; ...is of the frame after the one it was begun in, guessed:
                     ; checks the guess when that frame comes, and has it begun again if it is out
 wRSpecN:     db     ; (tools: guesses made, guesses out)
 wRSpecBad:   db
+wRTrimN:     db     ; (tools: walks ended for want of time)
+wRCutN:      db     ; (...where the road could not run on)
 SECTION "moment history", WRAM0, ALIGN[5]
 wHist:       ds 4 * M_SIZE
 
@@ -205,6 +210,160 @@ wVerts:  ds R_MAXV * V_SIZE
 SECTION "render result", WRAMX[$D600], BANK[2]
 wRoadScx: ds 256    ; the last finished picture: each ground line's SCX
 wRoadScy: ds 256    ; ...and SCY
+
+; ---------------------------------------------------------------------------------------------
+; The steering shows two frames sooner than the picture could: a picture is of the car two
+; frames back (PickMoment), and as it goes up its lines are slid by what the car has turned and
+; moved across since.  A turn slides the far road most and the road under the car not at all
+; (the car turns where it is: its line is LT_PIVOT down from the horizon); a move across slides
+; the near road most.  So line d down from the horizon is slid by A - d * step pixels:
+; A = 5.24 a step of the turn (as the sky), step = A / 93 - the move / 102.  Small turns and
+; moves only (two frames' worth): it is the true picture to within a pixel or so (tools:
+; warp.py against render_ref.py).  After BuildLines, before the sprites: they follow the lines.
+DEF LT_TURN_MAX EQU 3 * 256         ; the turn made up for at most (steps, 8.8)
+DEF LT_SIDE_MAX EQU 8 * 256         ; ...and the move across (pixels, 8.8)
+SECTION "late turn", ROM0
+LateTurn:
+    ld hl, wRShowFacing
+    ld a, [wFacing]
+    sub [hl]
+    ld e, a
+    inc hl
+    ld a, [wFacing + 1]
+    sbc [hl]
+    ld h, a
+    ld l, e
+    ld bc, LT_TURN_MAX
+    call .clamp
+    ld d, h
+    ld e, l                     ; A = 5 1/4 the turn (8.8 pixels)
+    add hl, hl
+    add hl, hl
+    add hl, de
+    sra d
+    rr e
+    sra d
+    rr e
+    add hl, de
+    push hl
+    sra h                       ; 11 (A / 4)
+    rr l
+    sra h
+    rr l
+    ld d, h
+    ld e, l
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, de
+    add hl, de
+    add hl, de
+    push hl
+    ld hl, wRShowX
+    ldh a, [hX]
+    sub [hl]
+    ld e, a
+    inc hl
+    ldh a, [hX + 1]
+    sbc [hl]
+    ld h, a
+    ld l, e
+    ld bc, LT_SIDE_MAX
+    call .clamp
+    sra h                       ; 10 (the move / 4)
+    rr l
+    sra h
+    rr l
+    ld d, h
+    ld e, l
+    add hl, hl
+    add hl, hl
+    add hl, de
+    add hl, hl
+    ld d, h
+    ld e, l
+    pop hl
+    ld a, l                     ; step = (11 A / 4 - 10 move / 4) / 256, 8.8 pixels a line
+    sub e
+    ld a, h
+    sbc d
+    ld c, a
+    add a
+    sbc a
+    ld b, a                     ; bc = step
+    pop hl                      ; A
+    ld a, h
+    or l
+    or c
+    ret z                       ; (no turn, no move: as it is)
+    push hl
+    ld h, b                     ; the first ground line's: A - (R_TOP - HORIZON + 1) step, + 1/2
+    ld l, c
+    ld d, h
+    ld e, l
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, de                  ; 9 step
+    ASSERT R_TOP - HORIZON + 1 == 9
+    ld d, h
+    ld e, l
+    pop hl
+    ld a, l
+    sub e
+    ld l, a
+    ld a, h
+    sbc d
+    ld h, a
+    ld de, 128
+    add hl, de
+    ld d, h
+    ld e, l                     ; de = this line's slide
+    ldh a, [hBuiltScx]
+    ld h, a
+    ld l, R_TOP
+    ASSERT (R_BOTTOM + 1 - R_TOP) % 8 == 0
+.rows
+    REPT 8
+        ld a, [hl]
+        add d
+        ld [hl], a
+        inc l
+        ld a, e
+        sub c
+        ld e, a
+        ld a, d
+        sbc b
+        ld d, a
+    ENDR
+    ld a, l
+    cp R_BOTTOM + 1
+    jr nz, .rows
+    ret
+.clamp                          ; hl (signed) no further from 0 than bc
+    bit 7, h
+    jr nz, .negative
+    ld a, l
+    sub c
+    ld a, h
+    sbc b
+    ret c
+    ld h, b
+    ld l, c
+    ret
+.negative
+    push hl
+    add hl, bc
+    bit 7, h
+    pop hl
+    ret z
+    xor a
+    sub c
+    ld l, a
+    sbc a
+    sub b
+    ld h, a
+    ret
 
 ; ---------------------------------------------------------------------------------------------
 SECTION "render", ROMX, BANK[RENDER_BANK]
@@ -238,9 +397,9 @@ Render:
     dec a
     jr z, .walk
     dec a
-    jr z, .roadInit
+    jp z, .roadInit
     dec a
-    jr z, .road
+    jp z, .road
     jp .lines
 .start                          ; the course, walked into wVerts (with this frame's car)
     ld b, R_T_START
@@ -278,9 +437,18 @@ Render:
     cp R_MAXV
     jr nc, .walked
     cp R_MINV                   ; past R_MINV, another only if there is time for it (else the
-    jr c, .detail               ; road runs on from the last to the horizon)
-    call TimeForVertex
-    jr c, .walked
+    jr c, .detail               ; road runs on from the last to the horizon: where it can.
+    call TimeForVertex          ; Turned too far off the view for that, it would just end
+    jr nc, .timeFor             ; there, so the walk goes on, time or not)
+    call CanVanish
+    jr nc, .trim
+    ld hl, wRCutN
+    inc [hl]
+.trim
+    ld hl, wRTrimN
+    inc [hl]
+    jr .walked
+.timeFor
     ld a, [wRNV]
 .detail
     ld hl, wRPre                ; (and R_AFTER past where the road stops running away: the far
@@ -335,6 +503,13 @@ Render:
     ld hl, wRPicPos             ; its moment, its samples and its car go with it
     ld de, wRShowPos
     REPT 5
+        ld a, [hl+]
+        ld [de], a
+        inc de
+    ENDR
+    ld hl, wRMom + M_X
+    ld de, wRShowX
+    REPT 4
         ld a, [hl+]
         ld [de], a
         inc de
@@ -566,6 +741,48 @@ HistAt:
     add LOW(wHist)
     ld l, a
     ld h, HIGH(wHist)
+    ret
+
+; No carry if the road can run on from the last vertex to a vanishing point on the horizon (as
+; Vanish has it: the vertex in front, its heading within 70 degrees of the view).
+CanVanish:
+    ld a, [wRNV]
+    dec a
+    call VertexA
+    inc hl
+    inc hl
+    ld a, [hl+]
+    ld c, a
+    ld a, [hl+]
+    ld b, a                     ; z
+    ld a, [hl+]
+    ld e, a
+    ld d, [hl]                  ; the heading
+    bit 7, b
+    jr nz, .no
+    ld a, c
+    sub LOW(R_ZN)
+    ld a, b
+    sbc HIGH(R_ZN)
+    ret c
+    ld h, d
+    ld l, e
+    call AngOff                 ; (RTan has entries 0..199 and 824..1023: two bytes each)
+    ld a, c
+    sub LOW(400)
+    ld a, b
+    sbc HIGH(400)
+    jr c, .yes
+    ld a, c
+    sub LOW(1648)
+    ld a, b
+    sbc HIGH(1648)
+    ret                         ; (carry: between, no)
+.yes
+    and a
+    ret
+.no
+    scf
     ret
 
 ; hl -> the sample buffer being made
@@ -3199,6 +3416,73 @@ WalkScreen:
     ld a, c
     jr .above
 .ground
+    ; Off the screen to the same side on its first line and its last?  Then on every line
+    ; between (x only goes one way), and each just takes that side's x: no x to work out.
+    ; (wESide: 0 no, else the x + 1.  From the same numbers the walk would use, so the same
+    ; lines exactly.)
+    xor a
+    ld [wESide], a
+    ld a, [wELast]
+    sub c
+    jr c, .sided
+    jr z, .sided
+    ld b, a                     ; lines after the first
+    push bc
+    ld hl, wESlope
+    ld a, [hl+]
+    ld e, a
+    ld a, [hl+]
+    ld d, a
+    ld c, [hl]                  ; c:d:e = the slope
+    ld hl, wEX
+    ld a, [hl+]
+    ld h, [hl]
+    ld l, a
+    ld a, [wEX + 2]             ; a:h:l = x
+.times
+    srl b
+    jr nc, .noAdd
+    add hl, de
+    adc c
+.noAdd
+    sla e
+    rl d
+    rl c
+    inc b
+    dec b
+    jr nz, .times
+    pop bc                      ; a:h = the last line's x, in pixels
+    or a
+    jr z, .lastIn
+    rla
+    ld b, 1                     ; (left: x 0)
+    jr c, .lastSide
+    ld b, 161
+    jr .lastSide
+.lastIn
+    ld a, h
+    cp 161
+    jr c, .sided
+    ld b, 161
+.lastSide
+    ld a, [wEX + 2]             ; and the first line's
+    or a
+    jr z, .firstIn
+    rla
+    ld a, 1
+    jr c, .firstSide
+    ld a, 161
+    jr .firstSide
+.firstIn
+    ld a, [wEX + 1]
+    cp 161
+    jr c, .sided
+    ld a, 161
+.firstSide
+    cp b
+    jr nz, .sided
+    ld [wESide], a
+.sided
     ld a, [wRResume]            ; put off part way last time: on from there
     or a
     jr z, .slowFresh
@@ -3240,7 +3524,7 @@ WalkScreen:
     ld d, [hl]
     ld h, b
     ld l, a
-    jr .slowStopped
+    jp .slowStopped
 .slowPart
     ld e, a
     ld a, 1
@@ -3249,6 +3533,9 @@ WalkScreen:
     ld a, c
     add e
     ld b, a                     ; b = the line to stop at
+    ld a, [wESide]
+    or a
+    jp nz, .oneSide
     ld a, [wRMode]
     or a
     jr nz, .slowSide
@@ -3306,6 +3593,90 @@ WalkScreen:
     call RamSlowS
 .slowWalked
     ld a, [wRAbort]             ; stopped part way: where, for next time
+    or a
+    ret z
+    jp .slowStopped
+.oneSide                        ; every line takes x a - 1 (0 or 160): c = the first, b = the stop
+    dec a
+    ld e, a
+    ld l, b
+    ld a, [wRMode]
+    or a
+    jr z, .sideQuads
+    ld b, SPAN_L
+    dec a
+    jr nz, .sideRight
+.sideLeft                       ; (the leftmost stays)
+    ld a, [bc]
+    cp e
+    jr c, .sideLeftNext
+    ld a, e
+    ld [bc], a
+.sideLeftNext
+    inc c
+    ld a, c
+    cp l
+    jr nz, .sideLeft
+    jr .sideDone
+.sideRight
+    inc b
+.sideRightLine
+    ld a, [bc]
+    cp e
+    jr nc, .sideRightNext
+    ld a, e
+    ld [bc], a
+.sideRightNext
+    inc c
+    ld a, c
+    cp l
+    jr nz, .sideRightLine
+    jr .sideDone
+.sideQuads                      ; (as Visit)
+    ld a, [wRQ]
+    ld d, a
+    ld h, a
+    dec h
+.sideQuad
+    ld b, SPAN_T
+    ld a, [bc]
+    cp d
+    jr z, .sideWiden
+    cp h
+    jr z, .sideWiden
+    or a
+    jr nz, .sideQuadNext
+    ld a, d
+    ld [bc], a
+    dec b
+    ld a, e
+    ld [bc], a
+    dec b
+    ld [bc], a
+    jr .sideQuadNext
+.sideWiden
+    ld a, d
+    ld [bc], a
+    dec b
+    ld a, [bc]
+    cp e
+    jr nc, .sideRKept
+    ld a, e
+    ld [bc], a
+.sideRKept
+    dec b
+    ld a, [bc]
+    cp e
+    jr c, .sideQuadNext
+    ld a, e
+    ld [bc], a
+.sideQuadNext
+    inc c
+    ld a, c
+    cp l
+    jr nz, .sideQuad
+.sideDone
+    ld a, [wRAbort]             ; stopped part way: the line, for next time (x is not used)
     or a
     ret z
 .slowStopped

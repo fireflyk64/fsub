@@ -1148,6 +1148,7 @@ IF DEF(PROF)
     ld [wSprBusy], a
 ENDC
     call BuildLines
+    call LateTurn               ; (the road's lines slid by what the car has turned since)
     call LinkPump
     call DrawRivals
     call UpdateObject           ; (after the rivals: a boost pad's palette wins on its lines)
@@ -1160,26 +1161,47 @@ ENDC
     ldh a, [hBuiltScx]          ; everything for this picture is staged: let VBlank show it
     dec a
     ldh [hReady], a
+    ld a, [wRShowNow]           ; (should it ever have run past VBlank, it goes up a frame
+    or a                        ; later: the next follows that, not this)
     ldh a, [hFrame]
+    jr z, .inTime
+    ld b, a
+    ldh a, [hVBlank]
+    add b
+.inTime
     ld [wRLastShow], a
     xor a
     ld [wRHeld], a
     STAGE 3
     ret
 
-; How many lines showing a picture took (from hSpriteFrom).  In a frame that may show one, the
-; road's work before it (BuildRoad) ends that much before VBlank and a little more:
-; wRSprDeadline.  With what it took lately (falling back a line a time).
+; What showing a picture took (from hSpriteFrom), with what it took lately (falling back slowly):
+; wSpriteLines.  Not in lines of the screen but in lines' worth of the main loop's time (EffLine):
+; a ground line, with the line interrupt in it, is worth two thirds of a line elsewhere, so a
+; show timed up in the sky says truly what one down the ground will take.  From it, the line the
+; road's work must end by for its picture to be shown the same frame: wRSprDeadline.
+DEF SHOW_MARGIN EQU 6
+DEF EFF_VBLANK  EQU 48 + 57 + 8     ; EffLine of line 144
 SpriteTime:
     ldh a, [hSpriteFrom]
-    ld b, a
+    cp 144
+    jr c, .from
+    xor a                       ; (begun in VBlank: from the top, near enough)
+.from
+    ld d, a
+    call EffLine
+    ld e, a
     ldh a, [rLY]
-    cp b
-    jr nc, .noWrap
-    add 154
-.noWrap
-    sub b                       ; lines taken
-    ld b, a
+    cp 144
+    jr nc, .over
+    cp d
+    jr nc, .to
+.over
+    ld a, 144                   ; (it ran into VBlank)
+.to
+    call EffLine
+    sub e
+    ld b, a                     ; what it took
 IF DEF(PROF)
     ld [wSprRaw], a
 ENDC
@@ -1199,19 +1221,54 @@ ENDC
 .kept
     ld [wSpriteLines], a
     ld b, a
-    ld a, 134                   ; the road's work ends by 134 - that (70..R_DEADLINE)
+    ld a, EFF_VBLANK - SHOW_MARGIN - 2  ; the road's work ends that much before VBlank: as a line
     sub b
     jr c, .least
-    cp 70
+    cp 49
+    jr c, .line                 ; (up in the sky: as it is)
+    sub 48                      ; down the ground: 48 + 3/2 of the rest
+    ld b, a
+    srl a
+    add b
+    add 48
+.line
+    cp 60
     jr c, .least
     cp R_DEADLINE + 1
     jr c, .set
     ld a, R_DEADLINE
     jr .set
 .least
-    ld a, 70
+    ld a, 60
 .set
     ld [wRSprDeadline], a
+    ret
+
+; a = a line of the screen (0..144) -> a = the main loop's time from the top of the frame to it,
+; in lines free of the line interrupt (which runs on ground lines: 2/3 of each is the loop's).
+; Keeps d, e, hl.
+EffLine:
+    cp SKY_END + 1
+    ret c
+    cp HUD_LINE + 1
+    jr nc, .bar
+    sub SKY_END
+    ld c, a                     ; 2/3: 1/2 + 1/8 + 1/32
+    srl a
+    ld b, a
+    srl a
+    srl a
+    add b
+    ld b, a
+    ld a, c
+    swap a
+    and $0F
+    srl a
+    add b
+    add SKY_END
+    ret
+.bar
+    sub HUD_LINE - SKY_END - 57
     ret
 
 MainLoop:
@@ -1260,9 +1317,9 @@ MainLoop:
     or a
     jr nz, .show                ; one finished already: show it, then on with the next
     inc a                       ; (one may be finished in time: Render comes back as soon as it
-    ld [wRShowNow], a           ; is, and leaves room for showing it)
-    ld a, [wRSprDeadline]
-.road
+    ld [wRShowNow], a           ; is, and it is shown if there is still time.  The road's work
+    ld a, R_HOLD_DEADLINE       ; does not stop at the last line that would leave time: a piece
+.road                           ; that ran past it would only run after the frame's tail instead)
     ld [wRDeadline], a
     STAGE 3
     call BuildRoad
@@ -1272,15 +1329,15 @@ MainLoop:
     ld a, [wRHeld]
     or a
     jr z, .shown
-    ld a, [wSpriteLines]        ; (time still to show it before VBlank?  Else it goes up at the
-    add 4                       ; start of the next frame: shown a frame late, not a frame late
-    ld b, a                     ; and then the next one a frame early)
-    ldh a, [rLY]
-    cp 144
-    jr nc, .shown
+    ldh a, [rLY]                ; (time still to show it before VBlank?  Else it goes up at the
+    cp 144                      ; start of the next frame: shown a frame late, not a frame late
+    jr nc, .shown               ; and then the next one a frame early)
+    call EffLine
+    ld b, a
+    ld a, [wSpriteLines]
+    add SHOW_MARGIN
     add b
-    jr c, .shown
-    cp 144
+    cp EFF_VBLANK + 1
     jr nc, .shown
 .show
     call ShowPicture
@@ -1348,16 +1405,12 @@ BuildLines:
     call .swap3
     ld c, LOW(hPosCoarse)
     call .swap1
-    ld c, LOW(hSkyX + 1)
-    call .swap1
-    call .build
+    call .build                 ; (the sky as it is now: LateTurn slides the road to match)
     ld hl, wShowSwap            ; (and back)
     ld de, wShowSwap
     ld c, LOW(hPos)
     call .swap3
     ld c, LOW(hPosCoarse)
-    call .swap1
-    ld c, LOW(hSkyX + 1)
     jr .swap1
 .swap3                          ; [hl] <- HRAM c.., HRAM c.. <- [de], 3 bytes (or 1)
     call .swap1

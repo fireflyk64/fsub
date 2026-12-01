@@ -124,6 +124,79 @@ NEO CITY's remaining late pictures are almost all at the 5-vertex floor with hea
 (WalkScreen/Visit), finished in their show frame between lines 77 and 101. Showing them would
 take up to ~63 lines, which no longer fits before VBlank.
 
+## Round 3: stalls, even motion, steering lag
+
+The gentle test bot hid most of the trouble, so the timing runs now use five drivers (`DRV=` in
+tools/perf/framepro.js): `center` (the old one), `weave2` (swings to the cone both ways about
+the middle), `weave` and `left` (into the wall and along it), `rand` (random key holds).
+1500 frames each on four tracks: 20 runs, 30,000 frames.
+
+| | Before this round | After |
+|---|---|---|
+| Late pictures (3 frames or more on screen), all 20 runs | 38 | 5 (NEO CITY 2 + 2, GOLD WIND 1) |
+| Road frozen | once, 258 frames (BLUE DEEP, weaving) | never |
+| "3 frames then 1" | twice | never |
+| Pictures that move on by 1 or 3 frames' travel, not 2 | 5-8% (NEO CITY, BLUE DEEP) | none but the late ones |
+| A picture's age when it goes up | 2, 3 or 4 frames, by turns | 3, always |
+| Steering seen | with the picture: 2-4 frames on | 1 frame on (LateTurn) |
+
+What was wrong, and what was done:
+
+1. **The road could freeze.** RenderLate took any line under 60 for the next frame, so a frame
+   whose work ended early gave it no time. An off-screen edge that had to fit whole before a show
+   frame's short deadline then never ran, until hFrame wrapped. Now hVBlank tells the frame's
+   own lines from the next frame's, and no piece of an edge has to fit whole.
+2. **The off-screen edge walk** (an end beyond -88..391 pixels; the heavy tail's WalkScreen and
+   Visit) is two RAM loops with x in registers (RamSlowQ, RamSlowS): about 45 cycles a line,
+   from about 100. It stops part way like the quick walks. An edge that is off the same side of
+   the screen on its first and last line takes that side's x on every line with no x worked out
+   (decided from the walk's own numbers, so the lines are the same). Edges wholly above the
+   ground are dropped before their set-up.
+3. **Every picture is of the car two frames before it goes up** (PickMoment, RecordMoment).
+   A picture used to be of the car whenever its work began, which was 2 to 4 frames before it
+   showed. The car's last four frames are kept; a picture begun in its moment's frame takes the
+   car as it is, one begun late takes it a frame back, one begun a frame early takes a guess
+   (this frame + its change), checked when that frame comes and the picture begun again if the
+   guess is out (SPEC_POS / SPEC_X / SPEC_FACING). About a quarter to a half of guesses are out
+   with these bang-bang bots.
+4. **LateTurn: the steering shows without waiting for a picture.** As a picture goes up, its
+   lines' SCX are slid by what the car has turned and moved across since its moment: line d
+   below the horizon by A - d * step pixels (a turn slides the far road, not the road under the
+   car; a move across slides the near road). Up to 3 steps of turn and 8 pixels across. Against
+   a true redraw (tools/perf/warp.py, render_ref.py): 3.5 -> 0.8 pixels after a turn, 1.2 -> 0.4
+   after a move across; in the game under PyBoy (warptest.py) about half the error. The sky is
+   now drawn as it is at the show, to match. About 1k cycles a picture when turning.
+5. **Shows are timed in interrupt-free lines** (EffLine: a ground line counts 2/3). A show timed
+   up in the sky took far more lines down the ground, ran past VBlank, and gave 3-then-1. Should
+   one ever run past VBlank again, the next picture follows the frame it really went up in.
+6. **A show frame's road work runs to the hold deadline.** It used to stop where a show would
+   still fit, and a piece that did not fit before that ran after the frame's tail instead, with
+   no show after it.
+7. **The vertex estimate counts each frame's own work** (R_V_FRAME 18 lines a frame on the way).
+
+Tried and dropped this round:
+- *R_MINV 3* (a picture short of time with as few as 3 vertices): no late pictures at all, but
+  a walk cut that near, in a corner too far round for a vanishing point, ends the road a few
+  lines up the screen for a picture. Back to 5.
+- *Never cutting a walk where the road cannot run on to a vanishing point:* 19-41 late pictures
+  a run on NEO CITY.
+- *Showing before the picture is finished* (stripes and sprites first, then the road to line
+  136): the same work in the same two frames, no gain.
+
+**What is left is capacity, not scheduling.** On NEO CITY and BLUE DEEP more than half the walks
+are cut short for time (wRTrimN), and in about 60% of those the last heading is past 70 degrees,
+so the far road ends there rather than running on (wRCutN). That was so before this round too.
+The cures are the open options below: the border (1), and two new ones:
+- **A vanishing point out to ~87 degrees** (RTan has 70): a cut walk's road would run on in most
+  of those cases. The off-screen walk can take it now. It changes uncut pictures too (roads that
+  end at 70-87 degrees today), so it wants looking at.
+- **Bigger steps when short of time** (the LOD distances brought in for that picture), so the
+  walk reaches the road's end with fewer vertices instead of stopping.
+
+Tools are now in tools/perf/ (they were in a scratchpad): framepro.js, even.js (moments, lag,
+guesses, cut walks; `LATE=1` lists late pictures), edgeprof.js, splitchk.js, bshot.js, rtest.py,
+warptest.py, warp.py. PROF build: `rgbasm -I include -D PROF`.
+
 ## Dead ends: tried and dropped
 
 **Rendering:**
