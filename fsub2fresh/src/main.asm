@@ -30,7 +30,8 @@ DEF BANK_FWD    EQU 4
 DEF BANK_PALN   EQU 5
 DEF BANK_SONG   EQU 6                       ; four songs, a bank each
 DEF BANK_PALF   EQU 10
-DEF BANK_ROAD   EQU 11
+DEF BANK_FIN    EQU 11                      ; Finalize's lines and tables
+DEF BANK_ROAD   EQU 12
 
 DEF LCDC_SKY    EQU LCDCF_ON | LCDCF_WIN9C00 | LCDCF_WINON | LCDCF_OBJ16 | LCDCF_OBJON | LCDCF_BGON | LCDCF_BG9C00
 DEF LCDC_GROUND EQU LCDCF_ON | LCDCF_WIN9C00 | LCDCF_WINON | LCDCF_OBJ16 | LCDCF_OBJON | LCDCF_BGON
@@ -324,6 +325,7 @@ Start:
     ld bc, DmaCode.end - DmaCode
     call Copy
     call InitRivals
+    call EngineOn
     ld a, FIRST_LINE - 1
     ldh [rLYC], a
     ld a, HUD_LINE
@@ -361,6 +363,7 @@ MainLoop:
     call PlaceRivals
     call Finalize
     call BuildPal
+    call DriveSound
 
     ld a, BANK_SONG
     BANK_A
@@ -946,6 +949,14 @@ Drive:
     ld [wA], a
     ld a, h
     ld [wA + 1], a
+    ld a, [wRailCool]                       ; (its rattle, not more than twice a second)
+    or a
+    jr nz, .rattled
+    ld a, 30
+    ld [wRailCool], a
+    ld a, SFX_ROCK
+    call Sfx
+.rattled
     ; touching the rail costs speed ...
     ld a, [wSpeed]
     ld l, a
@@ -1273,6 +1284,8 @@ RenderRoad:
 ; ---------------------------------------------------------------------------------------
 ; Spans -> SCY and SCX of every ground line, into the back buffer.
 Finalize:
+    ld a, BANK_FIN                          ; (BuildPal, next, leaves BANK_TAB in again)
+    BANK_A
     ldh a, [hBackHi]
     ld b, a
     ld c, BUF_FIRST + 1
@@ -2012,9 +2025,9 @@ SECTION "turn tables", ROM0[ROT_PAGE << 8]
 RotD:
     INCBIN "build/rot.bin"
 
-; Page-aligned tables for Finalize and BuildPal (BANK_TAB is mapped while they run).
+; Page-aligned tables for Finalize (in its bank).
 MACRO PAGE
-SECTION "\1", ROMX, BANK[BANK_TAB], ALIGN[8]
+SECTION "\1", ROMX, BANK[BANK_FIN], ALIGN[8]
 \1:
     INCBIN \2
 ENDM
@@ -2126,7 +2139,7 @@ MACRO FIN_LINE
     inc l
 ENDM
 
-SECTION "finalize lines", ROMX, BANK[BANK_TAB]
+SECTION "finalize lines", ROMX, BANK[BANK_FIN]
 FinalizeLines:
     REPT D_END - D_TOP
         FIN_LINE
@@ -2135,6 +2148,7 @@ FinalizeLines:
 
 SECTION "rival code", ROMX, BANK[BANK_TAB]
 INCLUDE "src/rivals.asm"
+INCLUDE "src/sound.asm"
 
 SECTION "squares", ROMX, BANK[BANK_TAB], ALIGN[8]
 SqrTab:   INCBIN "build/sqr.bin"            ; n * n / 4 for n = 0..511: low bytes, then high
@@ -2218,6 +2232,14 @@ wSegGone:  ds 1
 wOrder:    ds NUM_RIVALS                    ; the rivals' records, nearest behind us first
 wRivCap:   ds 1
 wShove:    ds 2
+wRev:      ds 1                             ; the engine note's rev above (or below) the speed's
+wSfxPtr:   ds 2
+wSfxWait:  ds 1
+wSfxPri:   ds 1
+wSfxNew:   ds 1
+wSfxNewPri: ds 1
+wSfxMuted: ds 1
+wRailCool: ds 1
 wOamUsed:  ds 1
 
 SECTION "oam shadow", WRAM0, ALIGN[8]
@@ -2292,6 +2314,7 @@ hRflag:    ds 1
 hRi:       ds 1
 hOamLo:    ds 1
 hSortAt:   ds 1
+hEngineMode: ds 1
 hSk:       ds 1
 hSc:       ds 1
 hPhi:      ds 2

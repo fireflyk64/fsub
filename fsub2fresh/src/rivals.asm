@@ -143,15 +143,18 @@ MoveRivals:
     ld [hl-], a
     ld [hl], c
 .sorted
-    ld a, [wRivCap]                         ; off the grid: the field's pace builds up
+    ld hl, wRivCap                          ; off the grid: the field's pace builds up
+    ld a, [hl]
     inc a
     jr z, .capDone
-    ldh a, [hFrame]
-    rra
-    jr c, .capDone
-    ld hl, wRivCap
-    inc [hl]
+    ld [hl], a
 .capDone
+    ld hl, wRailCool
+    ld a, [hl]
+    or a
+    jr z, .cool
+    dec [hl]
+.cool
     ld hl, wShove                           ; a bump still sliding us
     ld a, [hl+]
     ld h, [hl]
@@ -366,6 +369,8 @@ MoveRivals:
     or a
     jr nz, .next                            ; (already reeling from the last knock)
     ld [hl], STUN_TIME                      ; ... it reels, and moves a lane away
+    ld a, SFX_CRUNCH
+    call Sfx
     inc l
     inc l
     ld a, [hl]
