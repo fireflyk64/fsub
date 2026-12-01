@@ -56,11 +56,12 @@ DEF R_LATE      EQU 146             ; ...until this one (a little into VBlank: t
                                     ; starts that much later), and on in the next frame
 DEF R_CADENCE   EQU 2               ; a new picture is shown this many frames after the last at
                                     ; the soonest: an even 30 a second, not 30 to 60 by turns
-DEF R_MINV      EQU 5               ; vertices a picture has (if the road goes that far), time or
+DEF R_MINV      EQU 3               ; vertices a picture has (if the road goes that far), time or
                                     ; not; past that, each only if there is time (TimeForVertex):
 DEF R_V_STEP    EQU 12              ; ...lines of the screen its step of the walk takes,
 DEF R_V_EDGES   EQU 22              ; ...each vertex's edges,
 DEF R_V_FIXED   EQU 60              ; ...and the road's set-up and Finalize
+DEF R_V_FRAME   EQU 18              ; ...and what a frame's own work takes before the road's
 DEF R_HOLD_DEADLINE EQU 136         ; Render's deadline in a frame that shows nothing new (the
                                     ; sound and the status bar after it; RenderLate on to R_LATE)
 DEF ROAD_STAMP  EQU 200             ; (a line buffer's SCX page: the picture of the road it has)
@@ -383,7 +384,7 @@ TimeForVertex:
     jr nz, .none                ; (late already)
     ld e, a                     ; frames from this one to that one
     ld hl, 0
-    ld bc, 154
+    ld bc, 154 - R_V_FRAME      ; (each frame on the way has its own work first)
 .frames
     ld a, e
     or a
