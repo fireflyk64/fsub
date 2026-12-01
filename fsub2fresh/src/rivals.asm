@@ -38,7 +38,9 @@ DEF HIT_W        EQU 9                      ; ... and across (wA's units)
 DEF SHOVE        EQU $0300                  ; a bump slides the player this much a frame, dying away
 DEF LANE_GAP     EQU 22
 DEF LANE_MAX     EQU 33
-DEF LATE_LY      EQU 71                     ; PlaceRivals starting on this line or later is late
+DEF KNOCK_COST   EQU 3                      ; energy a bump costs
+DEF RAIL_COST    EQU 5                      ; ... and the rail
+DEF LATE_LY      EQU 77                     ; PlaceRivals starting on this line or later is late
 
 ; a * e -> hl, unsigned (quarter squares).  Destroys a, bc, d.
 MulU8:
@@ -100,7 +102,7 @@ RivalStart:                                 ; the grid: everyone ahead of the pl
     RIVAL 160, 17, 33, 4
     RIVAL 200, 20, -11, 5
     RIVAL 240, 23, 11, 6
-    RIVAL 280, 26, -33, 7
+    RIVAL 280, 26, -33, 1
 
 ; Move every rival a frame, and bump the player off any it touches.
 MoveRivals:
@@ -333,11 +335,14 @@ MoveRivals:
     dec l
     ld [hl], e
     ; --- touching the player?
+    ld a, [wAir]
+    or a
+    jp nz, .next
     ld a, b
     or a
     jr z, .justAhead
     inc a
-    jr nz, .next
+    jp nz, .next
     ld a, d
     cp -HIT_LEN
     jr c, .next
@@ -372,6 +377,8 @@ MoveRivals:
     ld [hl], STUN_TIME                      ; ... it reels, and moves a lane away
     ld a, SFX_CRUNCH
     call Sfx
+    ld a, KNOCK_COST
+    call Damage
     inc l
     inc l
     ld a, [hl]
@@ -531,7 +538,9 @@ PlaceRivals:
     ld a, [hl]
     ldh [hRpal], a
     ld a, b
-    jp .haveD
+    call ProjectLine
+    jr nc, .placed
+    jr .hidden
 .late                                       ; no time this frame: one in four afresh, the
     ldh a, [hRi]                            ; rest where they were
     ld c, a
@@ -568,192 +577,9 @@ PlaceRivals:
     inc l
     ld a, [hl]
     ldh [hRpal], a
-    ld a, b
-    or a
-    jr z, .ahead
-    cp NSEG - 1
-    jr c, .ahead
-    inc a
-    jp nz, .hidden
-    ld a, c                                 ; just behind the car: still on the screen?
-    cp -(CAR_Z - RIV_NEAR_Z)
-    jp c, .hidden
-    add CAR_Z - RIV_NEAR_Z
-    jp .nearLine
-.ahead
-    ldh a, [hRo]
-    add c
-    ld e, a
-    ld a, b
-    adc 0
-    jr nz, .gotT
-    ld e, c                                 ; (in the car's own chunk: measured from the car)
-.gotT                                       ; a = which stretch, e = how far into it
-    ldh [hRk], a
-    ld a, e
-    ldh [hRt], a
-.reach                                      ; is the road summed to the end of its chunk yet?
-    ld a, [wNSeg]
-    dec a
-    ld l, a
-    ldh a, [hRk]
-    cp l
-    jr c, .reached
-    ld a, [wSegGone]
-    or a
-    jp nz, .hidden
-    call MoreRoad
-    jr .reach
-.reached                                    ; along its chunk's chord, as far as it is into it
-    add LOW(wSegCos)
-    ld l, a
-    ld h, HIGH(wSegCos)
-    ld e, [hl]
-    ldh a, [hRt]
-    call MulU8
-    ld c, h
-    ldh a, [hRk]
-    add a
-    add LOW(wSegZ)
-    ld l, a
-    ld h, HIGH(wSegZ)
-    ld a, [hl+]
-    add c
-    ld c, a
-    ld a, [hl]
-    adc 0
-    ld b, a                                 ; bc = the centre line's depth there
-    ldh a, [hRk]
-    or a
-    jr nz, .zDone                           ; (further off than our own chunk: near enough)
-    push bc
-    ld a, [wSegIdx]                         ; a car off the centre of a road that runs across
-    ld l, a                                 ; the view is nearer or further by that much
-    ld h, HIGH(RSinTab)
-    ld e, [hl]
-    ldh a, [hRa]
-    bit 7, a
-    jr z, .aPos
-    cpl
-    inc a
-.aPos
-    call MulU8
-    add hl, hl
-    ld e, h
-    pop bc
-    ld a, [wSegSign]
-    ld l, a
-    ldh a, [hRa]
-    xor l
-    bit 7, a
-    jr nz, .further
-    ld a, c
-    sub e
-    ld c, a
-    jr nc, .zDone
-    dec b
-    jr .zDone
-.further
-    ld a, c
-    add e
-    ld c, a
-    jr nc, .zDone
-    inc b
-.zDone
-    ld a, b
-    or a
-    jr nz, .farZ
-    ld a, c
-    sub RIV_NEAR_Z
-    jp c, .hidden
-.nearLine                                   ; a = depth - RIV_NEAR_Z, under 256
-    ld l, a
-    ld h, HIGH(DNear)
-    ld a, [hl]
-    jr .haveLine
-.farZ
-    cp 8
-    jp nc, .hidden
-    ld a, c
-    sub RIV_NEAR_Z
-    ld l, a
-    ld a, b
-    sbc 0
-    ld a, l
-    jr z, .nearLine
-    ld a, c
-    REPT 3
-        srl b
-        rra
-    ENDR
-    ld l, a
-    ld h, HIGH(DFar)
-    ld a, [hl]
-.haveLine
-    cp RIV_D_MIN
-    jp c, .hidden
-    cp D_END - 1                            ; (nearer than the last line: it would hang over
-    jp nc, .hidden                          ; the status bar)
-.haveD
-    ldh [hRd], a
-    ld l, a
-    ld h, HIGH(wSpanL)
-    ld b, [hl]
-    inc h
-    ld c, [hl]                              ; b, c = the road's edges on that line (x + 48)
-    ld a, b
-    inc a
-    jp z, .hidden
-    ld a, c
-    or a
-    jp z, .hidden
-    ld a, b
-    or a
-    jr z, .tableWidth
-    ld a, c
-    inc a
-    jr z, .tableWidth
-    ld a, c
-    sub b
-    jp c, .hidden
-    jp z, .hidden
-    jr .haveWidth
-.tableWidth                                 ; an edge off the screen: the width a straight has
-    ld h, HIGH(RWidth)
-    ld a, [hl]
-.haveWidth
-    ldh [hRw], a
-    ld e, a
-    push bc
-    ldh a, [hRa]
-    add 64
-    ld l, a
-    ld h, HIGH(RFrac)
-    ld a, [hl]
-    call MulU8                              ; h = px from the left edge
-    pop bc
-    ld a, b
-    or a
-    jr z, .fromRight
-    add h
-    jp c, .hidden
-    jr .haveX
-.fromRight
-    ld a, c
-    inc a
-    jp z, .hidden
-    ldh a, [hRw]
-    sub h
-    ld l, a
-    ld a, c
-    sub l
-    jp c, .hidden
-.haveX
-    cp 41
-    jp c, .hidden
-    cp 216
-    jp nc, .hidden
-    ld b, a
+    call Project
+    jr c, .hidden
+.placed
     ldh a, [hRiv]
     add R_D
     ld l, a
@@ -864,6 +690,7 @@ PlaceRivals:
     ldh a, [hRflag]
     or a
     call z, .player
+    call PlaceObjects
     ld a, [wOamUsed]                        ; park what the last picture used and this does not
     ld b, a
     ld a, e
@@ -880,7 +707,10 @@ PlaceRivals:
 .player
     ld a, 1
     ldh [hRflag], a
-    ld a, HORIZON_Y + CAR_LINE - 8 + 16
+    ld a, [wZ + 1]                          ; (in the air: that much up the screen)
+    cpl
+    add HORIZON_Y + CAR_LINE - 8 + 16 + 1
+    ldh [hRw], a
     ld [de], a
     inc e
     ld a, 72 + 8
@@ -891,7 +721,7 @@ PlaceRivals:
     inc e
     ld [de], a
     inc e
-    ld a, HORIZON_Y + CAR_LINE - 8 + 16
+    ldh a, [hRw]
     ld [de], a
     inc e
     ld a, 80 + 8
@@ -903,6 +733,202 @@ PlaceRivals:
     xor a
     ld [de], a
     inc e
+    ret
+
+; Where a point on the road shows.  bc = units ahead of the car along the lap, hRa = across
+; the road -> hRd = its ground line, b = its x + 48; carry if it is out of sight.
+Project:
+    ld a, b
+    or a
+    jr z, .ahead
+    cp NSEG - 1
+    jr c, .ahead
+    inc a
+    jp nz, ProjectLine.hidden
+    ld a, c                                 ; just behind the car: still on the screen?
+    cp -(CAR_Z - RIV_NEAR_Z)
+    jp c, ProjectLine.hidden
+    add CAR_Z - RIV_NEAR_Z
+    jp .nearLine
+.ahead
+    ldh a, [hRo]
+    add c
+    ld e, a
+    ld a, b
+    adc 0
+    jr nz, .gotT
+    ld e, c                                 ; (in the car's own chunk: measured from the car)
+.gotT                                       ; a = which stretch, e = how far into it
+    ldh [hRk], a
+    ld a, e
+    ldh [hRt], a
+.reach                                      ; is the road summed to the end of its chunk yet?
+    ld a, [wNSeg]
+    dec a
+    ld l, a
+    ldh a, [hRk]
+    cp l
+    jr c, .reached
+    ld a, [wSegGone]
+    or a
+    jp nz, ProjectLine.hidden
+    call MoreRoad
+    jr .reach
+.reached                                    ; along its chunk's chord, as far as it is into it
+    add LOW(wSegCos)
+    ld l, a
+    ld h, HIGH(wSegCos)
+    ld e, [hl]
+    ldh a, [hRt]
+    call MulU8
+    ld c, h
+    ldh a, [hRk]
+    add a
+    add LOW(wSegZ)
+    ld l, a
+    ld h, HIGH(wSegZ)
+    ld a, [hl+]
+    add c
+    ld c, a
+    ld a, [hl]
+    adc 0
+    ld b, a                                 ; bc = the centre line's depth there
+    ldh a, [hRk]
+    or a
+    jr nz, .zDone                           ; (further off than our own chunk: near enough)
+    push bc
+    ld a, [wSegIdx]                         ; a car off the centre of a road that runs across
+    ld l, a                                 ; the view is nearer or further by that much
+    ld h, HIGH(RSinTab)
+    ld e, [hl]
+    ldh a, [hRa]
+    bit 7, a
+    jr z, .aPos
+    cpl
+    inc a
+.aPos
+    call MulU8
+    add hl, hl
+    ld e, h
+    pop bc
+    ld a, [wSegSign]
+    ld l, a
+    ldh a, [hRa]
+    xor l
+    bit 7, a
+    jr nz, .further
+    ld a, c
+    sub e
+    ld c, a
+    jr nc, .zDone
+    dec b
+    jr .zDone
+.further
+    ld a, c
+    add e
+    ld c, a
+    jr nc, .zDone
+    inc b
+.zDone
+    ld a, b
+    or a
+    jr nz, .farZ
+    ld a, c
+    sub RIV_NEAR_Z
+    jp c, ProjectLine.hidden
+.nearLine                                   ; a = depth - RIV_NEAR_Z, under 256
+    ld l, a
+    ld h, HIGH(DNear)
+    ld a, [hl]
+    jr .haveLine
+.farZ
+    cp 8
+    jp nc, ProjectLine.hidden
+    ld a, c
+    sub RIV_NEAR_Z
+    ld l, a
+    ld a, b
+    sbc 0
+    ld a, l
+    jr z, .nearLine
+    ld a, c
+    REPT 3
+        srl b
+        rra
+    ENDR
+    ld l, a
+    ld h, HIGH(DFar)
+    ld a, [hl]
+.haveLine
+    cp RIV_D_MIN
+    jp c, ProjectLine.hidden
+    cp D_END - 1                            ; (nearer than the last line: it would hang over
+    jp nc, ProjectLine.hidden                          ; the status bar)
+; ... and the same for a ground line already known (a): just the x.
+ProjectLine:
+    ldh [hRd], a
+    ld l, a
+    ld h, HIGH(wSpanL)
+    ld b, [hl]
+    inc h
+    ld c, [hl]                              ; b, c = the road's edges on that line (x + 48)
+    ld a, b
+    inc a
+    jp z, .hidden
+    ld a, c
+    or a
+    jp z, .hidden
+    ld a, b
+    or a
+    jr z, .tableWidth
+    ld a, c
+    inc a
+    jr z, .tableWidth
+    ld a, c
+    sub b
+    jp c, .hidden
+    jp z, .hidden
+    jr .haveWidth
+.tableWidth                                 ; an edge off the screen: the width a straight has
+    ld h, HIGH(RWidth)
+    ld a, [hl]
+.haveWidth
+    ldh [hRw], a
+    ld e, a
+    push bc
+    ldh a, [hRa]
+    add 64
+    ld l, a
+    ld h, HIGH(RFrac)
+    ld a, [hl]
+    call MulU8                              ; h = px from the left edge
+    pop bc
+    ld a, b
+    or a
+    jr z, .fromRight
+    add h
+    jp c, .hidden
+    jr .haveX
+.fromRight
+    ld a, c
+    inc a
+    jp z, .hidden
+    ldh a, [hRw]
+    sub h
+    ld l, a
+    ld a, c
+    sub l
+    jp c, .hidden
+.haveX
+    cp 41
+    jp c, .hidden
+    cp 216
+    jp nc, .hidden
+    ld b, a
+    or a
+    ret
+.hidden
+    scf
     ret
 
 ; One more chunk of the road ahead: wSeg*[wNSeg] from the chunk before it.  Sets wSegGone

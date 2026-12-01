@@ -326,6 +326,8 @@ Start:
     call Copy
     call InitRivals
     call EngineOn
+    ld a, HEALTH_MAX
+    ld [wHealth], a
     ld a, FIRST_LINE - 1
     ldh [rLYC], a
     ld a, HUD_LINE
@@ -359,6 +361,7 @@ MainLoop:
     call ReadKeys
     call Drive
     call MoveRivals
+    call UpdateObjects
     call RenderRoad
     call PlaceRivals
     call Finalize
@@ -956,6 +959,8 @@ Drive:
     ld [wRailCool], a
     ld a, SFX_ROCK
     call Sfx
+    ld a, RAIL_COST
+    call Damage
 .rattled
     ; touching the rail costs speed ...
     ld a, [wSpeed]
@@ -2149,6 +2154,7 @@ FinalizeLines:
 SECTION "rival code", ROMX, BANK[BANK_TAB]
 INCLUDE "src/rivals.asm"
 INCLUDE "src/sound.asm"
+INCLUDE "src/objects.asm"
 
 SECTION "squares", ROMX, BANK[BANK_TAB], ALIGN[8]
 SqrTab:   INCBIN "build/sqr.bin"            ; n * n / 4 for n = 0..511: low bytes, then high
@@ -2166,6 +2172,7 @@ RSinTab:  INCBIN "build/rsin.bin"
 
 SECTION "small tables", ROMX, BANK[BANK_TAB]
 PaceTab:  INCBIN "build/pace.bin"
+Things:   INCBIN "build/things.bin"
 SecTab:   INCBIN "build/sec.bin"
 TanTab:   INCBIN "build/tan.bin"
 AccelTab: INCBIN "build/accel.bin"
@@ -2240,8 +2247,16 @@ wSfxNew:   ds 1
 wSfxNewPri: ds 1
 wSfxMuted: ds 1
 wRailCool: ds 1
+wHealth:   ds 1
+wDirt:     ds 1                             ; frames of dirt drag left
+wAir:      ds 1                             ; off a jump pad, in the air
+wZ:        ds 2                             ; ... how high (pixels, 8.8)
+wVZ:       ds 2                             ; ... and rising how fast
 wLateCount: ds 2                            ; frames the rivals were left as they were (a meter)
 wOamUsed:  ds 1
+
+SECTION "objects", WRAM0, ALIGN[8]
+wObjs:     ds O_SIZE * OBJ_SLOTS
 
 SECTION "oam shadow", WRAM0, ALIGN[8]
 wOam:      ds 160
@@ -2317,6 +2332,7 @@ hOamLo:    ds 1
 hSortAt:   ds 1
 hEngineMode: ds 1
 hRlate:    ds 1
+hOk:       ds 1
 hSk:       ds 1
 hSc:       ds 1
 hPhi:      ds 2

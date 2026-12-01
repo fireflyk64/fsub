@@ -69,6 +69,13 @@ function parseScript(text) {
       if (th > want + 0.6) held.L = true;
     }
     const on = (name) => script.some((s) => s.key === name && f >= s.from && f <= s.to);
+    for (const [name, target] of [['left', -34], ['right', 34]]) if (on(name)) {     // keep to one side of the road
+      const a = (rw(sym.wA) << 16 >> 16) / 256, th = (rw(sym.wTheta + 1) << 16 >> 16) / 256;
+      const want = Math.max(-12, Math.min(12, -(a - target) * 0.35));
+      held.B = true;
+      if (th < want - 0.6) held.R = true;
+      if (th > want + 0.6) held.L = true;
+    }
     if (on('weave')) { held.B = true; held[(f >> 5) & 1 ? 'L' : 'R'] = true; }       // rough: swing side to side
     if (on('wall')) { held.B = true; held[(f >> 8) & 1 ? 'L' : 'R'] = true; }        // lean on a rail
     if (on('rand')) {                                                                // random stabs
@@ -88,6 +95,7 @@ function parseScript(text) {
       s: rb(sym.wS) | (rb(sym.wS + 1) << 8) | (rb(sym.wS + 2) << 16),
       a: rw(sym.wA), theta: rb(sym.wTheta) | (rb(sym.wTheta + 1) << 8) | (rb(sym.wTheta + 2) << 16),
       speed: rw(sym.wSpeed), turn: rw(sym.wTurn), cell: rb(sym.hCell), sub: rb(sym.hSub), ti: rb(sym.hTi),
+      air: rb(sym.wAir), z: rb(sym.wZ + 1), dirt: rb(sym.wDirt), health: rb(sym.wHealth),
       k: rw(sym.hKeep), load: rb(sym.hLoad), loadMax: rb(sym.hLoadMax), frame: rb(sym.hFrame),
       buf: ready ? page(ready) : null,
       spanL: page(sym.wSpanL >> 8).slice(8, 88), spanR: page(sym.wSpanR >> 8).slice(8, 88),

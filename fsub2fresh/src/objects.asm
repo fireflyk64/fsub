@@ -1,0 +1,437 @@
+; ---------------------------------------------------------------------------------------
+; Things on the road: patches lying on one side of it.  Dirt drags the car down to a crawl,
+; a recharge patch gives energy back, a jump pad throws the car into the air.  A chunk has at
+; most one (Things, by chunk); the next two ahead are kept in two slots and drawn as sprites
+; under the cars, placed on the road exactly as the rivals are (Project).
+
+DEF OBJ_SLOTS   EQU 2
+DEF O_KIND      EQU 0                       ; 0 = nothing; 1 dirt, 2 recharge, 3 jump; bit 7 = right side
+DEF O_LO        EQU 1                       ; units ahead of the car
+DEF O_HI        EQU 2
+DEF O_A         EQU 3                       ; across the road
+DEF O_D         EQU 4                       ; where it was last placed: ground line (0 = out of sight)
+DEF O_X         EQU 5                       ; ... and x + 48
+DEF O_CHUNK     EQU 6
+DEF O_SIZE      EQU 8
+DEF OBJ_OFS     EQU 64                      ; a patch's middle, units into its chunk
+DEF OBJ_A       EQU 34                      ; ... and across the road (wA's units)
+DEF OBJ_LEN     EQU 24                      ; the car is on it within this far along ...
+DEF OBJ_W       EQU 18                      ; ... and across
+DEF OBJ_AHEAD   EQU 4                       ; chunks ahead a thing is looked for
+DEF OBJ_D3      EQU 64                      ; from this ground line down: the 40 px patch
+DEF OBJ_D2      EQU 36                      ; ... 32 px
+DEF OBJ_D1      EQU 16                      ; ... 16 px; further off, nothing
+DEF KIND_DIRT   EQU 1
+DEF KIND_HEAL   EQU 2
+DEF KIND_JUMP   EQU 3
+DEF PATCH_TILE  EQU 10                      ; per kind six tiles: the 8, 12 and 16 line pieces
+DEF SHADOW_TILE EQU 28
+DEF PATCH_PAL   EQU 7                       ; dirt and jump pads: brown, light, black
+DEF HEAL_PAL    EQU 4                       ; a recharge patch borrows a rival's green
+DEF DIRT_TIME   EQU 30                      ; frames a patch drags for once driven into
+DEF DIRT_DRAG   EQU $30                     ; speed lost a frame, down to DIRT_SPEED
+DEF DIRT_SPEED  EQU 3
+DEF HEALTH_MAX  EQU 64
+DEF GRAVITY     EQU 3                       ; F-Zero's fall, in pixels of height (8.8) a frame
+DEF JUMP_VZ_MAX EQU $83
+
+; Every frame, after the driving: the car in the air, the dirt's drag, which things are
+; coming, and what the one under the car does.
+UpdateObjects:
+    ; --- in the air
+    ld a, [wAir]
+    or a
+    jr z, .onGround
+    ld hl, wVZ
+    ld a, [hl]
+    sub GRAVITY
+    ld [hl+], a
+    ld e, a
+    ld a, [hl]
+    sbc 0
+    ld [hl], a
+    ld d, a
+    ld hl, wZ
+    ld a, [hl]
+    add e
+    ld [hl+], a
+    ld a, [hl]
+    adc d
+    ld [hl], a
+    bit 7, a
+    jr z, .onGround
+    xor a                                   ; down
+    ld [hl-], a
+    ld [hl], a
+    ld [wAir], a
+    ld a, SFX_HIT
+    call Sfx
+.onGround
+    ; --- the dirt's drag
+    ld hl, wDirt
+    ld a, [hl]
+    or a
+    jr z, .noDirt
+    dec [hl]
+    ld a, [wSpeed + 1]
+    cp DIRT_SPEED
+    jr c, .noDirt
+    ld a, [wSpeed]
+    sub DIRT_DRAG
+    ld [wSpeed], a
+    jr nc, .noDirt
+    ld hl, wSpeed + 1
+    dec [hl]
+.noDirt
+    ; --- the next two things ahead
+    ld hl, wObjs
+    xor a
+    ldh [hOk], a
+.look
+    ld b, a                                 ; b = chunks ahead
+    ld a, [wS + 2]
+    add b
+    and 63
+    ld c, a
+    add LOW(Things)
+    ld e, a
+    adc HIGH(Things)
+    sub e
+    ld d, a
+    ld a, [de]
+    or a
+    jr z, .lookNext
+    ld d, a                                 ; d = what, c = its chunk
+    ld [hl+], a
+    ld a, [wS + 1]
+    ld e, a
+    ld a, OBJ_OFS
+    sub e
+    ld [hl+], a
+    ld a, b
+    sbc 0
+    ld [hl+], a                             ; units ahead = chunks * 256 + OBJ_OFS - ours
+    ld a, OBJ_A
+    bit 7, d
+    jr nz, .side
+    ld a, -OBJ_A
+.side
+    ld [hl+], a
+    inc l
+    inc l
+    ld a, [hl]
+    cp c
+    jr z, .sameThing
+    ld [hl], c                              ; a new thing in this slot: not placed yet
+    dec l
+    dec l
+    ld [hl], 0
+    inc l
+    inc l
+.sameThing
+    inc l
+    inc l
+    ldh a, [hOk]
+    inc a
+    ldh [hOk], a
+    cp OBJ_SLOTS
+    jr z, .found
+.lookNext
+    ld a, b
+    inc a
+    cp OBJ_AHEAD
+    jr nz, .look
+    ldh a, [hOk]                            ; fewer than two: the rest of the slots are empty
+.empty
+    cp OBJ_SLOTS
+    jr z, .found
+    ld [hl], 0
+    inc a
+    ld de, O_SIZE
+    add hl, de
+    jr .empty
+.found
+    ; --- is the car on one?  (the nearest: the first slot)
+    ld a, [wAir]
+    or a
+    ret nz
+    ld hl, wObjs
+    ld a, [hl+]
+    or a
+    ret z
+    ld d, a
+    ld a, [hl+]
+    add OBJ_LEN
+    ld c, a
+    ld a, [hl+]
+    adc 0
+    ret nz
+    ld a, c
+    cp 2 * OBJ_LEN + 1
+    ret nc
+    ld a, [wA + 1]
+    sub [hl]
+    add OBJ_W
+    cp 2 * OBJ_W + 1
+    ret nc
+    ld a, d
+    and 3
+    dec a
+    jr z, .dirt
+    dec a
+    jr z, .heal
+    ; a jump pad: up at a sixteenth of the speed (no faster than F-Zero's 4.5), and it costs a little
+    ld a, [wSpeed]
+    ld l, a
+    ld a, [wSpeed + 1]
+    ld h, a
+    cp 2
+    ret c                                   ; (too slow to leave the ground)
+    REPT 4
+        srl h
+        rr l
+    ENDR
+    ld d, h
+    ld e, l
+    REPT 4
+        srl h
+        rr l
+    ENDR
+    ld a, e
+    sub l
+    cp JUMP_VZ_MAX
+    jr c, .vzSet
+    ld a, JUMP_VZ_MAX
+.vzSet
+    ld [wVZ], a
+    xor a
+    ld [wVZ + 1], a
+    ld [wZ], a
+    ld [wZ + 1], a
+    inc a
+    ld [wAir], a
+    ld a, [wSpeed]
+    sub $74
+    ld [wSpeed], a
+    jr nc, .jumped
+    ld hl, wSpeed + 1
+    dec [hl]
+.jumped
+    ld a, SFX_BOOST
+    jp Sfx
+.dirt
+    ld a, DIRT_TIME
+    ld [wDirt], a
+    ret
+.heal                                       ; energy back, a point a frame
+    ld hl, wHealth
+    ld a, [hl]
+    cp HEALTH_MAX
+    ret nc
+    inc [hl]
+    ret
+
+; a = energy lost (a bump, the rail).  Keeps bc, de, hl.
+Damage:
+    push hl
+    ld hl, wHealth
+    cpl
+    inc a
+    add [hl]
+    jr c, .left
+    xor a
+.left
+    ld [hl], a
+    pop hl
+    ret
+
+; The things' sprites, after every car's (so under them).  de -> the next free sprite.
+PlaceObjects:
+    ld a, [wAir]                            ; in the air: the car's shadow stays on the road
+    or a
+    jr z, .noShadow
+    ld a, HORIZON_Y + CAR_LINE + 8
+    ld [de], a
+    inc e
+    ld a, 72 + 8
+    ld [de], a
+    inc e
+    ld a, SHADOW_TILE
+    ld [de], a
+    inc e
+    ld a, PATCH_PAL
+    ld [de], a
+    inc e
+    ld a, HORIZON_Y + CAR_LINE + 8
+    ld [de], a
+    inc e
+    ld a, 80 + 8
+    ld [de], a
+    inc e
+    ld a, SHADOW_TILE
+    ld [de], a
+    inc e
+    ld a, PATCH_PAL | OAMF_XFLIP
+    ld [de], a
+    inc e
+.noShadow
+    ld a, e
+    ldh [hOamLo], a
+    xor a
+.each
+    ldh [hRi], a
+    ld l, a
+    ld h, HIGH(wObjs)
+    ld a, [hl+]
+    or a
+    jp z, .next
+    ldh [hRpal], a                          ; (what it is)
+    ld a, [hl+]
+    ld c, a
+    ld a, [hl+]
+    ld b, a
+    ld a, [hl+]
+    ldh [hRa], a
+    ld a, [hl]                              ; where it was: as the rivals, its ground line is
+    cp RIV_D16                              ; worked out every other frame unless it is close
+    jr nc, .fresh
+    ld d, a
+    ldh a, [hRlate]
+    or a
+    jr nz, .asWas
+    ldh a, [hRi]
+    rra
+    rra
+    rra
+    ld e, a
+    ldh a, [hFrame]
+    xor e
+    rra
+    jr nc, .fresh
+    ld a, d
+    or a
+    jp z, .next
+    call ProjectLine
+    jr nc, .placed
+    jr .gone
+.asWas
+    ld a, d
+    or a
+    jp z, .next
+    ldh [hRd], a
+    inc l
+    ld b, [hl]
+    jr .draw
+.fresh
+    call Project
+    jr c, .gone
+.placed
+    ldh a, [hRi]
+    add O_D
+    ld l, a
+    ld h, HIGH(wObjs)
+    ldh a, [hRd]
+    ld [hl+], a
+    ld [hl], b
+    jr .draw
+.gone
+    ldh a, [hRi]
+    add O_D
+    ld l, a
+    ld h, HIGH(wObjs)
+    ld [hl], 0
+    jp .next
+.draw                                       ; hRd = its line, b = x + 48, hRpal = what
+    ldh a, [hOamLo]
+    ld e, a
+    ld d, HIGH(wOam)
+    ldh a, [hRpal]
+    and 3
+    dec a
+    ld c, a
+    add a
+    add c
+    add a
+    add PATCH_TILE
+    ld c, a                                 ; c = its first tile
+    ldh a, [hRpal]
+    and 3
+    cp KIND_HEAL
+    ld a, PATCH_PAL
+    jr nz, .palSet
+    ld a, HEAL_PAL
+.palSet
+    ldh [hRc], a
+    ld a, b
+    sub 48
+    ld b, a                                 ; b = sprite x of its middle's left half
+    ldh a, [hRd]
+    ld hl, PatchSize3
+    cp OBJ_D3
+    jr nc, .sized
+    ld hl, PatchSize2
+    cp OBJ_D2
+    jr nc, .sized
+    ld hl, PatchSize1
+    cp OBJ_D1
+    jr c, .next
+.sized
+    add HORIZON_Y
+    add [hl]
+    inc hl
+    ldh [hRw], a                            ; y
+    ld a, [hl+]
+    ldh [hRt], a                            ; how many pieces
+.piece
+    ldh a, [hRw]
+    ld [de], a
+    inc e
+    ld a, [hl+]
+    add b
+    ld [de], a
+    inc e
+    ld a, [hl+]
+    add c
+    ld [de], a
+    inc e
+    ldh a, [hRc]
+    or [hl]
+    inc hl
+    ld [de], a
+    inc e
+    ldh a, [hRt]
+    dec a
+    ldh [hRt], a
+    jr nz, .piece
+    ld a, e
+    ldh [hOamLo], a
+.next
+    ldh a, [hRi]
+    add O_SIZE
+    cp O_SIZE * OBJ_SLOTS
+    jp nz, .each
+    ldh a, [hOamLo]
+    ld e, a
+    ld d, HIGH(wOam)
+    ret
+
+; y to add to the ground line, pieces, then per piece: x, tile within the kind, flags
+DEF PP  EQU 0
+DEF PPX EQU OAMF_XFLIP
+PatchSize1:
+    db 4, 2
+    db 0, 0, PP
+    db 8, 0, PPX
+PatchSize2:
+    db 6, 4
+    db -8, 2, PP
+    db 0, 2, PPX
+    db 8, 2, PP
+    db 16, 2, PPX
+PatchSize3:                                 ; (the ends one size smaller, so the patch tapers)
+    db 8, 5
+    db -12, 2, PP
+    db -4, 4, PPX
+    db 4, 4, PP
+    db 12, 4, PPX
+    db 20, 2, PP

@@ -2,10 +2,12 @@
 
 A from-scratch rewrite of fsub2's road, following `FSUB2-DESIGN.md` and using the assets in
 `design/` (both in `../fsub2/` in this repository). Game Boy Color, double speed. So far: the road renderer, driving on NEO CITY's
-real course, the rail, the skyline, the city's stripes, the track's song. Not yet: rivals,
-objects, HUD, menu, the car's sounds, the owner's handling, the other three tracks, link play.
+real course, the rail, the skyline, the city's stripes, the track's song, seven rivals, the
+car's sounds, and three kinds of patch on the road (dirt, recharge, jump pad). Not yet: the
+owner's handling, the four cars, the other three tracks, menu, status bar and laps, boost pads,
+barriers, the tunnel, link play.
 The rest of fsub2 is being layered onto this road one part at a time, the frame's load
-measured after each (`tools/profmax.cjs`): see "The frame's budget" below.
+measured after each (`tools/profmax.cjs`, `tools/run.cjs`): see "The frame's budget" below.
 
 ## Build and run
 
@@ -76,19 +78,24 @@ leaning on the rail, random), 2,400 frames each:
 
 ## The frame's budget
 
-A frame is 35,112 cycles and every frame is a picture, so the heaviest frame is what counts.
-`node tools/profmax.cjs 1500 weave` (also `auto`, `wall`, `rand`):
+A frame is 35,112 cycles (154 lines) and every frame is a picture, so the heaviest frame is
+what counts. `node tools/run.cjs 2400 "wall:0-2400" build/run` prints the line each frame's
+work ended on; drivers `auto`, `weave`, `wall`, `rand`, `left`, `right`.
 
-| Part | Average | Heaviest frames |
+| Build | Average frame ends on line | Heaviest |
 |---|---|---|
-| Chain walk (`DrawChain`) | 10.7k | 16-17.8k |
-| Line interrupt | 5.9k | 6.3k |
-| `Finalize` (spans to SCY/SCX) | 4.0k | 4.4k |
-| `RenderRoad` set-up, multiplies, stripes | 3.2k | 3.5k |
-| Driving, keys | 0.9k | 1.0k |
-| Music | 0.45k | 1.5k |
-| **Busy** | **25.3k** | **32.5k** |
+| road alone, pictures uncapped | 90-100 | 144 |
+| road alone, `PIC_MAX=40` (now the default) | 89-97 | 123 |
+| + song, 7 rivals, the car's sounds, patches | 112-115 | 142-148 |
 
-The chain walk is about 1.7k + 240 cycles per stored byte of the picture (two bytes a vertex);
-everything else is flat. `PIC_MAX=40` caps the pictures (see the Makefile): the heaviest frame
-then ends on line 123 of 154, not 144.
+What was done to fit: no road picture stored with more than 40 bytes of vertices
+(`PIC_MAX`); the 16 x 8 multiplies by table (`MulU8`); the spans-to-scroll pass unrolled, one
+copy per line; rivals kept in distance order by one comparison a frame; a rival's ground line
+worked out every other frame unless it is beside the player, its x every frame; the road
+ahead summed only as far as some rival is; a frame that reaches the rivals late (line 77)
+places one in four afresh and leaves the rest where they were (`wLateCount` counts those
+frames: 0.5 to 4% of them).
+
+Where it goes in an average frame of about 27.7k: chain walk 10.4k, line interrupt 5.9k,
+spans to scroll 3.2k, road set-up 1.8k, rivals about 2.6k, driving 0.8k, stripes 0.7k, music
+and sounds about 0.9k, patches about 0.5k.

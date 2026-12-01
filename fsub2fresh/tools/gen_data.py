@@ -257,6 +257,42 @@ RIV_HALF = 52           # the road's half width in wA's units (84 * 64 / 104)
 RIV_NEAR_Z = 180        # nearest a rival is drawn (ground line 92)
 
 
+PATCH_ROLES = {                     # the art's colour numbers are roles: 1 arrows, 2 body, 3 specks
+    "dirt": {1: 1, 2: 1, 3: 3},     # (in the patches' palette) brown, black specks
+    "heal": {1: 3, 2: 1, 3: 2},     # (in a rival's green palette) green, black arrows
+    "jump": {1: 2, 2: 3, 3: 3},     # black, light arrows
+}
+
+
+def patch_tiles():
+    """Sprite tiles for the patches on the road, a set per kind (they share one palette), then
+    the car's shadow for when it is in the air."""
+    out = bytearray()
+    for kind in ("dirt", "heal", "jump"):
+        for name in ("patch_8.png", "patch_12.png", "patch_16.png"):
+            c = colour_numbers(os.path.join(DESIGN, "art", name))[::8, ::8]
+            m = np.zeros_like(c)
+            for role, colour in PATCH_ROLES[kind].items():
+                m[c == role] = colour
+            out += tile_bytes(m, 0, 0) + tile_bytes(m, 0, 1)
+    sh = np.zeros((16, 8), dtype=int)                 # left half of a 14 x 4 blob, bottom rows
+    for y, x0 in ((12, 4), (13, 1), (14, 1), (15, 4)):
+        sh[y, x0:] = 3
+    out += tile_bytes(sh, 0, 0) + tile_bytes(sh, 0, 1)
+    return bytes(out)
+
+
+def thing_table(track):
+    """Per chunk: 0 nothing, 1 dirt, 2 recharge, 3 jump pad; + 128 on the right side."""
+    kinds = {6: 1, 7: 1 | 128, 10: 2, 11: 2 | 128, 12: 3, 13: 3 | 128}
+    out = [0] * 64
+    for chunk, code in track["things"].items():
+        out[int(chunk)] = kinds.get(code, 0)
+    if 2 not in [v & 3 for v in out]:                 # (no recharge patch on this track yet:
+        out[56] = 2                                   # one on the last straight, to try it)
+    return out
+
+
 def rival_tables(put):
     """Rivals: where a distance ahead shows (ground line), where across the road, the pace."""
     # ground line for a depth z: one unit apart near the car, eight apart further off
@@ -271,6 +307,7 @@ def rival_tables(put):
     put("rsin.bin", [min(int(round(abs(math.sin((i / 4.0 - 32) * STEP_RAD)) * 128 / A_SCALE)), 255)
                      for i in range(256)])
     put("pace.bin", load_tracks()[0]["pace_per_chunk"])
+    put("things.bin", thing_table(load_tracks()[0]))
     # quarter squares for multiplying: sq[n] = n * n // 4, n = 0..511, low bytes then high
     sq = [n * n // 4 for n in range(512)]
     put("sqr.bin", [v & 255 for v in sq] + [v >> 8 for v in sq])
@@ -326,7 +363,7 @@ def build():
     put("sky_map.bin", sky_map[:8 * 32])
     put("sky_attr.bin", sky_attr[:8 * 32])
     put("car.bin", sprite_tiles("car_arrow.png") + sprite_tiles("rival_12px.png", 1)
-        + sprite_tiles("rival_8px.png", 1) + sprite_tiles("rival_4px.png", 1))
+        + sprite_tiles("rival_8px.png", 1) + sprite_tiles("rival_4px.png", 1) + patch_tiles())
 
     # --- palettes
     tables, paldata = palette_tables()
@@ -346,9 +383,9 @@ def build():
     # sprite palettes: 0 the player's car; 1..7 the rivals' liveries (body, shade, outline)
     objpal = grey(31, 31, 10, 0)
     for body, shade in (((31, 12, 8), (14, 4, 4)), ((8, 20, 31), (3, 8, 16)), ((30, 28, 6), (14, 12, 2)),
-                        ((10, 28, 10), (3, 12, 4)), ((28, 12, 30), (12, 4, 14)), ((31, 20, 6), (14, 8, 2)),
-                        ((6, 28, 28), (2, 12, 13))):
+                        ((10, 28, 10), (3, 12, 4)), ((28, 12, 30), (12, 4, 14)), ((31, 20, 6), (14, 8, 2))):
         objpal += grey(31) + rgb(*body) + rgb(*shade) + grey(0)
+    objpal += grey(31) + rgb(14, 9, 4) + rgb(31, 30, 18) + grey(0)   # 7: patches (dirt, light, black)
     put("objpal.bin", objpal)
     rival_tables(put)
 
