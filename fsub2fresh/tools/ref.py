@@ -12,6 +12,7 @@ import sys
 
 from common import BUILD, D_END, D_TOP, chunk_levels, load_tracks
 import road
+import roadgen
 import gen_data
 
 
@@ -30,7 +31,7 @@ def main():
     t = int(sys.argv[2]) if len(sys.argv) > 2 else 0
     global LEVELS
     LEVELS = chunk_levels(load_tracks()[t])
-    with open(os.path.join(BUILD, f"road{t}.pkl"), "rb") as f:
+    with open(os.path.join(BUILD, f"road{t}_{roadgen.PIC_MAX}.pkl"), "rb") as f:
         _stamp, pics = pickle.load(f)
     with open(os.path.join(out, "states.json")) as f:
         states = json.load(f)

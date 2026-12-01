@@ -29,7 +29,8 @@ DEF BANK_DIR    EQU 3
 DEF BANK_FWD    EQU 4
 DEF BANK_PALN   EQU 5
 DEF BANK_SONG   EQU 6                       ; four songs, a bank each
-DEF BANK_ROAD   EQU 10
+DEF BANK_PALF   EQU 10
+DEF BANK_ROAD   EQU 11
 
 DEF LCDC_SKY    EQU LCDCF_ON | LCDCF_WIN9C00 | LCDCF_WINON | LCDCF_OBJ16 | LCDCF_OBJON | LCDCF_BGON | LCDCF_BG9C00
 DEF LCDC_GROUND EQU LCDCF_ON | LCDCF_WIN9C00 | LCDCF_WINON | LCDCF_OBJ16 | LCDCF_OBJON | LCDCF_BGON
@@ -136,6 +137,7 @@ VBlankISR:
     ldh [hReady], a
     ldh a, [hSkyNext]
     ldh [hSkyX], a
+    call hDma                               ; and its sprites with it
 .keep
     ldh a, [hFrontHi]
     ldh [hLinePtr + 1], a
@@ -193,14 +195,14 @@ Start:
     dec b
     jr nz, .clearHram
 
-    ld de, RamCodeSrc
-    ld hl, RamCode
-    ld bc, RamCodeSrcEnd - RamCodeSrc
-    call Copy
 
     ; --- video memory
     ld a, BANK_GFX
     BANK_A
+    ld de, RamCodeSrc
+    ld hl, RamCode
+    ld bc, RamCodeSrcEnd - RamCodeSrc
+    call Copy
     xor a
     ldh [rVBK], a
     ld de, BgTiles0
@@ -317,6 +319,11 @@ Start:
 
     ld a, BANK_TAB                          ; the bank the main loop expects between frames
     BANK_A
+    ld de, DmaCode
+    ld hl, hDma
+    ld bc, DmaCode.end - DmaCode
+    call Copy
+    call InitRivals
     ld a, FIRST_LINE - 1
     ldh [rLYC], a
     ld a, HUD_LINE
@@ -349,7 +356,9 @@ MainLoop:
 
     call ReadKeys
     call Drive
+    call MoveRivals
     call RenderRoad
+    call PlaceRivals
     call Finalize
     call BuildPal
 
@@ -440,21 +449,25 @@ ReadKeys:
 ; ---------------------------------------------------------------------------------------
 ; Arithmetic helpers
 
-; de * c -> a:hl (24 bit), all unsigned
+; de * c -> a:hl (24 bit), all unsigned.  Two table multiplies (MulU8, in BANK_TAB: every
+; caller has that bank in).  Destroys bc, de.
 MulU16U8:
-    ld hl, 0
-    xor a
-    ld b, 8
-.loop
-    add hl, hl
-    rla
-    rl c
-    jr nc, .skip
-    add hl, de
+    ld a, d
+    push af
+    ld a, e
+    ld e, c
+    call MulU8                              ; low byte * c
+    pop af
+    push hl
+    call MulU8                              ; high byte * c
+    pop bc
+    ld a, l
+    add b
+    ld b, a
+    ld a, h
     adc 0
-.skip
-    dec b
-    jr nz, .loop
+    ld h, b
+    ld l, c
     ret
 
 ; de (signed) * c (unsigned) -> a:hl (24 bit signed)
@@ -1264,109 +1277,14 @@ Finalize:
     ld b, a
     ld c, BUF_FIRST + 1
     ld hl, wSpanL + D_TOP
-.line
-    ld a, [hl]
-    cp 49
-    jr c, .leftOff
-    inc h
-    ld d, [hl]
-    dec h
-    ld a, d
-    cp 208
-    jr nc, .rightOff
-    sub [hl]                                ; width
-    jr c, .noneR
-    jr z, .noneR
-    ; both edges on screen: the row of this width, centred on the span
-    ld e, a
-    ld d, HIGH(RowN)
-    ld a, [de]
-    sub l
-    ld [bc], a
-    inc c
-    ld a, e
-    srl a
-    add [hl]
-    cpl
-    add 177
-.store
-    ld [bc], a
-    inc c
-    inc c
-    inc l
-    ld a, l
-    cp D_END
-    jr nz, .line
-    ret
-.leftOff
-    inc h
-    ld a, [hl]
-    dec h
-    cp 208
-    jr nc, .full
-    cp 49
-    jr c, .noneL
-    ; right edge showing: a row at least this wide, its right edge on the span's
-    sub [hl]
-    ld e, a
-    ld d, HIGH(RowC)
-    ld a, [de]
-    sub l
-    ld [bc], a
-    inc c
-    ld d, HIGH(RightAlign)
-    ld a, [de]
-    inc h
-    sub [hl]
-    dec h
-    jr .store
-.rightOff
-    ld a, [hl]
-    cp 208
-    jr nc, .noneR
-    ld a, d
-    sub [hl]
-    ld e, a
-    ld d, HIGH(RowC)
-    ld a, [de]
-    sub l
-    ld [bc], a
-    inc c
-    ld d, HIGH(LeftAlign)
-    ld a, [de]
-    sub [hl]
-    jr .store
-.noneL                                      ; nothing to show, the road being off to the left
-    ld e, l
-    ld d, HIGH(NoneScy)
-    ld a, [de]
-    ld [bc], a
-    inc c
-    ld d, HIGH(NoneLeft)
-    ld a, [de]
-    jr .store
-.noneR                                      ; ... off to the right, or there being none at all
-    ld e, l
-    ld d, HIGH(NoneScy)
-    ld a, [de]
-    ld [bc], a
-    inc c
-    ld d, HIGH(NoneRight)
-    ld a, [de]
-    jr .store
-.full
-    ld e, l
-    ld d, HIGH(FullScy)
-    ld a, [de]
-    ld [bc], a
-    inc c
-    xor a
-    jr .store
+    jp FinalizeLines
 
 ; Which palette each ground line loads.  A line's depth plus the distance driven picks the
 ; city's stripes; all of that is worked out in advance (tools/gen_data.py flag_tables), so
 ; this only copies one row of flags per band into the back buffer.
 BuildPal:
+    ld a, BANK_PALF
+    BANK_A
     ldh a, [hBackHi]
     ld d, a
     ld e, BUF_FIRST
@@ -1413,7 +1331,7 @@ BuildPal:
 
 ; ---------------------------------------------------------------------------------------
 ; Code that runs from RAM because it patches its own operands.
-SECTION "ram code", ROM0
+SECTION "ram code", ROMX, BANK[BANK_GFX]
 RamCodeSrc:
 LOAD "ram code live", WRAM0[$C700]
 RamCode:
@@ -2109,7 +2027,131 @@ ENDM
     PAGE NoneRight,  "build/none_r.bin"
     PAGE FullScy,    "build/full_scy.bin"
 
+
+; One copy of this per ground line (the loop's bookkeeping was a sixth of its time).
+; hl -> the line's left span byte, bc -> its SCY in the back buffer.
+MACRO FIN_LINE
+    ld a, [hl]
+    cp 49
+    jr c, .leftOff\@
+    inc h
+    ld d, [hl]
+    dec h
+    ld a, d
+    cp 208
+    jr nc, .rightOff\@
+    sub [hl]                                ; width
+    jr c, .noneR\@
+    jr z, .noneR\@
+    ; both edges on screen: the row of this width, centred on the span
+    ld e, a
+    ld d, HIGH(RowN)
+    ld a, [de]
+    sub l
+    ld [bc], a
+    inc c
+    ld a, e
+    srl a
+    add [hl]
+    cpl
+    add 177
+    jr .store\@
+.leftOff\@
+    inc h
+    ld a, [hl]
+    dec h
+    cp 208
+    jr nc, .full\@
+    cp 49
+    jr c, .noneL\@
+    ; right edge showing: a row at least this wide, its right edge on the span's
+    sub [hl]
+    ld e, a
+    ld d, HIGH(RowC)
+    ld a, [de]
+    sub l
+    ld [bc], a
+    inc c
+    ld d, HIGH(RightAlign)
+    ld a, [de]
+    inc h
+    sub [hl]
+    dec h
+    jr .store\@
+.rightOff\@
+    ld a, [hl]
+    cp 208
+    jr nc, .noneR\@
+    ld a, d
+    sub [hl]
+    ld e, a
+    ld d, HIGH(RowC)
+    ld a, [de]
+    sub l
+    ld [bc], a
+    inc c
+    ld d, HIGH(LeftAlign)
+    ld a, [de]
+    sub [hl]
+    jr .store\@
+.noneL\@                                    ; nothing to show, the road being off to the left
+    ld e, l
+    ld d, HIGH(NoneScy)
+    ld a, [de]
+    ld [bc], a
+    inc c
+    ld d, HIGH(NoneLeft)
+    ld a, [de]
+    jr .store\@
+.noneR\@                                    ; ... off to the right, or there being none at all
+    ld e, l
+    ld d, HIGH(NoneScy)
+    ld a, [de]
+    ld [bc], a
+    inc c
+    ld d, HIGH(NoneRight)
+    ld a, [de]
+    jr .store\@
+.full\@
+    ld e, l
+    ld d, HIGH(FullScy)
+    ld a, [de]
+    ld [bc], a
+    inc c
+    xor a
+.store\@
+    ld [bc], a
+    inc c
+    inc c
+    inc l
+ENDM
+
+SECTION "finalize lines", ROMX, BANK[BANK_TAB]
+FinalizeLines:
+    REPT D_END - D_TOP
+        FIN_LINE
+    ENDR
+    ret
+
+SECTION "rival code", ROMX, BANK[BANK_TAB]
+INCLUDE "src/rivals.asm"
+
+SECTION "squares", ROMX, BANK[BANK_TAB], ALIGN[8]
+SqrTab:   INCBIN "build/sqr.bin"            ; n * n / 4 for n = 0..511: low bytes, then high
+
+SECTION "rival near", ROMX, BANK[BANK_TAB], ALIGN[8]
+DNear:    INCBIN "build/dnear.bin"
+SECTION "rival far", ROMX, BANK[BANK_TAB], ALIGN[8]
+DFar:     INCBIN "build/dfar.bin"
+SECTION "rival frac", ROMX, BANK[BANK_TAB], ALIGN[8]
+RFrac:    INCBIN "build/rfrac.bin"
+SECTION "rival width", ROMX, BANK[BANK_TAB], ALIGN[8]
+RWidth:   INCBIN "build/rwidth.bin"
+SECTION "rival sin", ROMX, BANK[BANK_TAB], ALIGN[8]
+RSinTab:  INCBIN "build/rsin.bin"
+
 SECTION "small tables", ROMX, BANK[BANK_TAB]
+PaceTab:  INCBIN "build/pace.bin"
 SecTab:   INCBIN "build/sec.bin"
 TanTab:   INCBIN "build/tan.bin"
 AccelTab: INCBIN "build/accel.bin"
@@ -2118,7 +2160,7 @@ Curve3:   INCBIN "build/curve3.bin"
 CosTab:   INCBIN "build/cos.bin"
 SinATab:  INCBIN "build/sina.bin"
 
-SECTION "palette flags far", ROMX, BANK[BANK_TAB]
+SECTION "palette flags far", ROMX, BANK[BANK_PALF]
 PalFlagsFar:
     INCBIN "build/palflags_far.bin"
 
@@ -2162,6 +2204,24 @@ wSpanL: ds 256                              ; per ground line (index = d): left 
 wSpanR: ds 256                              ; ... one past the right edge
 wShear: ds 256                              ; per line: px the picture slides for wA
 wPic:   ds 256                              ; the picture's two chains, copied out of its bank
+
+SECTION "rivals", WRAM0[$C600]
+wRivals:   ds R_SIZE * NUM_RIVALS
+wSegZ:     ds 2 * NSEG                      ; the road ahead by chunk: depth at its start,
+wSegPhi:   ds 2 * NSEG                      ; heading against the view there (steps, 8.8),
+wSegC:     ds NSEG                          ; its curve
+wSegCos:   ds NSEG                          ; ... and its chord's cosine against the view
+wSegIdx:   ds 1
+wSegSign:  ds 1
+wNSeg:     ds 1
+wSegGone:  ds 1
+wOrder:    ds NUM_RIVALS                    ; the rivals' records, nearest behind us first
+wRivCap:   ds 1
+wShove:    ds 2
+wOamUsed:  ds 1
+
+SECTION "oam shadow", WRAM0, ALIGN[8]
+wOam:      ds 160
 
 SECTION "variables", WRAM0[$CB00]
 wS:        ds 3                             ; along the lap: fraction, units low, units high
@@ -2215,3 +2275,24 @@ hPosFar:   ds 1
 hEps:      ds 1
 hTi:       ds 1
 hLat:      ds 2
+hDma:      ds 10
+hRiv:      ds 1
+hRo:       ds 1
+hRk:       ds 1
+hRc:       ds 1
+hRlen:     ds 1
+hRt:       ds 1
+hRa:       ds 1
+hRpal:     ds 1
+hRsign:    ds 1
+hRidx:     ds 1
+hRd:       ds 1
+hRw:       ds 1
+hRflag:    ds 1
+hRi:       ds 1
+hOamLo:    ds 1
+hSortAt:   ds 1
+hSk:       ds 1
+hSc:       ds 1
+hPhi:      ds 2
+hZ:        ds 2

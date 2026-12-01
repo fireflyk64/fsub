@@ -220,7 +220,7 @@ def encode_chain(items):
     return bytes(out)
 
 
-PIC_MAX = int(os.environ.get("PIC_MAX", "999"))      # bytes a picture may take: what the game
+PIC_MAX = int(os.environ.get("PIC_MAX", "40"))      # bytes a picture may take: what the game
                                                     # pays per frame grows with every vertex
 TOLS = (0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0)
 

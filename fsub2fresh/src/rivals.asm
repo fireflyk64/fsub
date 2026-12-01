@@ -1,0 +1,1005 @@
+; ---------------------------------------------------------------------------------------
+; Rivals.  Each is a distance along the lap ahead of the player (signed, 16.8 units), a place
+; across the road (wA's units, + = right) and a skill.  Its pace is the track's for the chunk
+; it is in plus its skill, quicker when behind the player (the field stays in touch), halved
+; while it reels from a bump.
+;
+; Where one shows needs no geometry of its own.  Along: the centre line's depth is summed a
+; chunk at a time from the car (MoreRoad, only as far as some rival is), a rival adds its
+; part of its own chunk along the chunk's chord, and the depth picks the ground line.  Across: the picture already has
+; the road's two edges on that line, and the rival sits its fraction of the way between them
+; (exact on a straight seen at any angle), so a rival can never float off the road.
+
+DEF NUM_RIVALS   EQU 7
+DEF R_FRAC       EQU 0                      ; distance ahead: fraction, units low, units high
+DEF R_LO         EQU 1
+DEF R_HI         EQU 2
+DEF R_SKILL      EQU 3
+DEF R_STUN       EQU 4                      ; frames left at half pace
+DEF R_A          EQU 5                      ; across the road
+DEF R_AIM        EQU 6                      ; ... and where it is heading across
+DEF R_PAL        EQU 7                      ; sprite palette
+DEF R_PACE       EQU 8                      ; its pace now, 1/16 unit a frame (worked out for one
+                                            ; rival a frame, in turn: it changes by the chunk)
+DEF R_D          EQU 9                      ; where it was last placed: ground line (0 = out of
+DEF R_X          EQU 10                     ; sight) and x + 48
+DEF R_SIZE       EQU 16
+DEF NSEG         EQU 5                      ; chunks ahead the road is summed over
+DEF CAR_Z        EQU 208                    ; the player's car's depth
+DEF RIV_D_MIN    EQU 10                     ; furthest ground line a rival is drawn on
+DEF RIV_D16      EQU 68                     ; from this line down: 16 px
+DEF RIV_D12      EQU 48
+DEF RIV_D8       EQU 28
+DEF CATCH_UP     EQU 6                      ; extra pace just behind the player (1/16 unit)
+DEF CATCH_UP_FAR EQU 18                     ; ... and over two chunks behind
+DEF STUN_TIME    EQU 90
+DEF HIT_LEN      EQU 18                     ; units along within which cars touch
+DEF HIT_W        EQU 9                      ; ... and across (wA's units)
+DEF SHOVE        EQU $0300                  ; a bump slides the player this much a frame, dying away
+DEF LANE_GAP     EQU 22
+DEF LANE_MAX     EQU 33
+
+; a * e -> hl, unsigned (quarter squares).  Destroys a, bc, d.
+MulU8:
+    ld d, a
+    add e
+    ld l, a
+    ld h, HIGH(SqrTab)
+    jr nc, .sumLow
+    inc h
+.sumLow
+    ld c, [hl]
+    inc h
+    inc h
+    ld b, [hl]
+    ld a, d
+    sub e
+    jr nc, .diffPos
+    cpl
+    inc a
+.diffPos
+    ld l, a
+    ld h, HIGH(SqrTab)
+    ld a, c
+    sub [hl]
+    ld c, a
+    inc h
+    inc h
+    ld a, b
+    sbc [hl]
+    ld h, a
+    ld l, c
+    ret
+
+InitRivals:
+    ld de, RivalStart
+    ld hl, wRivals
+    ld bc, R_SIZE * NUM_RIVALS
+    call Copy
+    xor a
+    ld [wRivCap], a
+    ld hl, wOrder                           ; nearest behind first: on the grid, as they stand
+.order
+    ld [hl+], a
+    add R_SIZE
+    cp R_SIZE * NUM_RIVALS
+    jr nz, .order
+    ret
+
+MACRO RIVAL                                 ; units ahead, skill, across, palette
+    db 0
+    dw \1
+    db \2, 0, \3, \3, \4
+    ds 8, 0
+ENDM
+RivalStart:                                 ; the grid: everyone ahead of the player, best in front
+    RIVAL 40, 8, -11, 1
+    RIVAL 80, 11, 11, 2
+    RIVAL 120, 14, -33, 3
+    RIVAL 160, 17, 33, 4
+    RIVAL 200, 20, -11, 5
+    RIVAL 240, 23, 11, 6
+    RIVAL 280, 26, -33, 7
+
+; Move every rival a frame, and bump the player off any it touches.
+MoveRivals:
+    ; wOrder is kept nearest-behind to furthest-ahead by comparing one neighbouring pair a
+    ; frame: the order only changes when somebody overtakes
+    ldh a, [hSortAt]
+    inc a
+    cp NUM_RIVALS - 1
+    jr c, .sortAt
+    xor a
+.sortAt
+    ldh [hSortAt], a
+    add LOW(wOrder)
+    ld l, a
+    ld h, HIGH(wOrder)
+    ld a, [hl+]
+    inc a
+    ld e, a
+    ld a, [hl]
+    inc a
+    ld c, a
+    ld d, h
+    ld b, h                                 ; de, bc -> the two distances (units)
+    ld a, [bc]
+    ld l, a
+    ld a, [de]
+    sub l
+    inc e
+    inc c
+    ld a, [bc]
+    ld l, a
+    ld a, [de]
+    sbc l                                   ; first - second: negative as it should be
+    bit 7, a
+    jr nz, .sorted
+    ldh a, [hSortAt]
+    add LOW(wOrder)
+    ld l, a
+    ld a, [hl+]
+    ld c, [hl]
+    ld [hl-], a
+    ld [hl], c
+.sorted
+    ld a, [wRivCap]                         ; off the grid: the field's pace builds up
+    inc a
+    jr z, .capDone
+    ldh a, [hFrame]
+    rra
+    jr c, .capDone
+    ld hl, wRivCap
+    inc [hl]
+.capDone
+    ld hl, wShove                           ; a bump still sliding us
+    ld a, [hl+]
+    ld h, [hl]
+    ld l, a
+    or h
+    jr z, .noShove
+    ld a, [wA]
+    add l
+    ld [wA], a
+    ld a, [wA + 1]
+    adc h
+    ld [wA + 1], a
+    ld d, h
+    ld e, l
+    sra d
+    rr e
+    sra d
+    rr e
+    ld a, l
+    sub e
+    ld l, a
+    ld a, h
+    sbc d
+    ld h, a
+    or a
+    jr nz, .shoveNeg
+    ld a, l
+    cp $20
+    jr nc, .shoveKeep
+    jr .shoveZero
+.shoveNeg
+    inc a
+    jr nz, .shoveKeep
+    ld a, l
+    cp $E0
+    jr c, .shoveKeep
+.shoveZero
+    ld hl, 0
+.shoveKeep
+    ld a, l
+    ld [wShove], a
+    ld a, h
+    ld [wShove + 1], a
+.noShove
+    ; --- one rival's pace a frame, in turn: the track's for its chunk, plus its skill,
+    ;     more when it is behind us, halved while it reels
+    ldh a, [hFrame]
+    and 7
+    cp NUM_RIVALS
+    jr nc, .paceDone
+    swap a
+    ld l, a
+    ld h, HIGH(wRivals)
+    inc l
+    ld a, [hl+]
+    ld c, a
+    ld a, [hl+]
+    ld b, a                                 ; bc = units ahead
+    ld a, [wS + 1]
+    add c
+    ld a, [wS + 2]
+    adc b
+    and 63
+    add LOW(PaceTab)
+    ld e, a
+    adc HIGH(PaceTab)
+    sub e
+    ld d, a
+    ld a, [de]
+    add [hl]                                ; + skill
+    jr nc, .skilled
+    ld a, 255
+.skilled
+    inc l
+    bit 7, b
+    jr z, .banded
+    ld e, a
+    ld a, b
+    cp -2
+    ld a, e
+    jr nc, .nearBehind
+    add CATCH_UP_FAR - CATCH_UP
+    jr c, .paceMax
+.nearBehind
+    add CATCH_UP
+    jr nc, .banded
+.paceMax
+    ld a, 255
+.banded
+    ld c, a
+    ld a, [hl]                              ; reeling?
+    or a
+    ld a, c
+    jr z, .awake
+    srl a
+.awake
+    ld c, a
+    ld a, l
+    add R_PACE - R_STUN
+    ld l, a
+    ld [hl], c
+.paceDone
+    xor a
+.each
+    ldh [hRiv], a
+    add R_STUN
+    ld l, a
+    ld h, HIGH(wRivals)
+    ld a, [hl]
+    or a
+    jr z, .steady
+    dec [hl]
+.steady
+    inc l
+    ld a, [hl+]                             ; across the road: ease toward where it is heading
+    sub [hl]
+    jr z, .inLane
+    dec l
+    bit 7, a
+    jr z, .goLeft
+    inc [hl]
+    inc l
+    jr .inLane
+.goLeft
+    dec [hl]
+    inc l
+.inLane
+    inc l
+    inc l
+    ld a, [hl]                              ; its pace, no more than the field has built up to
+    ld hl, wRivCap
+    cp [hl]
+    jr c, .capped
+    ld a, [hl]
+.capped
+    ld l, a
+    ld h, 0
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl                              ; 1/16 unit -> 8.8 units a frame
+    ld a, [wDs]
+    ld e, a
+    ld a, [wDs + 1]
+    ld d, a
+    ld a, l
+    sub e
+    ld e, a
+    ld a, h
+    sbc d
+    ld d, a                                 ; de = its speed - ours
+    add a
+    sbc a
+    ld b, a
+    ldh a, [hRiv]
+    ld l, a
+    ld h, HIGH(wRivals)
+    ld a, [hl]
+    add e
+    ld e, a
+    inc l
+    ld a, [hl]
+    adc d
+    ld d, a
+    inc l
+    ld a, [hl]
+    adc b
+    ld b, a
+    add $60
+    cp $C0
+    jp nc, .next                            ; a lap and a half away: it waits there
+    ld [hl], b
+    dec l
+    ld [hl], d
+    dec l
+    ld [hl], e
+    ; --- touching the player?
+    ld a, b
+    or a
+    jr z, .justAhead
+    inc a
+    jr nz, .next
+    ld a, d
+    cp -HIT_LEN
+    jr c, .next
+    jr .level
+.justAhead
+    ld a, d
+    cp HIT_LEN + 1
+    jr nc, .next
+.level
+    ld a, l
+    add R_A
+    ld l, a
+    ld a, [wA + 1]
+    sub [hl]                                ; ours - its
+    ld d, a
+    add HIT_W - 1
+    cp 2 * HIT_W - 1
+    jr nc, .next
+    ld bc, SHOVE                            ; we slide off it ...
+    bit 7, d
+    jr z, .shoveSet
+    ld bc, -SHOVE
+.shoveSet
+    ld a, c
+    ld [wShove], a
+    ld a, b
+    ld [wShove + 1], a
+    dec l
+    ld a, [hl]
+    or a
+    jr nz, .next                            ; (already reeling from the last knock)
+    ld [hl], STUN_TIME                      ; ... it reels, and moves a lane away
+    inc l
+    inc l
+    ld a, [hl]
+    bit 7, d
+    jr z, .aimLeft
+    add LANE_GAP
+    bit 7, a
+    jr nz, .aimSet
+    cp LANE_MAX + 1
+    jr c, .aimSet
+    ld a, LANE_MAX
+    jr .aimSet
+.aimLeft
+    sub LANE_GAP
+    bit 7, a
+    jr z, .aimSet
+    cp -LANE_MAX
+    jr nc, .aimSet
+    ld a, -LANE_MAX
+.aimSet
+    ld [hl], a
+    ld a, [wSpeed]                          ; and it costs us an eighth of our speed
+    ld l, a
+    ld a, [wSpeed + 1]
+    ld h, a
+    ld d, h
+    ld e, l
+    REPT 3
+        srl d
+        rr e
+    ENDR
+    ld a, l
+    sub e
+    ld [wSpeed], a
+    ld a, h
+    sbc d
+    ld [wSpeed + 1], a
+.next
+    ldh a, [hRiv]
+    add R_SIZE
+    cp R_SIZE * NUM_RIVALS
+    jp nz, .each
+    ret
+
+; hl = an angle in steps, 8.8 -> a = its index in the quarter-step tables; carry if it is
+; more than 32 steps off the view
+TrigIdx:
+    ld a, h
+    add 32
+    cp 64
+    ccf
+    ret c
+    add a
+    add a
+    ld h, a
+    ld a, l
+    rlca
+    rlca
+    and 3
+    or h
+    ret
+
+; Every rival's sprites (and the player's), for the picture RenderRoad has just made.
+PlaceRivals:
+    ; --- the road ahead starts at the car: depth and heading (against the view) there.
+    ;     .moreRoad adds the start of the next chunk when a rival is that far off.
+    ld a, [wS + 1]
+    ldh [hRo], a
+    ld hl, wTheta + 1
+    xor a
+    sub [hl]
+    ldh [hPhi], a
+    ld [wSegPhi], a
+    inc hl
+    ld a, 0
+    sbc [hl]
+    ldh [hPhi + 1], a
+    ld [wSegPhi + 1], a
+    ld a, LOW(CAR_Z)
+    ldh [hZ], a
+    ld [wSegZ], a
+    ld a, HIGH(CAR_Z)
+    ldh [hZ + 1], a
+    ld [wSegZ + 1], a
+    ld a, [wS + 2]
+    add LOW(Curve3)
+    ld l, a
+    adc HIGH(Curve3)
+    sub l
+    ld h, a
+    ld a, [hl]
+    ld [wSegC], a
+    ld a, 1
+    ld [wNSeg], a
+    xor a
+    ld [wSegGone], a
+    ; --- each rival, nearest first (the first sprite in the table is drawn on top): its
+    ;     ground line and its x, then its sprites.  Only one close enough to touch is placed
+    ;     afresh every frame.  Further off, its ground line is worked out every other frame
+    ;     and its x on that line every frame; a dot in the distance, both every other frame.
+.rivals
+    ld a, LOW(wOam)
+    ldh [hOamLo], a
+    xor a
+    ldh [hRflag], a
+.each
+    ldh [hRi], a
+    add LOW(wOrder)
+    ld l, a
+    ld h, HIGH(wOrder)
+    ld a, [hl]
+    ldh [hRiv], a
+    add R_D
+    ld l, a
+    ld a, [hl]
+    cp RIV_D16
+    jr nc, .fresh                           ; (close enough to touch: always afresh)
+    ld b, a
+    ldh a, [hRi]
+    ld c, a
+    ldh a, [hFrame]
+    xor c
+    rra
+    jr nc, .fresh
+    ld a, b
+    or a
+    jp z, .nextRival
+    cp RIV_D8
+    jr c, .asWas
+    ld a, l                                 ; its line as it was; across the road afresh,
+    add R_A - R_D                           ; so it stays between the edges as they move
+    ld l, a
+    ld a, [hl+]
+    ldh [hRa], a
+    inc l
+    ld a, [hl]
+    ldh [hRpal], a
+    ld a, b
+    jp .haveD
+.asWas
+    ldh [hRd], a
+    inc l
+    ld b, [hl]
+    ldh a, [hRiv]
+    add R_PAL
+    ld l, a
+    ld a, [hl]
+    ldh [hRpal], a
+    jp .emit
+.fresh
+    ldh a, [hRiv]
+    inc a
+    ld l, a
+    ld h, HIGH(wRivals)
+    ld a, [hl+]
+    ld c, a
+    ld a, [hl+]
+    ld b, a                                 ; bc = units ahead
+    inc l
+    inc l
+    ld a, [hl+]
+    ldh [hRa], a
+    inc l
+    ld a, [hl]
+    ldh [hRpal], a
+    ld a, b
+    or a
+    jr z, .ahead
+    cp NSEG - 1
+    jr c, .ahead
+    inc a
+    jp nz, .hidden
+    ld a, c                                 ; just behind the car: still on the screen?
+    cp -(CAR_Z - RIV_NEAR_Z)
+    jp c, .hidden
+    add CAR_Z - RIV_NEAR_Z
+    jp .nearLine
+.ahead
+    ldh a, [hRo]
+    add c
+    ld e, a
+    ld a, b
+    adc 0
+    jr nz, .gotT
+    ld e, c                                 ; (in the car's own chunk: measured from the car)
+.gotT                                       ; a = which stretch, e = how far into it
+    ldh [hRk], a
+    ld a, e
+    ldh [hRt], a
+.reach                                      ; is the road summed to the end of its chunk yet?
+    ld a, [wNSeg]
+    dec a
+    ld l, a
+    ldh a, [hRk]
+    cp l
+    jr c, .reached
+    ld a, [wSegGone]
+    or a
+    jp nz, .hidden
+    call MoreRoad
+    jr .reach
+.reached                                    ; along its chunk's chord, as far as it is into it
+    add LOW(wSegCos)
+    ld l, a
+    ld h, HIGH(wSegCos)
+    ld e, [hl]
+    ldh a, [hRt]
+    call MulU8
+    ld c, h
+    ldh a, [hRk]
+    add a
+    add LOW(wSegZ)
+    ld l, a
+    ld h, HIGH(wSegZ)
+    ld a, [hl+]
+    add c
+    ld c, a
+    ld a, [hl]
+    adc 0
+    ld b, a                                 ; bc = the centre line's depth there
+    ldh a, [hRk]
+    or a
+    jr nz, .zDone                           ; (further off than our own chunk: near enough)
+    push bc
+    ld a, [wSegIdx]                         ; a car off the centre of a road that runs across
+    ld l, a                                 ; the view is nearer or further by that much
+    ld h, HIGH(RSinTab)
+    ld e, [hl]
+    ldh a, [hRa]
+    bit 7, a
+    jr z, .aPos
+    cpl
+    inc a
+.aPos
+    call MulU8
+    add hl, hl
+    ld e, h
+    pop bc
+    ld a, [wSegSign]
+    ld l, a
+    ldh a, [hRa]
+    xor l
+    bit 7, a
+    jr nz, .further
+    ld a, c
+    sub e
+    ld c, a
+    jr nc, .zDone
+    dec b
+    jr .zDone
+.further
+    ld a, c
+    add e
+    ld c, a
+    jr nc, .zDone
+    inc b
+.zDone
+    ld a, b
+    or a
+    jr nz, .farZ
+    ld a, c
+    sub RIV_NEAR_Z
+    jp c, .hidden
+.nearLine                                   ; a = depth - RIV_NEAR_Z, under 256
+    ld l, a
+    ld h, HIGH(DNear)
+    ld a, [hl]
+    jr .haveLine
+.farZ
+    cp 8
+    jp nc, .hidden
+    ld a, c
+    sub RIV_NEAR_Z
+    ld l, a
+    ld a, b
+    sbc 0
+    ld a, l
+    jr z, .nearLine
+    ld a, c
+    REPT 3
+        srl b
+        rra
+    ENDR
+    ld l, a
+    ld h, HIGH(DFar)
+    ld a, [hl]
+.haveLine
+    cp RIV_D_MIN
+    jp c, .hidden
+    cp D_END - 1                            ; (nearer than the last line: it would hang over
+    jp nc, .hidden                          ; the status bar)
+.haveD
+    ldh [hRd], a
+    ld l, a
+    ld h, HIGH(wSpanL)
+    ld b, [hl]
+    inc h
+    ld c, [hl]                              ; b, c = the road's edges on that line (x + 48)
+    ld a, b
+    inc a
+    jp z, .hidden
+    ld a, c
+    or a
+    jp z, .hidden
+    ld a, b
+    or a
+    jr z, .tableWidth
+    ld a, c
+    inc a
+    jr z, .tableWidth
+    ld a, c
+    sub b
+    jp c, .hidden
+    jp z, .hidden
+    jr .haveWidth
+.tableWidth                                 ; an edge off the screen: the width a straight has
+    ld h, HIGH(RWidth)
+    ld a, [hl]
+.haveWidth
+    ldh [hRw], a
+    ld e, a
+    push bc
+    ldh a, [hRa]
+    add 64
+    ld l, a
+    ld h, HIGH(RFrac)
+    ld a, [hl]
+    call MulU8                              ; h = px from the left edge
+    pop bc
+    ld a, b
+    or a
+    jr z, .fromRight
+    add h
+    jp c, .hidden
+    jr .haveX
+.fromRight
+    ld a, c
+    inc a
+    jp z, .hidden
+    ldh a, [hRw]
+    sub h
+    ld l, a
+    ld a, c
+    sub l
+    jp c, .hidden
+.haveX
+    cp 41
+    jp c, .hidden
+    cp 216
+    jp nc, .hidden
+    ld b, a
+    ldh a, [hRiv]
+    add R_D
+    ld l, a
+    ld h, HIGH(wRivals)
+    ldh a, [hRd]
+    ld [hl+], a
+    ld [hl], b
+    jr .emit
+.hidden
+    ldh a, [hRiv]
+    add R_D
+    ld l, a
+    ld h, HIGH(wRivals)
+    ld [hl], 0
+    jp .nextRival
+.emit                                       ; hRd = its line, b = x + 48, hRpal
+    ldh a, [hOamLo]
+    ld e, a
+    ld d, HIGH(wOam)
+    ldh a, [hRd]
+    ld c, a
+    cp CAR_LINE + 1                         ; the player's car goes in before any car beyond it
+    jr nc, .rival
+    ldh a, [hRflag]
+    or a
+    call z, .player
+.rival
+    ld a, c
+    cp RIV_D16
+    jr nc, .size16
+    cp RIV_D12
+    jr nc, .size12
+    cp RIV_D8
+    jr nc, .size8
+    add HORIZON_Y + 16 - 13
+    ld c, 8
+    jr .single
+.size8
+    add HORIZON_Y + 16 - 12
+    ld c, 6
+.single
+    ld [de], a
+    inc e
+    ld a, b
+    sub 44
+    ld [de], a
+    inc e
+    ld a, c
+    ld [de], a
+    inc e
+    ldh a, [hRpal]
+    ld [de], a
+    inc e
+    jr .emitted
+.size12
+    add HORIZON_Y + 16 - 10
+    ld h, a
+    ld c, 4
+    ld l, 4
+    ldh a, [hRpal]
+    or OAMF_XFLIP
+    jr .pair
+.size16
+    add HORIZON_Y + 16 - 8
+    ld h, a
+    ld c, 0
+    ld l, 2
+    ldh a, [hRpal]
+.pair                                       ; h = y, c / l = tiles, a = the right half's flags
+    ldh [hRw], a
+    ld a, h
+    ld [de], a
+    inc e
+    ld a, b
+    sub 48
+    ld [de], a
+    inc e
+    ld a, c
+    ld [de], a
+    inc e
+    ldh a, [hRpal]
+    ld [de], a
+    inc e
+    ld a, h
+    ld [de], a
+    inc e
+    ld a, b
+    sub 40
+    ld [de], a
+    inc e
+    ld a, l
+    ld [de], a
+    inc e
+    ldh a, [hRw]
+    ld [de], a
+    inc e
+.emitted
+    ld a, e
+    ldh [hOamLo], a
+.nextRival
+    ldh a, [hRi]
+    inc a
+    cp NUM_RIVALS
+    jp nz, .each
+    ldh a, [hOamLo]
+    ld e, a
+    ld d, HIGH(wOam)
+    ldh a, [hRflag]
+    or a
+    call z, .player
+    ld a, [wOamUsed]                        ; park what the last picture used and this does not
+    ld b, a
+    ld a, e
+    ld [wOamUsed], a
+    ld h, d
+.park
+    cp b
+    ret nc
+    ld l, a
+    ld [hl], 0
+    add 4
+    jr .park
+
+.player
+    ld a, 1
+    ldh [hRflag], a
+    ld a, HORIZON_Y + CAR_LINE - 8 + 16
+    ld [de], a
+    inc e
+    ld a, 72 + 8
+    ld [de], a
+    inc e
+    xor a
+    ld [de], a
+    inc e
+    ld [de], a
+    inc e
+    ld a, HORIZON_Y + CAR_LINE - 8 + 16
+    ld [de], a
+    inc e
+    ld a, 80 + 8
+    ld [de], a
+    inc e
+    ld a, 2
+    ld [de], a
+    inc e
+    xor a
+    ld [de], a
+    inc e
+    ret
+
+; One more chunk of the road ahead: wSeg*[wNSeg] from the chunk before it.  Sets wSegGone
+; when the road there has turned too far from the view for anything beyond to show.
+MoreRoad:
+    ld a, [wNSeg]
+    dec a
+    ldh [hSk], a
+    add LOW(wSegC)
+    ld l, a
+    ld h, HIGH(wSegC)
+    ld b, [hl]                              ; the curve of the chunk being crossed
+    ldh a, [hSk]
+    or a
+    jr nz, .whole
+    ldh a, [hRo]
+    or a
+    jr z, .whole
+    cpl
+    inc a
+    ldh [hRlen], a                          ; what is left of the car's own chunk
+    ld e, a
+    ld a, b
+    ldh [hSc], a
+    bit 7, a
+    jr z, .curvePos
+    cpl
+    inc a
+.curvePos
+    call MulU8
+    ldh a, [hSc]
+    bit 7, a
+    call nz, NegHL
+    jr .haveTurn
+.whole
+    xor a
+    ldh [hRlen], a                          ; (0 = 256)
+    ld h, b
+    ld l, a
+.haveTurn
+    push hl
+    sra h
+    rr l
+    ldh a, [hPhi]
+    add l
+    ld l, a
+    ldh a, [hPhi + 1]
+    adc h
+    ld h, a                                 ; the heading half way along it
+    ld b, h
+    call TrigIdx
+    jr c, .gone
+    ld c, a
+    add LOW(CosTab)
+    ld l, a
+    adc HIGH(CosTab)
+    sub l
+    ld h, a
+    ld e, [hl]
+    ldh a, [hSk]
+    or a
+    jr nz, .notFirst
+    ld a, c                                 ; (the car's own chunk: kept for cars beside us)
+    ld [wSegIdx], a
+    ld a, b
+    ld [wSegSign], a
+    xor a
+.notFirst
+    add LOW(wSegCos)
+    ld l, a
+    ld h, HIGH(wSegCos)
+    ld [hl], e                              ; the chunk's chord against the view
+    ldh a, [hRlen]
+    or a
+    jr z, .fullLen
+    call MulU8
+    ld e, h
+.fullLen
+    ldh a, [hSk]
+    inc a
+    add a
+    add LOW(wSegZ)
+    ld l, a
+    ld h, HIGH(wSegZ)
+    ldh a, [hZ]
+    add e
+    ldh [hZ], a
+    ld [hl+], a
+    ldh a, [hZ + 1]
+    adc 0
+    ldh [hZ + 1], a
+    ld [hl], a
+    ld a, l
+    add LOW(wSegPhi) - LOW(wSegZ) - 1
+    ld l, a
+    pop de
+    ldh a, [hPhi]
+    add e
+    ldh [hPhi], a
+    ld [hl+], a
+    ldh a, [hPhi + 1]
+    adc d
+    ldh [hPhi + 1], a
+    ld [hl], a
+    ld hl, wNSeg
+    ld a, [wS + 2]
+    add [hl]
+    and 63
+    add LOW(Curve3)
+    ld e, a
+    adc HIGH(Curve3)
+    sub e
+    ld d, a
+    ld a, [de]
+    ld b, a
+    ld a, [hl]
+    inc [hl]
+    add LOW(wSegC)
+    ld l, a
+    ld h, HIGH(wSegC)
+    ld [hl], b
+    ret
+.gone
+    pop hl
+    ld a, 1
+    ld [wSegGone], a
+    ret
+
+DmaCode:                                    ; runs from HRAM: nothing else is readable during DMA
+    ld a, HIGH(wOam)
+    ldh [rDMA], a
+    ld a, 40
+.wait
+    dec a
+    jr nz, .wait
+    ret
+.end

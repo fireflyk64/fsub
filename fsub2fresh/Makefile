@@ -14,7 +14,7 @@ BANK_port = 9
 #   PIC_MAX=40   no road picture stored with more than 40 bytes of vertices (the few that want
 #                more are fitted more loosely).  The heaviest frames get about 5,000 cycles
 #                lighter; edges are within 1 px of true 95.3% of the time, not 97.6%.
-PIC_MAX ?= 999
+PIC_MAX ?= 40
 export PIC_MAX
 
 all: build/fsub2.gb
@@ -33,7 +33,7 @@ build/data.inc: tools/gen_data.py tools/road.py tools/common.py
 SONGS = race ocean wind port
 OBJS = build/main.o build/hUGEDriver.o $(SONGS:%=build/%.o)
 
-build/main.o: src/main.asm build/data.inc build/road0.bin
+build/main.o: src/main.asm src/rivals.asm build/data.inc build/road0.bin
 	$(RGBASM) -I . -I include -o $@ src/main.asm
 
 build/hUGEDriver.o: src/hUGEDriver.asm

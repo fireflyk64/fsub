@@ -253,6 +253,29 @@ def flag_tables(tables):
     return rows(FAR_LINES, 32), rows(NEAR_LINES, 64)
 
 
+RIV_HALF = 52           # the road's half width in wA's units (84 * 64 / 104)
+RIV_NEAR_Z = 180        # nearest a rival is drawn (ground line 92)
+
+
+def rival_tables(put):
+    """Rivals: where a distance ahead shows (ground line), where across the road, the pace."""
+    # ground line for a depth z: one unit apart near the car, eight apart further off
+    put("dnear.bin", [min(int(round(H / (RIV_NEAR_Z + i))), 255) for i in range(256)])
+    put("dfar.bin", [min(int(round(H / max(8 * i + 4, 1))), 255) for i in range(256)])
+    # how far across the road, as a fraction of 256, by offset + 64
+    put("rfrac.bin", [min(max(int(round((i - 64 + RIV_HALF) * 256 / (2 * RIV_HALF))), 0), 255)
+                      for i in range(128)] + [0] * 128)
+    # the road's width on a ground line when it runs straight ahead
+    put("rwidth.bin", [min(int(round(2 * 84 * d / 104.0)), 255) for d in range(256)])
+    # sin of a heading in quarter steps, index (steps + 32) * 4, times 128 / A_SCALE: magnitude
+    put("rsin.bin", [min(int(round(abs(math.sin((i / 4.0 - 32) * STEP_RAD)) * 128 / A_SCALE)), 255)
+                     for i in range(256)])
+    put("pace.bin", load_tracks()[0]["pace_per_chunk"])
+    # quarter squares for multiplying: sq[n] = n * n // 4, n = 0..511, low bytes then high
+    sq = [n * n // 4 for n in range(512)]
+    put("sqr.bin", [v & 255 for v in sq] + [v >> 8 for v in sq])
+
+
 def rgb(r, g, b):
     c = r | (g << 5) | (b << 10)
     return bytes((c & 255, c >> 8))
@@ -302,7 +325,8 @@ def build():
     put("ground_attr.bin", gattr[:14 * 32])
     put("sky_map.bin", sky_map[:8 * 32])
     put("sky_attr.bin", sky_attr[:8 * 32])
-    put("car.bin", sprite_tiles("car_arrow.png"))
+    put("car.bin", sprite_tiles("car_arrow.png") + sprite_tiles("rival_12px.png", 1)
+        + sprite_tiles("rival_8px.png", 1) + sprite_tiles("rival_4px.png", 1))
 
     # --- palettes
     tables, paldata = palette_tables()
@@ -319,7 +343,14 @@ def build():
     bgpal += grey(0, 0, 0, 0) * 2
     bgpal += grey(0, 10, 21, 31)                      # 7: status bar
     put("bgpal.bin", bgpal)
-    put("objpal.bin", grey(31, 31, 10, 0) * 8)
+    # sprite palettes: 0 the player's car; 1..7 the rivals' liveries (body, shade, outline)
+    objpal = grey(31, 31, 10, 0)
+    for body, shade in (((31, 12, 8), (14, 4, 4)), ((8, 20, 31), (3, 8, 16)), ((30, 28, 6), (14, 12, 2)),
+                        ((10, 28, 10), (3, 12, 4)), ((28, 12, 30), (12, 4, 14)), ((31, 20, 6), (14, 8, 2)),
+                        ((6, 28, 28), (2, 12, 13))):
+        objpal += grey(31) + rgb(*body) + rgb(*shade) + grey(0)
+    put("objpal.bin", objpal)
+    rival_tables(put)
 
     # --- finalize tables
     put("row_n.bin", ROW_N)
@@ -377,7 +408,7 @@ def build():
                      ("THETA_MAX", THETA_MAX), ("CH_END", road.END), ("CH_GAP", road.GAP),
                      ("CH_HOLD", road.HOLD), ("CH_HOLDA", road.HOLDA), ("FWD_LEVELS", road.FWD_LEVELS), ("SHEAR_MAX", road.SHEAR_MAX),
                      ("SHEAR_LINES", road.SHEAR_LINES), ("XO_BASE", road.XO_BASE),
-                     ("ROT_PAGE", ROT_PAGE)):
+                     ("ROT_PAGE", ROT_PAGE), ("RIV_NEAR_Z", RIV_NEAR_Z)):
             f.write(f"DEF {k} EQU {v}\n")
         f.write(f"DEF FAR_LINES EQU {len(FAR_LINES)}\nDEF NEAR_LINES EQU {len(NEAR_LINES)}\n")
 
