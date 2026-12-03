@@ -27,7 +27,9 @@ DEF KIND_JUMP   EQU 3
 DEF KIND_PAD    EQU 4
 DEF POUNCE_BEHIND EQU 48                    ; units behind the player a pouncing rival turns up
 DEF KIND_BARRIER EQU 5                      ; (its lane in bits 3 and 4)
-DEF BARRIER_TILE EQU 36
+DEF BARRIER_TILE EQU 36                     ; 14 tiles: 32, 24, 16, 8, 4 px wide
+DEF BOOM_TILE   EQU 50                      ; the wreck: three frames of four tiles, then four empty
+DEF BOOM_FRAMES EQU 8                       ; frames of the game each is shown
 DEF BARRIER_W   EQU 12                      ; the car hits one within this far across
 DEF BARRIER_COST EQU 12
 DEF BOOST_TIME  EQU 80                      ; frames a boost lasts
@@ -481,12 +483,19 @@ PlaceObjects:
     ldh [hRc], a
     ld c, BARRIER_TILE
     ldh a, [hRd]
-    ld hl, BarrierSize2
-    cp OBJ_D2
+    ld hl, BarrierSize32                    ; (as wide as a lane, by its distance)
+    cp 62
     jr nc, .sized
-    ld hl, BarrierSize1
-    cp OBJ_D1
-    jr c, .next
+    ld hl, BarrierSize24
+    cp 46
+    jr nc, .sized
+    ld hl, BarrierSize16
+    cp 31
+    jr nc, .sized
+    ld hl, BarrierSize8
+    cp 16
+    jr nc, .sized
+    ld hl, BarrierSize4
     jr .sized
 .aPatch
     dec a
@@ -570,16 +579,28 @@ PlaceObjects:
 ; y to add to the ground line, pieces, then per piece: x, tile within the kind, flags
 DEF PP  EQU 0
 DEF PPX EQU OAMF_XFLIP
-BarrierSize1:                               ; a roadblock standing on its line: 16 px wide
-    db 1, 2
-    db 0, 0, PP
-    db 8, 0, PPX
-BarrierSize2:                               ; ... and 32
+BarrierSize32:                              ; a roadblock standing on its line
     db 1, 4
-    db -8, 2, PP
-    db 0, 4, PP
-    db 8, 4, PPX
-    db 16, 2, PPX
+    db -8, 0, PP
+    db 0, 2, PP
+    db 8, 2, PPX
+    db 16, 0, PPX
+BarrierSize24:
+    db 1, 4
+    db -8, 4, PP
+    db 0, 6, PP
+    db 8, 6, PPX
+    db 16, 4, PPX
+BarrierSize16:
+    db 1, 2
+    db 0, 8, PP
+    db 8, 8, PPX
+BarrierSize8:
+    db 1, 1
+    db 4, 10, PP
+BarrierSize4:
+    db 1, 1
+    db 6, 12, PP
 PatchSize1:
     db 4, 2
     db 0, 0, PP

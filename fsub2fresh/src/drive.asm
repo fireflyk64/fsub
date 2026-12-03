@@ -719,13 +719,15 @@ RailTest:
     ld h, 0
     bit 7, c
     call nz, NegHL                          ; hl = a cos(theta), signed
-    xor a
-    ldh [hRailD], a
+    ld a, l
+    ldh [hRailAC], a
+    ld a, h
+    ldh [hRailAC + 1], a
     ; which bend: the one where the car is, that is, at the foot of its own perpendicular to
     ; the road, a sin(theta) back along the lap from where its across-axis crosses the centre
     ; line (at a wide angle that is a good part of a chunk, and may be the other side of
-    ; where a bend begins or ends)
-    push hl
+    ; where a bend begins or ends).  Where the two differ the car is at the rail if either
+    ; bend says so: between them the true answer is, and out is the one that must not happen.
     push bc
     ld a, [wThetaIdx]
     add 20
@@ -761,11 +763,57 @@ RailTest:
     ld h, HIGH(wCurve3)
     ld a, [hl]
     ldh [hRailC], a
-    pop hl
+    call .where
+    jr c, .hit
+    ldh a, [hRailC]
+    ld b, a
+    ld a, [wCurve]
+    cp b
+    jr z, .offRail
+    call .where
+    jr c, .hit
+.offRail
+    xor a
+    ld [wWall], a
+    ret
+.hit                                        ; l = how far out (from RAIL_AT), c = the side
+    bit 7, c
+    jr nz, .leftHit
+.rightHit
+    ld a, l
+    sub RAIL_AT - 1                         ; how far past it, and one: back in by that
+    ld e, a
+    ld a, [wA + 1]
+    sub e
+    ld [wA + 1], a
+    xor a
+    ld [wA], a
+    ld c, 0
+    jp RailHit
+.leftHit
+    ld a, l
+    sub RAIL_AT - 1
+    ld e, a
+    ld a, [wA + 1]
+    add e
+    ld [wA + 1], a
+    xor a
+    ld [wA], a
+    ld c, $FF
+    jp RailHit
+
+; a = a bend (curve3) -> carry if the car is at a rail by it: then c = $FF the left one, 0 the
+; right, l = how far from the centre line it comes to (RAIL_AT or more).
+.where
+    ldh [hRailD], a
     or a
     jr z, .straight
-    push hl
-    push bc
+    bit 7, a
+    jr z, .curveAbs
+    cpl
+    inc a
+.curveAbs
+    push af
     ldh a, [hRailA]                         ; a^2 / 2R = a^2 x |curve3| / 9629
     ld e, a
     call MulU8
@@ -778,12 +826,7 @@ RailTest:
     add hl, hl
     ld e, h                                 ; a^2 / 32
 .squared
-    ldh a, [hRailC]
-    bit 7, a
-    jr z, .curveAbs
-    cpl
-    inc a
-.curveAbs
+    pop af
     push af
     call MulU8                              ; / 256, x 0.85
     ld a, h
@@ -804,66 +847,41 @@ RailTest:
     inc a
     add l                                   ; (a^2 - X^2) / 2R
     ld l, a
-    ldh a, [hRailC]
+    ldh a, [hRailD]
     bit 7, a
     ld a, l
     jr z, .bendRight
     cpl
     inc a
 .bendRight
-    ldh [hRailD], a
-    pop bc
-    pop hl
 .straight
-    ldh a, [hRailD]                         ; hl = a cos(theta) - (a^2 - X^2) / 2R
-    cpl
+    cpl                                     ; hl = a cos(theta) - (a^2 - X^2) / 2R
     inc a
     ld e, a
     add a
     sbc a
     ld d, a
+    ldh a, [hRailAC]
+    ld l, a
+    ldh a, [hRailAC + 1]
+    ld h, a
     add hl, de
-    bit 7, h
-    jr nz, .leftSide
-    ld a, h
-    or a
-    jr nz, .rightHit
-    ld a, l
-    cp RAIL_AT
-    jr c, .offRail
-.rightHit
-    ld a, l
-    sub RAIL_AT - 1                         ; how far past it, and one: back in by that
-    ld e, a
-    ld a, [wA + 1]
-    sub e
-    ld [wA + 1], a
-    xor a
-    ld [wA], a
     ld c, 0
-    jr RailHit
-.leftSide
+    bit 7, h
+    jr z, .rightSide
     call NegHL
+    ld c, $FF
+.rightSide
     ld a, h
     or a
-    jr nz, .leftHit
+    jr nz, .out
     ld a, l
     cp RAIL_AT
-    jr c, .offRail
-.leftHit
-    ld a, l
-    sub RAIL_AT - 1
-    ld e, a
-    ld a, [wA + 1]
-    add e
-    ld [wA + 1], a
-    xor a
-    ld [wA], a
-    ld c, $FF
-    jr RailHit
-.offRail
-    xor a
-    ld [wWall], a
+    ccf
+    ret
+.out
+    ld l, RAIL_AT + 16
+    scf
     ret
 
 ; The car is at a rail (and has been put back inside it).  c = $FF the left rail, 0 the right.

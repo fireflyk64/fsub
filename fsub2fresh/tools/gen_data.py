@@ -296,16 +296,40 @@ def patch_tiles():
     for y, x0 in ((12, 4), (13, 1), (14, 1), (15, 4)):
         sh[y, x0:] = 3
     out += tile_bytes(sh, 0, 0) + tile_bytes(sh, 0, 1)
-    # barriers: the left half of a striped roadblock at two sizes (black, light stripes; in the
-    # rows of its legs only the legs show)
-    for name, cols in (("barrier_16.png", 1), ("barrier_32.png", 2)):
-        c = colour_numbers(os.path.join(DESIGN, "art", name))[::8, ::8]
-        m = np.where(c == 3, 3, np.where(c == 0, 0, 2))
-        legs = [y for y in range(16) if (c[y] == 0).any()]
-        for y in legs:
-            m[y] = np.where(c[y] == 0, 3, 0)
-        for tx in range(cols):
-            out += tile_bytes(m, tx, 0) + tile_bytes(m, tx, 1)
+    # barriers: a striped roadblock (black, light stripes; in the rows of its legs only the
+    # legs show) at five sizes, so that it grows as it comes: 32, 24 and 16 px wide as left
+    # halves (the right half is the same sprite flipped), 8 and 4 px whole.  Each stands on the
+    # bottom of its 8 x 16 sprites.
+    c = colour_numbers(os.path.join(DESIGN, "art", "barrier_32.png"))[::8, ::8]
+    m = np.where(c == 3, 3, np.where(c == 0, 0, 2))
+    for y in [y for y in range(16) if (c[y] == 0).any()]:
+        m[y] = np.where(c[y] == 0, 3, 0)
+    full = np.concatenate([m, m[:, ::-1]], axis=1)    # 32 x 16
+    for w in (32, 24, 16, 8, 4):
+        h = w // 2
+        small = full[(np.arange(h) * 16) // h][:, (np.arange(w) * 32) // w]
+        if w == 4:                                    # (too small for stripes: a block)
+            small = np.full((2, 4), 3)
+        canvas = np.zeros((16, 16), dtype=int)
+        if w >= 16:                                   # left half, against the canvas's right
+            canvas[16 - h:, 16 - w // 2:] = small[:, :w // 2]
+            cols = (0, 1) if w > 16 else (1,)
+        else:
+            canvas[16 - h:, :w] = small
+            cols = (0,)
+        for tx in cols:
+            out += tile_bytes(canvas, tx, 0) + tile_bytes(canvas, tx, 1)
+    # the wreck: three frames of a burst, 16 x 16 (two sprites each), then nothing
+    yy, xx = np.mgrid[0:16, 0:16]
+    r = np.hypot(xx - 7.5, yy - 7.5)
+    ang = np.arctan2(yy - 7.5, xx - 7.5)
+    for k, (r0, r1) in enumerate(((0, 4.5), (2.5, 6.5), (5, 8.2))):
+        spikes = r1 + 1.5 * np.cos(ang * 6 + k)
+        burst = np.where((r >= r0) & (r <= spikes), np.where((xx + yy + k) % 3 == 0, 2, 1), 0)
+        burst = np.where((burst > 0) & ((r > spikes - 1.2) | (r < r0 + 1.0)), 3, burst)   # a black rim
+        for tx in (0, 1):
+            out += tile_bytes(burst, tx, 0) + tile_bytes(burst, tx, 1)
+    out += bytes(64)                                  # (gone)
     mk = np.zeros((16, 8), dtype=int)                 # the player's mark on the course map
     for y, xs in enumerate(((1,), (0, 1, 2), (0, 2))):
         for x in xs:

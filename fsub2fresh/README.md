@@ -57,7 +57,8 @@ tick each when it is in and measured.
 - [ ] The web page: `./deploy-web.sh` publishes the ROM as the fsub2 page's `?build=fresh`;
       its ghost laps, records and lobby need fsub2's symbols (hMenu, hMode, hState, ...) and
       stay off for this build until it has them
-- [ ] The wreck's explosion; the places painted on the road at the finish
+- [x] The wreck: the car goes up in a three-frame burst and is gone
+- [ ] The places painted on the road at the finish
 
 ## Build and run
 
@@ -139,6 +140,7 @@ work ended on; drivers `auto`, `weave`, `wall`, `rand`, `left`, `right`.
 | + song, 7 rivals, the car's sounds, patches | 112-115 | 142-148 |
 | + four tracks, the owner's handling, status bar, race rules | 103-121 | 138-150 |
 | + boosts, barriers, menu, course map; `PIC_MAX=36` (the default now) | 106-123 | 139-152 |
+| the same at `PIC_MAX=40` (the default again: the owner saw the road wobble at 36) | 110-125 | 142-153 |
 
 What was done to fit: no road picture stored with more than 40 bytes of vertices
 (`PIC_MAX`); the 16 x 8 multiplies by table (`MulU8`); the spans-to-scroll pass unrolled, one
@@ -158,3 +160,16 @@ bytes on the four tracks; all four tracks, six drivers, 2,400 frames each: every
 Where it goes in an average frame of about 27.7k: chain walk 10.4k, line interrupt 5.9k,
 spans to scroll 3.2k, road set-up 1.8k, rivals about 2.6k, driving 0.8k, stripes 0.7k, music
 and sounds about 0.9k, patches about 0.5k.
+
+## The rail
+
+The car is kept on the road by geometry, not by the picture (`RailTest`, `src/drive.asm`): its
+offset square to the road is worked out exactly from (a, theta) and the bend, taking the bend
+both where its across-axis crosses the centre line and at the foot of its own perpendicular,
+and counting it at the rail if either says so.  `python3 tools/railcheck.py RUNDIR TRACK`
+measures a run against the course itself: the rail is 72 units out, the road's edge 84, and in
+13 scripted runs over the four tracks the car's furthest was 79.  (Before: the test read the
+drawn edge, which runs off the screen on the right in a bend, and the offset is one signed
+byte, which wrapped at 128 and put the car on the other side of the road.)
+
+At `PIC_MAX=40` one frame in 31,200 of those runs was late (a picture shown twice).

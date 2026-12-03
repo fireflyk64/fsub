@@ -2228,6 +2228,7 @@ wLap:      ds 1
 wPlace:    ds 1
 wLastChunk: ds 1
 wLapDebt:  ds 1
+wBoom:     ds 1                             ; frames since the car blew up (0: it has not)
 wMapTurn:  ds 1                             ; whose turn on the course map, and which half of it
 wMapBefore: ds 1
 wMapAt:    ds 8                             ; the step each car's dot is at
@@ -2275,9 +2276,11 @@ hMenuWas:  ds 1
 hMenuDirty: ds 1
 hRand:     ds 1
 hShake:    ds 1
+hHeroTile: ds 1
 hRailA:    ds 1
 hRailD:    ds 1
 hRailC:    ds 1
+hRailAC:   ds 2
 hRoadLo:   ds 1
 hRoadHi:   ds 1
 hSongBank: ds 1

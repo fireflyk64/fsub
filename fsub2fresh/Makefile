@@ -14,7 +14,7 @@ BANK_port = 9
 #   PIC_MAX=36   no road picture stored with more than 36 bytes of vertices (the few that want
 #                more are fitted more loosely).  The heaviest frames get about 5,000 cycles
 #                lighter; edges are within 1 px of true 95.3% of the time, not 97.6%.
-PIC_MAX ?= 36
+PIC_MAX ?= 40
 export PIC_MAX
 
 all: build/fsub2.gb

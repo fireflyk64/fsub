@@ -207,7 +207,7 @@ UpdateHud:
 ; new every 16 frames.  On a car's first frame its dot is drawn where it is now; on its second
 ; the dot it had before goes back to being course.  The player's is a sprite (PlaceObjects);
 ; a rival's is one pixel of the map's tiles, written here, while the screen is between pictures.
-DEF MAP_MARK_TILE EQU 42
+DEF MAP_MARK_TILE EQU 66
 UpdateMap:
     ld hl, wMapTurn
     ld a, [hl]
@@ -361,6 +361,11 @@ RaceRules:
     jr nz, .line
     ld a, SFX_BOOM
     call Sfx
+    ld a, 1                                 ; the car goes up
+    ld [wBoom], a
+    xor a
+    ld [wSpeed], a
+    ld [wSpeed + 1], a
     jr .outNow
 .line
     ; --- low on energy: an alarm ticks, twice a second

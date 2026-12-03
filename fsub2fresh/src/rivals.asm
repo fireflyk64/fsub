@@ -741,6 +741,32 @@ PlaceRivals:
 .player
     ld a, 1
     ldh [hRflag], a
+    ; wrecked: the car is a burst, three frames of it, and then is not there
+    ld hl, wBoom
+    ld a, [hl]
+    or a
+    jr z, .whole
+    cp 3 * BOOM_FRAMES + 1
+    jr nc, .burst
+    inc [hl]
+.burst
+    dec a
+    ld c, BOOM_TILE - 4
+.frame
+    inc c
+    inc c
+    inc c
+    inc c
+    sub BOOM_FRAMES
+    jr nc, .frame
+    ld a, c
+    cp BOOM_TILE + 16
+    jr c, .whole + 1
+    ld a, BOOM_TILE + 12
+    jr .whole + 1
+.whole
+    xor a
+    ldh [hHeroTile], a
     ld a, [wWall]                           ; scraping the rail: the car rattles, a pixel
     or a                                    ; side to side
     jr z, .steady
@@ -761,9 +787,10 @@ PlaceRivals:
     add 72 + 8
     ld [de], a
     inc e
-    xor a
+    ldh a, [hHeroTile]
     ld [de], a
     inc e
+    xor a
     ld [de], a
     inc e
     ldh a, [hRw]
@@ -773,7 +800,8 @@ PlaceRivals:
     add 80 + 8
     ld [de], a
     inc e
-    ld a, 2
+    ldh a, [hHeroTile]
+    add 2
     ld [de], a
     inc e
     xor a
