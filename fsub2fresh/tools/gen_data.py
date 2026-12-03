@@ -360,33 +360,35 @@ def patch_tiles():
 
 def thing_table(track):
     """Per chunk: 0 nothing, 1 dirt, 2 recharge, 3 jump pad, 4 boost pad (+ 128 on the right
-    side); 5 + 8 * lane a barrier.  Every track has the pit: two recharge patches on the left
+    side, + 64 in the middle); 5 + 8 * lane a barrier.  Every track has the pit: two recharge patches on the left
     after the line (gen_tracks.py RECHARGE).  (Not yet: 1, the tunnel's mouth.)"""
     kinds = {2: 5, 3: 5 | 8, 4: 5 | 16, 5: 5 | 24, 6: 1, 7: 1 | 128, 8: 4, 9: 4 | 128,
-             10: 2, 11: 2 | 128, 12: 3, 13: 3 | 128}
-    # The owner found the race too hard on energy (2026-12-03: "fewer signs and a jump pad"):
-    # every other barrier of the design is left out, and each track has two jump pads: the
-    # design's (if it has one) and one more, where a left-out barrier stood if the road runs
-    # straight from there (a flight is two chunks with no steering), or else on the first
-    # clear straight well away from the other.
+             10: 2, 11: 2 | 128, 12: 3, 13: 3 | 128, 14: 3 | 64}
+    # The owner found the race too hard on energy (2026-12-03: "fewer signs"): every other
+    # barrier of the design is left out, but OLD PORT keeps all of its ("since it's old and all").
     bends = chunk_levels(track)
     things = {int(k): v for k, v in track["things"].items()}
-    straight = lambda k: all(bends[(k + i) % 64] == 0 for i in range(0, 3))
     barriers = sorted(k for k, v in things.items() if 2 <= v <= 5)
-    # (OLD PORT keeps all of its barriers, at the owner's word: "since it's old and all")
-    dropped = [] if track["name"] == "OLD PORT" else barriers[1::2]
-    for k in dropped:
+    for k in ([] if track["name"] == "OLD PORT" else barriers[1::2]):
         del things[k]
-    jumps = [k for k, v in things.items() if v in (12, 13)]
-    far = lambda k: all(min((k - j) % 64, (j - k) % 64) >= 12 for j in jumps)
-    spots = [k for k in dropped if straight(k) and far(k)]
-    spots += [k for k in range(6, 62) if straight(k) and far(k)
-              and all((k + i) % 64 not in things for i in (-1, 0, 1, 2))]
-    while len(jumps) < 2 and spots:
-        k = spots.pop(0)
-        if far(k):
-            things[k] = 12 + len(jumps) % 2
-            jumps.append(k)
+    # Jump pads (the owner: "always showed up right after turns so I couldn't anticipate them
+    # ... more on the straightaway", "maybe one can be in the middle"): the design's are not
+    # used.  Two a track, each with three chunks of straight before it, to see it coming and
+    # line up, and straight on through its own chunk and the two after, for the flight: the
+    # first such chunk from 8 on, in the middle of the road (14), and the one furthest round
+    # the lap from it (ten chunks at least), on the left (12).  Whatever stood there, or in
+    # the chunk after, goes.
+    for k in [k for k, v in things.items() if v in (12, 13)]:
+        del things[k]
+    spots = [k for k in range(8, 62) if all(bends[(k + i) % 64] == 0 for i in range(-3, 3))]
+    jumps = spots[:1]
+    apart = lambda k: min((k - jumps[0]) % 64, (jumps[0] - k) % 64)
+    rest = [k for k in spots[1:] if apart(k) >= 10]
+    if rest:
+        jumps.append(max(rest, key=apart))
+    for n, k in enumerate(jumps):
+        things.pop((k + 1) % 64, None)
+        things[k] = 14 if n == 0 else 12
     out = [0] * 64
     out[1] = out[2] = 2
     for chunk, code in things.items():

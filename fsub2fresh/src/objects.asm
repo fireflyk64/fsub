@@ -143,6 +143,9 @@ UpdateObjects:
     add e                                   ; x 11
     jr .side
 .patch
+    xor a                                   ; (bit 6: in the middle of the road)
+    bit 6, d
+    jr nz, .side
     ld a, OBJ_A
     bit 7, d
     jr nz, .side

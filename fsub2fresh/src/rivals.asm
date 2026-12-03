@@ -840,7 +840,12 @@ PlaceRivals:
     or 1                                    ; -1 or 1, two frames each
 .steady
     ldh [hShake], a
-    ld a, [wZ + 1]                          ; (in the air: that much up the screen)
+    ld a, [wZ + 1]                          ; (in the air: up the screen, three pixels for
+    push bc                                 ; every one of height, so that a jump looks one)
+    ld c, a
+    add a
+    add c
+    pop bc
     cpl
     add HORIZON_Y + CAR_LINE - 8 + 16 + 1
     ldh [hRw], a
