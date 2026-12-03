@@ -73,6 +73,7 @@ InitRace:
 ; At the top of a frame, while the screen is between pictures: one part of the row a frame.
 UpdateHud:
     ldh a, [hFrame]
+    rra
     and 3
     jr z, .place
     dec a
@@ -200,6 +201,110 @@ UpdateHud:
     ld c, a
     dec b
     jr nz, .bar
+    ret
+
+; The course map: one car a frame, the player then the rivals in turn, so each car's dot is
+; new every 16 frames.  On a car's first frame its dot is drawn where it is now; on its second
+; the dot it had before goes back to being course.  The player's is a sprite (PlaceObjects);
+; a rival's is one pixel of the map's tiles, written here, while the screen is between pictures.
+DEF MAP_MARK_TILE EQU 42
+UpdateMap:
+    ld hl, wMapTurn
+    ld a, [hl]
+    inc a
+    and 15
+    ld [hl], a
+    rra
+    ld c, a                                 ; c = the car (0 the player)
+    jr c, .putBack
+    or a
+    jr nz, .rival
+    ld a, [wS + 1]                          ; the player: step = s / 64
+    ld l, a
+    ld a, [wS + 2]
+    ld h, a
+    add hl, hl
+    add hl, hl
+    ld l, h
+    ld h, HIGH(wMapY)
+    ld a, [hl]
+    add 16 - 1
+    ld [wMapSprite], a
+    ld h, HIGH(wMapX)
+    ld a, [hl]
+    add 8 - 1
+    ld [wMapSprite + 1], a
+    ret
+.rival
+    ld a, [wLevel]
+    or a
+    ret z
+    ld a, c                                 ; its record: where it is on the lap
+    dec a
+    swap a
+    add R_LO
+    ld l, a
+    ld h, HIGH(wRivals)
+    ld a, [wS + 1]
+    add [hl]
+    ld e, a
+    inc l
+    ld a, [wS + 2]
+    adc [hl]
+    ld d, a
+    ld h, d
+    ld l, e
+    add hl, hl
+    add hl, hl
+    ld e, h                                 ; e = its step
+    ld hl, wMapAt
+    ld b, 0
+    add hl, bc
+    ld a, [hl]
+    ld [wMapBefore], a
+    ld [hl], e
+    ld l, e
+    ld h, HIGH(wMapBit)
+    ld b, [hl]
+    ld h, HIGH(wMapHi)
+    ld d, [hl]
+    ld h, HIGH(wMapLo)
+    ld e, [hl]
+    ld a, b                                 ; colour 2: the low plane's bit off, the high one's on
+    cpl
+    ld h, d
+    ld l, e
+    and [hl]
+    ld [hl+], a
+    ld a, b
+    or [hl]
+    ld [hl], a
+    ret
+.putBack
+    or a
+    ret z
+    ld hl, wMapAt
+    ld b, 0
+    add hl, bc
+    ld a, [wMapBefore]
+    cp [hl]
+    ret z                                   ; (it has not moved a pixel)
+    ld l, a
+    ld h, HIGH(wMapBit)
+    ld b, [hl]
+    ld h, HIGH(wMapHi)
+    ld d, [hl]
+    ld h, HIGH(wMapLo)
+    ld e, [hl]
+    ld h, d
+    ld l, e
+    ld a, b                                 ; course again: colour 1
+    or [hl]
+    ld [hl+], a
+    ld a, b
+    cpl
+    and [hl]
+    ld [hl], a
     ret
 
 ; Once a frame, after the driving.

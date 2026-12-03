@@ -50,8 +50,14 @@ tick each when it is in and measured.
       COLOUR: OFF (the default) is all grey, as fsub and fsub2 were; ON tints each track's city
       and sky and gives the rivals liveries, the patches and the energy cells their colours.
       In a race Select toggles the engine note, Select+Start is the menu
-- [ ] Course map with the cars on it
-- [ ] Link cable play for two; the web page (ghost laps, records, lobby, `?build=`)
+- [x] Course map (fsub2's own generator, its 24-line layout): the lap at the top of the
+      screen, rivals as pixels on it, the player a small mark (a sprite; not yet an arrow that
+      turns).  The sky scrolls under it from line 23 by the line interrupt
+- [ ] Link cable play for two
+- [ ] The web page: `./deploy-web.sh` publishes the ROM as the fsub2 page's `?build=fresh`;
+      its ghost laps, records and lobby need fsub2's symbols (hMenu, hMode, hState, ...) and
+      stay off for this build until it has them
+- [ ] The wreck's explosion; the places painted on the road at the finish
 
 ## Build and run
 
@@ -132,6 +138,7 @@ work ended on; drivers `auto`, `weave`, `wall`, `rand`, `left`, `right`.
 | road alone, `PIC_MAX=40` (now the default) | 89-97 | 123 |
 | + song, 7 rivals, the car's sounds, patches | 112-115 | 142-148 |
 | + four tracks, the owner's handling, status bar, race rules | 103-121 | 138-150 |
+| + boosts, barriers, menu, course map; `PIC_MAX=36` (the default now) | 106-123 | 139-152 |
 
 What was done to fit: no road picture stored with more than 40 bytes of vertices
 (`PIC_MAX`); the 16 x 8 multiplies by table (`MulU8`); the spans-to-scroll pass unrolled, one

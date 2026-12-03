@@ -45,6 +45,8 @@ DEF LCDC_GROUND EQU LCDCF_ON | LCDCF_WIN9C00 | LCDCF_WINON | LCDCF_OBJ16 | LCDCF
 DEF FIRST_LINE  EQU HORIZON_Y + D_TOP       ; first ground line on screen (56)
 DEF HUD_LINE    EQU HORIZON_Y + D_END       ; status bar (136)
 DEF REC_START   EQU $FE                     ; line buffer: wait for HBlank, switch to the ground
+DEF REC_SKY     EQU $FD                     ; (not in a buffer: the interrupt under the course map)
+DEF MAP_LINE    EQU 23                      ; the course map's last line (blank)
 DEF REC_END     EQU $FF                     ; line buffer: no more lines this frame
 ASSERT HIGH(XO_BASE) == 1
 DEF BUF_FIRST   EQU 1                       ; offset of the first line's record
@@ -89,7 +91,7 @@ StatISR:
     pop af
     reti
 .special
-    cp REC_START
+    cp REC_SKY
     jr nc, .control
 .palette
     push de
@@ -108,7 +110,19 @@ StatISR:
     pop de
     jr .scroll
 .control
-    jr nz, .end
+    cp REC_START
+    jr z, .wait
+    jr nc, .end
+    ; REC_SKY (LY=LYC under the course map): the sky's scroll from here; next, the ground
+    ldh a, [hSkyX]
+    ldh [rSCX], a
+    ld a, FIRST_LINE - 1
+    ldh [rLYC], a
+    ldh a, [hFrontHi]
+    ldh [hLinePtr + 1], a
+    xor a
+    ldh [hLinePtr], a
+    jr .out
 .wait                                       ; REC_START: to the HBlank of the last sky line
     ldh a, [rSTAT]
     and STATF_LCD
@@ -147,16 +161,18 @@ VBlankISR:
     ldh [hSkyX], a
     call hDma                               ; and its sprites with it
 .keep
-    ldh a, [hFrontHi]
+    ld a, LOW(SkyRec)                       ; the line interrupt comes first under the course
+    ldh [hLinePtr], a                       ; map (which does not turn with the sky)
+    ld a, HIGH(SkyRec)
     ldh [hLinePtr + 1], a
-    xor a
-    ldh [hLinePtr], a
+    ld a, MAP_LINE
+    ldh [rLYC], a
     ld a, LCDC_SKY
     ldh [rLCDC], a
     ld a, 8
     ldh [rSCY], a
-    ldh a, [hSkyX]
-    ldh [rSCX], a
+    xor a                                   ; (the course map stays put: the sky's scroll is
+    ldh [rSCX], a                           ; set under it, by the line interrupt)
     ld a, STATF_LYC
     ldh [rSTAT], a
     ld a, 1
@@ -285,6 +301,10 @@ Start:                                      ; (again from here for another track
     ld de, TRK + TRK_TABLES
     ld hl, wCurve3
     ld bc, 256
+    call Copy
+    ld de, TRK + TRK_MAP
+    ld hl, wMapLo
+    ld bc, 5 * 256
     call Copy
     ld de, TRK + TRK_TILES0
     ld hl, $8800
@@ -418,7 +438,11 @@ Start:                                      ; (again from here for another track
     call EngineApply
     ld a, HEALTH_MAX
     ld [wHealth], a
-    ld a, FIRST_LINE - 1
+    ld a, LOW(SkyRec)
+    ldh [hLinePtr], a
+    ld a, HIGH(SkyRec)
+    ldh [hLinePtr + 1], a
+    ld a, MAP_LINE
     ldh [rLYC], a
     ld a, HUD_LINE
     ldh [rWY], a
@@ -444,7 +468,14 @@ MainLoop:
     or a
     jr z, .wait
 
-    call UpdateHud                          ; (first: the screen is between pictures)
+    ldh a, [hFrame]                         ; (first: the screen is between pictures) the
+    rra                                     ; status bar and the course map, a frame each
+    jr c, .mapFrame
+    call UpdateHud
+    jr .barDone
+.mapFrame
+    call UpdateMap
+.barDone
     ldh a, [hFrontHi]                       ; draw into the buffer that is not on screen
     xor HIGH(wLineA) ^ HIGH(wLineB)
     ldh [hBackHi], a
@@ -1982,6 +2013,10 @@ RamCodeSrcEnd:
 
 ; ---------------------------------------------------------------------------------------
 ; Page-aligned tables in bank 0 (the interrupt and Finalize index them by low byte).
+SECTION "sky record", ROM0
+SkyRec:
+    db REC_SKY
+
 SECTION "PalData", ROM0, ALIGN[8]
 PalData:
     INCBIN "build/paldata.bin"
@@ -2229,6 +2264,11 @@ wWind:     ds 64                            ; the crosswind (1/16 px a frame, si
 
 SECTION "palettes live", WRAMX, ALIGN[8]
 wPalData:  ds 256                           ; the ground's palettes, as the interrupt loads them
+wMapLo:    ds 256                           ; the course map, by step of the lap (64 units):
+wMapHi:    ds 256                           ; its pixel's address in video memory,
+wMapBit:   ds 256                           ; its bit there,
+wMapX:     ds 256                           ; and where on the screen it is
+wMapY:     ds 256
 
 SECTION "car tables", WRAMX, ALIGN[8]
 wTurnTab:  ds 64                            ; the car's turning by speed in quarters
@@ -2254,6 +2294,10 @@ wLap:      ds 1
 wPlace:    ds 1
 wLastChunk: ds 1
 wLapDebt:  ds 1
+wMapTurn:  ds 1                             ; whose turn on the course map, and which half of it
+wMapBefore: ds 1
+wMapAt:    ds 8                             ; the step each car's dot is at
+wMapSprite: ds 2                            ; the player's mark: OAM y, x
 wLaps:     ds 1
 wBoosts:   ds 1                             ; boosts in hand
 wBarrierHit: ds 1                           ; the chunk + 1 of the barrier last hit

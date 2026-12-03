@@ -253,7 +253,7 @@ def flag_tables(tables):
     return rows(FAR_LINES, 32), rows(NEAR_LINES, 64)
 
 
-TRK_SIZE = 9984 + 64 + 64 + 256
+TRK_SIZE = 9984 + 1280 + 64 + 64 + 256
 TINTS = {"future": (0.72, 0.85, 1.0), "ocean": (0.5, 0.9, 1.0), "plains": (1.0, 0.86, 0.45),
          "oldtown": (1.0, 0.72, 0.55)}
 
@@ -306,6 +306,11 @@ def patch_tiles():
             m[y] = np.where(c[y] == 0, 3, 0)
         for tx in range(cols):
             out += tile_bytes(m, tx, 0) + tile_bytes(m, tx, 1)
+    mk = np.zeros((16, 8), dtype=int)                 # the player's mark on the course map
+    for y, xs in enumerate(((1,), (0, 1, 2), (0, 2))):
+        for x in xs:
+            mk[y, x] = 1
+    out += tile_bytes(mk, 0, 0) + tile_bytes(mk, 0, 1)
     return bytes(out)
 
 
@@ -349,9 +354,14 @@ def grey(*shades):
     return b"".join(rgb(s, s, s) for s in shades)
 
 
-def track_pictures(track):
+MAP_COLS, MAP_ROWS, MAP_PAL = 20, 3, 5
+
+
+def track_pictures(track, t):
     """A track's background: sky map and attributes (256 each), ground map and attributes
-    (512 each), then the tiles of both VRAM banks (4096 each)."""
+    (512 each), the tiles of both VRAM banks (4096 each), then the course map's five pages:
+    for each of the lap's 256 steps of 64 units the VRAM address of its pixel (low, high),
+    the pixel's bit, and its screen x and y."""
     ts = TileSet()
     blank = ts.add(bytes(16))                         # tile 0: colour 0 everywhere
     # the status bar's tiles next, so that they have the same numbers on every track
@@ -362,6 +372,22 @@ def track_pictures(track):
     assert all(HUD_IDS[str(n + 1)] == HUD_IDS["1"] + n for n in range(8))
     assert all(HUD_IDS[f"BAR{n}"] == HUD_IDS["BAR0"] + n for n in range(5))
     assert HUD_IDS["HALF"] == HUD_IDS["FULL"] + 1 and HUD_IDS["EMPTY"] == HUD_IDS["FULL"] + 2
+    # the course map (fsub2's gen_minimap.py, BORDER=2): 60 tiles of its own, never shared,
+    # since the cars are pixels written into them
+    mm = open(os.path.join(BUILD, "minimap.bin"), "rb").read()[t * 2048:(t + 1) * 2048]
+    map0 = len(ts.tiles)
+    for i in range(MAP_COLS * MAP_ROWS):
+        ts.tiles.append(mm[768 + 16 * i:784 + 16 * i])
+    assert len(ts.tiles) <= 128
+    pages = [bytearray(256) for _ in range(5)]
+    for i in range(256):
+        a = mm[i] | (mm[256 + i] << 8)
+        tile, row = (a - 0x8000) // 16 - 196, (a & 15) // 2
+        new = 0x9000 + (map0 + tile) * 16 + row * 2
+        bit = mm[512 + i]
+        pages[0][i], pages[1][i], pages[2][i] = new & 255, new >> 8, bit
+        pages[3][i] = (tile % MAP_COLS) * 8 + (7 - bit.bit_length() + 1)
+        pages[4][i] = (tile // MAP_COLS) * 8 + row
     # --- sky map ($9C00): row 0 status bar, row 1 blank, rows 2..7 the skyline picture
     sky = colour_numbers(os.path.join(DESIGN, "art", f"sky_{track['skyline']}.png"))
     assert sky.shape == (48, 256)
@@ -386,8 +412,13 @@ def track_pictures(track):
             gmap[ty * 32 + tx], gattr[ty * 32 + tx] = n, at
     assert len(ts.tiles) <= 512, len(ts.tiles)
     print(f"gen_data: {len(ts.tiles)} background tiles ({n_sky} sky)")
+    for ty in range(MAP_ROWS):                        # (over the sky picture's blank top)
+        for tx in range(MAP_COLS):
+            sky_map[(1 + ty) * 32 + tx] = map0 + ty * MAP_COLS + tx
+            sky_attr[(1 + ty) * 32 + tx] = MAP_PAL
     return (bytes(sky_map[:256]) + bytes(sky_attr[:256]) + bytes(gmap[:448]).ljust(512, b"\0")
-            + bytes(gattr[:448]).ljust(512, b"\0") + ts.bank(0) + ts.bank(1))
+            + bytes(gattr[:448]).ljust(512, b"\0") + ts.bank(0) + ts.bank(1)
+            + b"".join(bytes(p) for p in pages))
 
 
 # ----------------------------------------------------------------------------------------
@@ -413,7 +444,7 @@ def build():
     bgpal += rgb(4, 4, 7) + grey(0, 16) + rgb(31, 31, 31)   # 2: night sky, dark buildings, lights
     bgpal += rgb(24, 26, 31) + grey(0, 12, 31)        # 3: the glow behind the skyline's feet
     bgpal += grey(26, 16, 8, 0)                       # 4: far city band
-    bgpal += grey(0, 0, 0, 0)
+    bgpal += grey(0, 16, 24, 31)                      # 5: the course map: course, marks, a car
     bgpal += grey(0, 10, 21, 31)                      # 6: the energy cells (2 and 3 recoloured)
     bgpal += grey(0, 10, 21, 31)                      # 7: status bar
     # --- a blob per track, the same layout in each (TRK_* in data.inc)
@@ -421,7 +452,7 @@ def build():
         blob = bytes((3 * v) & 255 for v in chunk_levels(track))
         blob += bytes(track["pace_per_chunk"]) + bytes(thing_table(track))
         blob += bytes(v & 255 for v in track["wind_per_chunk"])
-        blob = blob.ljust(256, b"\0") + track_pictures(track) + bytes(bgpal)
+        blob = blob.ljust(256, b"\0") + track_pictures(track, t) + bytes(bgpal)
         # COLOUR ON (the menu): the city's shades and the sky's take the track's tint; the road
         # itself stays grey
         tint = TINTS[track["skyline"]]
@@ -508,8 +539,8 @@ def build():
                      ("ROT_PAGE", ROT_PAGE), ("RIV_NEAR_Z", RIV_NEAR_Z),
                      ("TRK_TABLES", 0), ("TRK_SKY_MAP", 256), ("TRK_SKY_ATTR", 512),
                      ("TRK_GROUND_MAP", 768), ("TRK_GROUND_ATTR", 1280), ("TRK_TILES0", 1792),
-                     ("TRK_TILES1", 5888), ("TRK_BGPAL", 9984), ("TRK_BGPAL_C", 10048),
-                     ("TRK_PALDATA_C", 10112), ("TRK_SIZE", TRK_SIZE)):
+                     ("TRK_TILES1", 5888), ("TRK_MAP", 9984), ("TRK_BGPAL", 11264),
+                     ("TRK_BGPAL_C", 11328), ("TRK_PALDATA_C", 11392), ("TRK_SIZE", TRK_SIZE)):
             f.write(f"DEF {k} EQU {v}\n")
         for name, i in HUD_IDS.items():
             f.write(f"DEF HUDT_{name} EQU {i}\n")

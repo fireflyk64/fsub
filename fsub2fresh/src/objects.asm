@@ -552,6 +552,19 @@ PlaceObjects:
     ldh a, [hOamLo]
     ld e, a
     ld d, HIGH(wOam)
+    ld hl, wMapSprite                       ; the player's mark on the course map
+    ld a, [hl+]
+    ld [de], a
+    inc e
+    ld a, [hl]
+    ld [de], a
+    inc e
+    ld a, MAP_MARK_TILE
+    ld [de], a
+    inc e
+    xor a
+    ld [de], a
+    inc e
     ret
 
 ; y to add to the ground line, pieces, then per piece: x, tile within the kind, flags

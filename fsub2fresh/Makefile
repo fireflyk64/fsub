@@ -11,10 +11,10 @@ BANK_wind = 8
 BANK_port = 9
 
 # Options (changing one rebuilds what it touches):
-#   PIC_MAX=40   no road picture stored with more than 40 bytes of vertices (the few that want
+#   PIC_MAX=36   no road picture stored with more than 36 bytes of vertices (the few that want
 #                more are fitted more loosely).  The heaviest frames get about 5,000 cycles
 #                lighter; edges are within 1 px of true 95.3% of the time, not 97.6%.
-PIC_MAX ?= 40
+PIC_MAX ?= 36
 export PIC_MAX
 
 all: build/fsub2.gb
@@ -29,7 +29,10 @@ build/road%.bin: tools/gen_road.py tools/roadgen.py tools/common.py build/option
 	$(PY) tools/gen_road.py $*
 .PRECIOUS: build/road%.bin
 
-build/data.inc: tools/gen_data.py tools/road.py tools/common.py
+build/minimap.bin: $(DESIGN)/../tools/gen_minimap.py
+	BORDER=2 $(PY) $(DESIGN)/../tools/gen_minimap.py $@
+
+build/data.inc: tools/gen_data.py tools/road.py tools/common.py build/minimap.bin
 	$(PY) tools/gen_data.py
 
 SONGS = race ocean wind port
