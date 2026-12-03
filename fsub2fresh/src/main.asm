@@ -2301,6 +2301,7 @@ wLap:      ds 1
 wPlace:    ds 1
 wLastChunk: ds 1
 wLapDebt:  ds 1
+wLanded:   ds 1                             ; the car came down this frame
 wBoom:     ds 1                             ; frames since the car blew up (0: it has not)
 wMapTurn:  ds 1                             ; whose turn on the course map, and which half of it
 wMapBefore: ds 1

@@ -36,6 +36,7 @@ DEF BOOST_MAX        EQU $0B
 DEF BRAKE_FLOOR      EQU 2
 DEF RAIL_EASE        EQU $0200                  ; steps a frame the car comes round off the rail
 DEF NUM_CARS         EQU 4
+DEF LAND_OUT         EQU 10                     ; landing this far past the rail (wA's units) is off the road
 
 ; hl toward de by at most bc (bc > 0).  Keeps bc, de.
 Approach:
@@ -689,6 +690,27 @@ Grip:
 ; of a tight bend the car was a whole road's width out before it counted as there.)
 ; In wA's units R = 4815 / curve3, X = RAIL_AT.
 RailTest:
+    ; in the air there is no rail: the car may fly out over it, and if it comes down off the
+    ; road it is gone (.hit, on the frame after it lands)
+    ld a, [wAir]
+    or a
+    jr z, .ground
+    ld a, [wA + 1]                          ; (only kept from wrapping round)
+    add 100
+    cp 200
+    jr c, .flying
+    ld a, [wA + 1]
+    bit 7, a
+    ld a, 99
+    jr z, .held
+    ld a, -99
+.held
+    ld [wA + 1], a
+.flying
+    xor a
+    ld [wWall], a
+    ret
+.ground
     ld a, [wThetaIdx]
     add 20                                  ; (CosTab's index: quarter steps from -32 steps)
     ld l, a
@@ -708,9 +730,7 @@ RailTest:
     cp 104                                  ; (this far along its axis it is out whatever the
     jr c, .inRange                          ; angle: and never let it near 128, where the
     ld l, RAIL_AT + 16                      ; byte would wrap to the other side of the road)
-    bit 7, c
-    jp z, .rightHit
-    jp .leftHit
+    jp .hit
 .inRange
     push bc
     call MulU8
@@ -775,8 +795,21 @@ RailTest:
 .offRail
     xor a
     ld [wWall], a
+    ld [wLanded], a
     ret
 .hit                                        ; l = how far out (from RAIL_AT), c = the side
+    ld a, [wLanded]                         ; just landed, and this far out: off the road
+    or a
+    jr z, .onRoad
+    xor a
+    ld [wLanded], a
+    ld a, l
+    cp RAIL_AT + LAND_OUT
+    jr c, .onRoad
+    xor a
+    ld [wHealth], a                         ; (RaceRules sees to the rest)
+    ret
+.onRoad
     bit 7, c
     jr nz, .leftHit
 .rightHit

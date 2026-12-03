@@ -75,6 +75,8 @@ UpdateObjects:
     ld [hl-], a
     ld [hl], a
     ld [wAir], a
+    inc a
+    ld [wLanded], a                         ; (RailTest: on the road, or gone?)
     ld a, SFX_HIT
     call Sfx
 .onGround
