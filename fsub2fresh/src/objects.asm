@@ -334,6 +334,14 @@ RivalPounce:
 ; a = energy lost (a bump, the rail).  Keeps bc, de, hl.
 Damage:
     push hl
+    ld l, a
+    ld a, [wMode]                           ; (none in PRACTICE)
+    dec a
+    ld a, l
+    jr nz, .hurts
+    pop hl
+    ret
+.hurts
     push bc
     push de
     ld e, a                                 ; the car's build: the cost in quarters, rounded up

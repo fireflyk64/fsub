@@ -16,6 +16,14 @@ DEF SFX_CRUNCH  EQU 10                      ; a rival hit: a crunch falling in p
 DEF SFX_ROCK    EQU 12                      ; the rail: a rattle, rocking between two pitches
 
 ; The engine takes channel 2 from the music.
+; The engine note as the menu has it: on (it borrows the song's second channel) or off.
+EngineApply:
+    ld a, [wEngine]
+    or a
+    jr z, EngineOn
+    ld b, 1
+    ld c, 0
+    jp hUGE_mute_channel
 EngineOn:
     ld b, 1
     ld c, 1
@@ -248,6 +256,9 @@ DriveSound:
     jr nc, .smooth
     inc d
 .smooth
+    ld a, [wEngine]
+    or a
+    jr nz, .noNote
     ld a, e
     add LOW(ENGINE_BASE)
     ldh [rAUD2LOW], a

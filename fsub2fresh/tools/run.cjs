@@ -58,11 +58,13 @@ function parseScript(text) {
   const states = [];
   let rng = 12345, mood = 0;
   const frame1 = () => { for (;;) { const ev = m._emulator_run_until_f64(e, m._emulator_get_ticks_f64(e) + 70224 * 4); if (ev & 1) break; } };
-  for (let t = 0; t < +(process.env.TRACK || 0); t++) {         // TRACK=n: Select n times first
-    for (let i = 0; i < 6; i++) frame1();
-    m._set_joyp_select(e, 1); frame1(); frame1();
-    m._set_joyp_select(e, 0);
-  }
+  // the menu comes up first: set its lines (TRACK, CAR, LEVEL, MODE, ENGINE), then Start
+  for (let i = 0; i < 8; i++) frame1();
+  { const w = m._emulator_get_wram_ptr(e), at = sym.wTrack - 0xC000;
+    const set = (i, name, dflt) => { m.HEAPU8[w + at + i] = +(process.env[name] || dflt); };
+    set(0, 'TRACK', 0); set(1, 'CAR', 0); set(2, 'LEVEL', 3); set(3, 'MODE', 0); set(4, 'ENGINE', 0); }
+  m._set_joyp_start(e, 1); frame1(); frame1(); frame1();
+  m._set_joyp_start(e, 0);
   for (let f = 0; f < frames; f++) {
     const held = {};
     for (const k of Object.keys(setters)) held[k] = script.some((s) => s.key === k && f >= s.from && f <= s.to);

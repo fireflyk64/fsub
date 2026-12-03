@@ -79,6 +79,31 @@ InitRivals:
     ld hl, wRivals
     ld bc, R_SIZE * NUM_RIVALS
     call Copy
+    ; the level: its pace on every rival's skill; with NONE they sit out of the way
+    ld a, [wLevel]
+    add LOW(LevelPace)
+    ld l, a
+    adc HIGH(LevelPace)
+    sub l
+    ld h, a
+    ld c, [hl]
+    ld hl, wRivals + R_SKILL
+    ld de, R_SIZE
+    ld b, NUM_RIVALS
+.level
+    ld a, [hl]
+    add c
+    ld [hl], a
+    ld a, [wLevel]
+    or a
+    jr nz, .races
+    dec l
+    ld [hl], $90                            ; (a lap and three quarters behind, for good)
+    inc l
+.races
+    add hl, de
+    dec b
+    jr nz, .level
     xor a
     ld [wRivCap], a
     ld hl, wOrder                           ; nearest behind first: on the grid, as they stand
@@ -88,6 +113,9 @@ InitRivals:
     cp R_SIZE * NUM_RIVALS
     jr nz, .order
     ret
+
+LevelPace:                                  ; added to every rival's pace (1/16 unit a frame)
+    db 0, -16, -3, 0, 4, 8
 
 MACRO RIVAL                                 ; units ahead, skill, across, palette
     db 0
@@ -106,6 +134,9 @@ RivalStart:                                 ; the grid: everyone ahead of the pl
 
 ; Move every rival a frame, and bump the player off any it touches.
 MoveRivals:
+    ld a, [wLevel]
+    or a
+    ret z                                   ; (nobody to move)
     ; wOrder is kept nearest-behind to furthest-ahead by comparing one neighbouring pair a
     ; frame: the order only changes when somebody overtakes
     ldh a, [hSortAt]

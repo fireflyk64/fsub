@@ -8,7 +8,6 @@ DEF STATE_RACE   EQU 0
 DEF STATE_COUNT  EQU 1
 DEF STATE_DONE   EQU 2
 DEF STATE_OUT    EQU 3
-DEF LAPS         EQU 3
 DEF COUNT_FRAMES EQU 180
 DEF BOOSTS_MAX   EQU 3
 DEF LOW_HEALTH   EQU 16
@@ -32,7 +31,7 @@ GaugeColours:                               ; the cells' dim and bright colour
     RGB 31, 6, 4
 SECTION "hud code", ROMX, BANK[BANK_TAB]
 HudRow:
-    db HUDT_P, HUDT_8, 0, HUDT_L, HUDT_1, HUDT_SLASH, HUDT_1 + LAPS - 1, 0
+    db HUDT_P, HUDT_8, 0, HUDT_L, HUDT_1, HUDT_SLASH, HUDT_3, 0
     db HUDT_BARL, HUDT_BAR0, HUDT_BAR0, HUDT_BAR0, HUDT_BAR0, HUDT_BARR, 0, 0
     db HUDT_FULL, HUDT_FULL, HUDT_FULL, HUDT_FULL
 .end
@@ -57,6 +56,13 @@ InitRace:
     ld [wState], a
     ld a, COUNT_FRAMES
     ld [wCount], a
+    ld a, [wLevel]                          ; three laps; five against HARD and EXPERT
+    cp 4
+    ld a, 3
+    jr c, .laps
+    ld a, 5
+.laps
+    ld [wLaps], a
     ld a, 1
     ld [wLap], a
     ld [wBoosts], a
@@ -152,7 +158,9 @@ UpdateHud:
     ld [hl+], a
     ld a, HUDT_SLASH
     ld [hl+], a
-    ld [hl], HUDT_1 + LAPS - 1
+    ld a, [wLaps]
+    add HUDT_1 - 1
+    ld [hl], a
     ret
 .out
     ld a, HUDT_O
@@ -289,9 +297,11 @@ RaceRules:
     ld a, [wState]
     or a
     ret nz
+    ld a, [wLaps]
+    ld c, a
     ld hl, wLap
     ld a, [hl]
-    cp LAPS
+    cp c
     jr z, .finished
     inc [hl]
     ld hl, wBoosts                          ; a boost for every lap done
@@ -302,9 +312,20 @@ RaceRules:
 .boosted
     ld a, [wLap]
     dec a
-    ld c, a                                 ; the lap just done: the place it needed
+    ld c, a                                 ; the lap just done: the place it needed (in a
+    ld a, [wMode]                           ; race against rivals: not PRACTICE, not LEARN)
+    or a
+    ret nz
+    ld a, [wLevel]
+    or a
+    ret z
     ld b, 0
     ld hl, RankNeeded - 1
+    ld a, [wLaps]
+    cp 5
+    jr c, .table
+    ld hl, RankNeeded5 - 1
+.table
     add hl, bc
     ld a, [wPlace]
     dec a
@@ -321,3 +342,5 @@ RaceRules:
     jp Sfx
 RankNeeded:
     db 7, 5
+RankNeeded5:
+    db 7, 6, 5, 4

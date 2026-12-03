@@ -467,6 +467,8 @@ def build():
         phys = json.load(f)
     put("accel.bin", phys["accel_per_frame_256ths"])
     put("turnf.bin", phys["turn_factor"])
+    font = np.array([0, 1, 3, 2])[colour_numbers(os.path.join(DESIGN, "art", "menu_font.png"))[::4, ::4]]
+    put("menu_font.bin", b"".join(tile_bytes(font, i % 13, i // 13) for i in range(26)))
     put("cars.bin", b"".join(sprite_tiles(f"car_{n}.png") for n in ("arrow", "hornet", "bison", "comet")))
     put("brake.bin", phys["brake_per_frame_256ths"])
 

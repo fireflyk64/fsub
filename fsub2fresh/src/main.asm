@@ -166,8 +166,15 @@ VBlankISR:
 
 Boot:
     xor a
-    ld [wTrack], a
-    ld [wCar], a
+    ld hl, wTrack
+    REPT 5
+        ld [hl+], a
+    ENDR
+    ld a, 3                                 ; rivals: NORMAL
+    ld [wLevel], a
+    ld a, BANK_GFX
+    BANK_A
+    jp Menu
 Start:                                      ; (again from here for another track: wTrack is kept)
     di
     ld sp, wStackTop
@@ -391,7 +398,7 @@ Start:                                      ; (again from here for another track
     call LoadCar
     call InitRace
     call InitRivals
-    call EngineOn
+    call EngineApply
     ld a, HEALTH_MAX
     ld [wHealth], a
     ld a, FIRST_LINE - 1
@@ -426,22 +433,29 @@ MainLoop:
     ldh [hBackHi], a
 
     call ReadKeys
-    ldh a, [hNewKeys]                       ; Select: the next track (until there is a menu)
-    bit 2, a
-    jr z, .sameTrack
-    ld hl, wTrack
-    inc [hl]
-    jp Start
-.sameTrack
-    bit 3, a                                ; Start: the next car; once the race is over,
-    jr z, .sameCar                          ; the same race again
+    ldh a, [hKeys]                          ; Select and Start together: the menu
+    and PADF_SELECT | PADF_START
+    cp PADF_SELECT | PADF_START
+    jr nz, .noMenu
+    ld a, BANK_GFX
+    BANK_A
+    jp Menu
+.noMenu
+    ldh a, [hNewKeys]
+    bit PADB_START, a                       ; Start, once the race is over: the same race again
+    jr z, .noAgain
     ld a, [wState]
     cp STATE_DONE
     jp nc, Start
-    ld hl, wCar
-    inc [hl]
-    jp Start
-.sameCar
+.noAgain
+    ldh a, [hNewKeys]
+    bit PADB_SELECT, a                      ; Select: the engine note on or off
+    jr z, .engineSet
+    ld a, [wEngine]
+    xor 1
+    ld [wEngine], a
+    call EngineApply
+.engineSet
     call Drive
     call RaceRules
     call MoveRivals
@@ -473,9 +487,9 @@ MainLoop:
 .gotLines
     ld hl, hLoadMax
     cp [hl]
-    jr c, MainLoop
+    jp c, MainLoop
     ld [hl], a
-    jr MainLoop
+    jp MainLoop
 
 ; h = buffer page
 InitLines:
@@ -2086,6 +2100,7 @@ INCLUDE "src/sound.asm"
 INCLUDE "src/objects.asm"
 INCLUDE "src/drive.asm"
 INCLUDE "src/hud.asm"
+INCLUDE "src/menu.asm"
 
 SECTION "squares", ROMX, BANK[BANK_TAB], ALIGN[8]
 SqrTab:   INCBIN "build/sqr.bin"            ; n * n / 4 for n = 0..511: low bytes, then high
@@ -2218,6 +2233,7 @@ wLap:      ds 1
 wPlace:    ds 1
 wLastChunk: ds 1
 wLapDebt:  ds 1
+wLaps:     ds 1
 wBoosts:   ds 1                             ; boosts in hand
 wBarrierHit: ds 1                           ; the chunk + 1 of the barrier last hit
 
@@ -2255,6 +2271,10 @@ hSkyX:     ds 1
 hSkyNext:  ds 1
 hKeys:     ds 1
 hTrkBank:  ds 1
+hMenuI:    ds 1
+hMenuWas:  ds 1
+hMenuDirty: ds 1
+hRand:     ds 1
 hRoadLo:   ds 1
 hRoadHi:   ds 1
 hSongBank: ds 1
@@ -2309,5 +2329,9 @@ hPhi:      ds 2
 hZ:        ds 2
 
 SECTION "kept", WRAMX[$DFF0]
-wTrack:    ds 1                             ; not cleared when a race is set up
-wCar:      ds 1
+wTrack:    ds 1                             ; not cleared when a race is set up: the menu's
+wCar:      ds 1                             ; five lines, in its order
+wLevel:    ds 1                             ; rivals: NONE, ROOKIE, EASY, NORMAL, HARD, EXPERT
+wMode:     ds 1                             ; MODE_*
+wEngine:   ds 1                             ; 1 = no engine note
+wMenuRow:  ds 1
