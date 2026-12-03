@@ -339,6 +339,20 @@ RaceRules:
     ld de, R_SIZE - 1
     ld bc, (NUM_RIVALS << 8) | 1
 .rival
+    push hl
+    ld a, l
+    add R_LAPS - R_LO
+    ld l, a
+    ld a, [hl]
+    pop hl
+    or a
+    jr z, .sameLap
+    inc hl
+    bit 7, a                                ; a lap or more up on us, or down
+    jr nz, .notAhead
+    inc c
+    jr .notAhead
+.sameLap
     ld a, [hl+]
     or [hl]
     jr z, .notAhead

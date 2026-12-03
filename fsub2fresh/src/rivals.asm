@@ -23,7 +23,10 @@ DEF R_PACE       EQU 8                      ; its pace now, 1/16 unit a frame (w
                                             ; rival a frame, in turn: it changes by the chunk)
 DEF R_D          EQU 9                      ; where it was last placed: ground line (0 = out of
 DEF R_X          EQU 10                     ; sight) and x + 48
+DEF R_LAPS       EQU 11                     ; laps ahead of the player (signed)
+DEF R_SLOW       EQU 12                     ; a backmarker
 DEF R_SIZE       EQU 16
+DEF MAX_SHOWN    EQU 5                      ; rivals drawn at once
 DEF NSEG         EQU 5                      ; chunks ahead the road is summed over
 DEF CAR_Z        EQU 208                    ; the player's car's depth
 DEF RIV_D_MIN    EQU 10                     ; furthest ground line a rival is drawn on
@@ -91,9 +94,18 @@ InitRivals:
     ld de, R_SIZE
     ld b, NUM_RIVALS
 .level
+    push hl
+    ld a, l
+    add R_SLOW - R_SKILL
+    ld l, a
+    ld a, [hl]
+    pop hl
+    or a
+    jr nz, .noLevel                         ; (a backmarker is slow at every level)
     ld a, [hl]
     add c
     ld [hl], a
+.noLevel
     ld a, [wLevel]
     or a
     jr nz, .races
@@ -117,20 +129,24 @@ InitRivals:
 LevelPace:                                  ; added to every rival's pace (1/16 unit a frame)
     db 0, -16, -3, 0, 4, 8
 
-MACRO RIVAL                                 ; units ahead, skill, across, palette
+MACRO RIVAL                                 ; units ahead, skill, across, palette, backmarker
     db 0
     dw \1
     db \2, 0, \3, \3, \4
-    ds 8, 0
+    db 0, 0, 0, 0, \5, 0, 0, 0
 ENDM
-RivalStart:                                 ; the grid: everyone ahead of the player, best in front
-    RIVAL 40, 8, -11, 1
-    RIVAL 80, 11, 11, 2
-    RIVAL 120, 14, -33, 3
-    RIVAL 160, 17, 33, 4
-    RIVAL 200, 20, -11, 5
-    RIVAL 240, 23, 11, 6
-    RIVAL 280, 26, -33, 1
+; The grid: everyone ahead of the player, best in front.  The two nearest are backmarkers:
+; slower than the player whatever the level and never hurried along, so they are soon behind
+; (the five who race are then the only ones in sight) and can be lapped: the slower of them
+; late in a three-lap race.
+RivalStart:
+    RIVAL 40, -44, -11, 1, 1
+    RIVAL 80, -30, 11, 2, 1
+    RIVAL 120, 8, -33, 3, 0
+    RIVAL 160, 12, 33, 4, 0
+    RIVAL 200, 17, -11, 5, 0
+    RIVAL 240, 22, 11, 6, 0
+    RIVAL 280, 26, -33, 1, 0
 
 ; Move every rival a frame, and bump the player off any it touches.
 MoveRivals:
@@ -261,11 +277,32 @@ MoveRivals:
     sub e
     ld d, a
     ld a, [de]
-    add [hl]                                ; + skill
+    ld e, a
+    ld a, [hl]                              ; + skill (signed)
+    bit 7, a
+    jr nz, .slowSkill
+    add e
     jr nc, .skilled
     ld a, 255
+    jr .skilled
+.slowSkill
+    add e
+    jr c, .skilled
+    xor a
 .skilled
     inc l
+    ld e, a
+    ld a, l
+    add R_SLOW - R_STUN
+    ld l, a
+    ld d, [hl]
+    ld a, l
+    sub R_SLOW - R_STUN
+    ld l, a
+    ld a, e
+    inc d
+    dec d
+    jr nz, .banded                          ; (a backmarker: never hurried along)
     bit 7, b
     jr z, .banded
     ld e, a
@@ -360,9 +397,27 @@ MoveRivals:
     ld a, [hl]
     adc b
     ld b, a
-    add $60
-    cp $C0
-    jp nc, .next                            ; a lap and a half away: it waits there
+    add $20                                 ; kept within half a lap either way: beyond that
+    cp $40                                  ; it is a lap up or down (R_LAPS), and shows where
+    jr c, .inLap                            ; it is on the road again: lapping, or lapped
+    push hl
+    ld a, l
+    add R_LAPS - R_HI
+    ld l, a
+    bit 7, b
+    jr z, .lapUp
+    dec [hl]
+    ld a, b
+    add $40
+    jr .lapSet
+.lapUp
+    inc [hl]
+    ld a, b
+    sub $40
+.lapSet
+    ld b, a
+    pop hl
+.inLap
     ld [hl], b
     dec l
     ld [hl], d
@@ -536,6 +591,7 @@ PlaceRivals:
     ldh [hOamLo], a
     xor a
     ldh [hRflag], a
+    ldh [hShown], a
 .each
     ldh [hRi], a
     add LOW(wOrder)
@@ -543,6 +599,10 @@ PlaceRivals:
     ld h, HIGH(wOrder)
     ld a, [hl]
     ldh [hRiv], a
+    ldh a, [hShown]                         ; no more than MAX_SHOWN drawn at once: the
+    cp MAX_SHOWN                            ; furthest off, were there more, are left out
+    jr nc, .hidden
+    ldh a, [hRiv]
     add R_D
     ld l, a
     ld a, [hl]
@@ -630,6 +690,9 @@ PlaceRivals:
     ld [hl], 0
     jp .nextRival
 .emit                                       ; hRd = its line, b = x + 48, hRpal
+    ldh a, [hShown]
+    inc a
+    ldh [hShown], a
     ldh a, [hOamLo]
     ld e, a
     ld d, HIGH(wOam)

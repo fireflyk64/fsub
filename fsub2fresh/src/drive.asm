@@ -34,7 +34,7 @@ DEF WALL_HURT_EVERY  EQU 9
 DEF AIR_TOP          EQU 2092
 DEF BOOST_MAX        EQU $0B
 DEF BRAKE_FLOOR      EQU 2
-DEF RAIL_EASE        EQU $0300                  ; steps a frame the car comes round off the rail
+DEF RAIL_EASE        EQU $0200                  ; steps a frame the car comes round off the rail
 DEF NUM_CARS         EQU 4
 
 ; hl toward de by at most bc (bc > 0).  Keeps bc, de.
@@ -780,9 +780,7 @@ RailTest:
     bit 7, c
     jr nz, .leftHit
 .rightHit
-    ld a, l
-    sub RAIL_AT - 1                         ; how far past it, and one: back in by that
-    ld e, a
+    call .backBy
     ld a, [wA + 1]
     sub e
     ld [wA + 1], a
@@ -791,9 +789,7 @@ RailTest:
     ld c, 0
     jp RailHit
 .leftHit
-    ld a, l
-    sub RAIL_AT - 1
-    ld e, a
+    call .backBy
     ld a, [wA + 1]
     add e
     ld [wA + 1], a
@@ -801,6 +797,29 @@ RailTest:
     ld [wA], a
     ld c, $FF
     jp RailHit
+
+; e = how far back along its axis the car is put: twice what it is over by (along a slanted
+; axis it takes more than the distance itself), three times in a bend (on the inside of a
+; tight one, more again), and one, and no more than 40.
+.backBy
+    ld a, l
+    sub RAIL_AT
+    ld e, a
+    add a
+    ld d, a
+    ldh a, [hRailD]
+    or a
+    ld a, d
+    jr z, .twice
+    add e
+.twice
+    inc a
+    cp 40
+    jr c, .backSet
+    ld a, 40
+.backSet
+    ld e, a
+    ret
 
 ; a = a bend (curve3) -> carry if the car is at a rail by it: then c = $FF the left one, 0 the
 ; right, l = how far from the centre line it comes to (RAIL_AT or more).
@@ -839,7 +858,7 @@ RailTest:
     ld l, a                                 ; l = a^2 / 2R
     pop af
     push hl
-    ld e, 51                                ; X^2 / 2R = |curve3| / 5
+    ld e, RAIL_AT * RAIL_AT * 256 / 9629                              ; X^2 / 2R = |curve3| / 5
     call MulU8
     ld a, h
     pop hl

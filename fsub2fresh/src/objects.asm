@@ -310,9 +310,15 @@ UpdateObjects:
 ; turns up right on the player's tail on the clear side of the road, ready to go by.
 RivalPounce:
     ld a, [wOrder]
-    add R_HI
+    add R_SLOW
     ld l, a
     ld h, HIGH(wRivals)
+    ld a, [hl]
+    or a
+    ret nz                                  ; (a backmarker does not pounce)
+    ld a, [wOrder]
+    add R_HI
+    ld l, a
     bit 7, [hl]
     ret z                                   ; nobody behind
     ld a, $FF

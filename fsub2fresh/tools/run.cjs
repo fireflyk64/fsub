@@ -139,6 +139,7 @@ function parseScript(text) {
   }
   fs.writeFileSync(path.join(outDir, 'states.json'), JSON.stringify(states));
   const last = states[states.length - 1];
+  if (process.env.RIVALS) console.log('rivals (laps up, units ahead):', [0,1,2,3,4,5,6].map((i) => { const b = sym.wRivals + 16 * i; return (rb(b + 11) << 24 >> 24) + '/' + (rw(b + 1) << 16 >> 16); }).join('  '));
   const loads = states.map((s) => (s.load >= 144 ? s.load - 144 : s.load + 10));
   console.log(`ran ${frames} frames; game frames ${last.frame}; s=${(last.s / 256).toFixed(1)} a=${((last.a << 16 >> 16) / 256).toFixed(2)} ` +
               `theta=${((last.theta << 8 >> 8) / 65536).toFixed(2)} speed=${(last.speed / 256).toFixed(2)}; ` +

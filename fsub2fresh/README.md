@@ -173,3 +173,18 @@ drawn edge, which runs off the screen on the right in a bend, and the offset is 
 byte, which wrapped at 128 and put the car on the other side of the road.)
 
 At `PIC_MAX=40` one frame in 31,200 of those runs was late (a picture shown twice).
+
+## Seven in the race, five in sight
+
+Two of the seven rivals are backmarkers (`RivalStart`, `R_SLOW`): slower than the player at
+every level, never hurried along and never pouncing, so they are soon behind and can be lapped
+(a rival is kept within half a lap of the player either way, with `R_LAPS` counting laps up or
+down, so one a lap behind shows again on the road ahead).  No more than five rivals are drawn
+at once (`MAX_SHOWN`).
+
+`make` with `-D PROF` (see `tools/phases.cjs`) marks which part of the frame is running.  In
+the heaviest 1% of frames: road chains 14.4k, line interrupt 6.2k, place rivals 3.8k, finalize
+3.8k, driving 2.0k, moving rivals 1.1k, palettes 0.7k, music 0.6k.  Drawing five rivals rather
+than seven did not lower those frames; cutting the driving's four 16 x 8 multiplies to 8 x 8
+did, by about 400 cycles: 15 scripted runs (36,000 frames) have every frame on time, the
+heaviest ending on line 145-152 of 154.

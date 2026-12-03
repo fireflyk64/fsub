@@ -52,9 +52,16 @@ ASSERT HIGH(XO_BASE) == 1
 DEF BUF_FIRST   EQU 1                       ; offset of the first line's record
 DEF BUF_END     EQU BUF_FIRST + 3 * (D_END - D_TOP)
 DEF CAR_LINE    EQU 80                      ; ground line the car sits on
-DEF RAIL_AT     EQU 44                      ; the rail, from the centre line (wA's units: 72 world)
+DEF RAIL_AT     EQU 42                      ; the rail, from the centre line (wA's units: 68 world)
 DEF CAR_HALF    EQU 8                       ; px either side of screen x 80 the car needs
 DEF SPEED_MAX   EQU $0800
+
+MACRO PHASE                                 ; (make PROF=1: which part of the frame is running,
+IF DEF(PROF)                                ; for tools/phases.cjs)
+    ld a, \1
+    ldh [hPhase], a
+ENDC
+ENDM
 
 MACRO BANK_A                                ; switch ROM bank to a (banks below 256)
     ld [rROMB0], a
@@ -472,15 +479,18 @@ MainLoop:
     ldh a, [hFrame]                         ; (first: the screen is between pictures) the
     rra                                     ; status bar and the course map, a frame each
     jr c, .mapFrame
+    PHASE 1
     call UpdateHud
     jr .barDone
 .mapFrame
+    PHASE 1
     call UpdateMap
 .barDone
     ldh a, [hFrontHi]                       ; draw into the buffer that is not on screen
     xor HIGH(wLineA) ^ HIGH(wLineB)
     ldh [hBackHi], a
 
+    PHASE 2
     call ReadKeys
     ldh a, [hKeys]                          ; Select and Start together: the menu
     and PADF_SELECT | PADF_START
@@ -505,19 +515,30 @@ MainLoop:
     ld [wEngine], a
     call EngineApply
 .engineSet
+    PHASE 3
     call Drive
+    PHASE 4
     call RaceRules
+    PHASE 5
     call MoveRivals
+    PHASE 6
     call UpdateObjects
+    PHASE 7
     call RenderRoad
+    PHASE 8
     call PlaceRivals
+    PHASE 9
     call Finalize
+    PHASE 10
     call BuildPal
+    PHASE 11
     call DriveSound
 
     ldh a, [hSongBank]
     BANK_A
+    PHASE 12
     call hUGE_dosound
+    PHASE 0
     ld a, BANK_TAB
     BANK_A
 
@@ -667,22 +688,37 @@ Drive:
     ld [wFwd + 1], a
 
     ; --- u = speed + turn * a: turning the car swings its across-axis along the road
-    ld a, [wTurn]
-    ld e, a
+    ld a, [wTurn]                           ; (one 8 x 8 multiply: |turn| / 4 is under 256)
+    ld l, a
     ld a, [wTurn + 1]
-    ld d, a
+    ld h, a
+    ld b, a
+    bit 7, h
+    call nz, NegHL
+    srl h
+    rr l
+    srl h
+    rr l
     ld a, [wA + 1]
+    ld c, a
     bit 7, a
     jr z, .aPos
     cpl
     inc a
 .aPos
-    ld c, a
-    call MulS16U8                           ; a:hl = turn * |a|, want >> 8
+    ld e, a
+    ld a, c
+    xor b
+    ld b, a                                 ; bit 7: the product's sign
+    ld a, l
+    push bc
+    call MulU8
+    pop bc
+    add hl, hl
+    add hl, hl
     ld l, h
-    ld h, a
-    ld a, [wA + 1]
-    bit 7, a
+    ld h, 0                                 ; turn * |a| >> 8
+    bit 7, b
     call nz, NegHL
     ; * 13.5  (pi/96 steps -> radians, 104/64 units, 8.8)
     ld d, h
@@ -721,19 +757,32 @@ Drive:
     ld a, h
     ld [wThetaIdx], a
 
-    ; --- ds = u / cos(theta)
+    ; --- ds = u / cos(theta)  (u to a sixteenth of a unit: one 8 x 8 multiply each for
+    ;     this, the sideways step and the bend's turn)
     ld e, a
     ld d, 0
     ld hl, SecTab
     add hl, de
-    ld c, [hl]
-    ld a, [wU]
-    ld e, a
+    ld e, [hl]
     ld a, [wU + 1]
-    ld d, a
-    call MulS16U8
-    ld l, h
-    ld h, a
+    cp 16
+    ld b, 0
+    jr nc, .u8                              ; (going backwards a hair, at a standstill: none)
+    swap a
+    ld b, a
+    ld a, [wU]
+    swap a
+    and $0F
+    or b
+    ld b, a
+.u8
+    ld a, b
+    ldh [hU8], a
+    call MulU8
+    REPT 4
+        srl h
+        rr l
+    ENDR
     ld a, [wU]
     add l
     ld l, a
@@ -769,14 +818,13 @@ Drive:
     ld d, 0
     ld hl, TanTab
     add hl, de
-    ld c, [hl]
-    ld a, [wU]
-    ld e, a
-    ld a, [wU + 1]
-    ld d, a
-    call MulS16U8
-    ld l, h
-    ld h, a
+    ld e, [hl]
+    ldh a, [hU8]
+    call MulU8
+    REPT 4
+        srl h
+        rr l
+    ENDR
     ld a, [wTheta + 2]
     bit 7, a
     call nz, NegHL
@@ -808,13 +856,38 @@ Drive:
     cpl
     inc a
 .curvePos
-    ld c, a
-    ld a, [wDs]
     ld e, a
     ld a, [wDs + 1]
-    ld d, a
-    call MulS16U8                           ; a:hl = ds * |3 level|  (8.16 steps)
+    cp 16
+    ld b, 0
+    jr nc, .ds8
+    swap a
     ld b, a
+    ld a, [wDs]
+    swap a
+    and $0F
+    or b
+    ld b, a
+.ds8
+    ld a, b
+    call MulU8                              ; ds * 16 * |3 level|: times 16 is 8.16 steps
+    ld a, h
+    swap a
+    and $0F
+    ld b, a
+    ld a, h
+    swap a
+    and $F0
+    ld h, a
+    ld a, l
+    swap a
+    ld l, a
+    and $0F
+    or h
+    ld h, a
+    ld a, l
+    and $F0
+    ld l, a                                 ; b:hl
     ld a, [wCurve]
     bit 7, a
     jr nz, .curveAdd
@@ -2276,6 +2349,9 @@ hMenuWas:  ds 1
 hMenuDirty: ds 1
 hRand:     ds 1
 hShake:    ds 1
+hShown:    ds 1
+hU8:       ds 1
+hPhase:    ds 1
 hHeroTile: ds 1
 hRailA:    ds 1
 hRailD:    ds 1
