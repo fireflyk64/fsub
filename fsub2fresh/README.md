@@ -42,6 +42,7 @@ tick each when it is in and measured.
       again once a race is over; the pit's two recharge patches after the line
 - [x] Barriers (a rival's lane each; a hit costs energy and knocks the car aside); the pounce
       (into dirt or a barrier, the last rival turns up on your tail); crosswind (GOLD WIND)
+- [x] The jump after SNES F-Zero's (build O; see "The jump"): the nose in the air, the bounce
 - [x] Rivals take the jump pads in their lane (their sprites rise by the flight's arc);
       scenery by chunk (city, underpass, water, fields: the ground's palettes change one colour
       every fourth frame, about four seconds for the whole picture; `SceneStep`)
@@ -208,3 +209,38 @@ Looked at and left: the vertex transform, the under-4-px slope set-up and the un
 loop in `DrawChain` (already table-driven, nothing to take out), the unrolled `FIN_LINE` (its
 common path could lose the jump to `.store` only by moving every other path out of line), the
 shear table's fill (7 cycles a line, 112 lines), `BuildPal`'s copy (7 cycles a line).
+
+## The jump (build O)
+
+The owner found build N's jump "a bit too high and too far" (28 px up, 80 frames, about 640
+units: two and a half chunks, so from a pad with two chunks of straight after it the car came
+down in the bend).  SNES F-Zero's was measured for the feel (the bot driven to Mute City I's
+plate, then flown with different buttons held):
+
+| SNES F-Zero, in at 7.5 | first touch | whole flight | distance | speed after |
+|---|---|---|---|---|
+| nothing held but the throttle | 64 frames | 80, with one bounce | 647 (2.5 road widths) | loses about 1.0 of 8.5 |
+| nose up (Down) | 80 | 82, no bounce | 681 | keeps it all |
+| nose down (Up) | 52 | 65, with one bounce | 522 | loses about 1.0 |
+| in at 5.6 | 49 | 63 | 401 | |
+
+It goes up at half its speed (in its own height units) and falls 33/256 a frame; 25 with the
+nose up and 41 with it down.  A flat landing bounces back up at about a quarter of the speed
+it came down at.  Its car rises 65 of the screen's 224 lines.
+
+Here (`UpdateObjects`, `src/objects.asm`), the same shape to this road's scale (168 wide to
+F-Zero's 258):
+
+| fsub2, ARROW in at 7.5 | first touch | whole flight | height | distance | speed after |
+|---|---|---|---|---|---|
+| nothing held | 46 frames | 57, with one bounce | 18 px | 421 units | 6.96 |
+| Down (nose up) | 60 | 60 | 23 px | 450 | 7.50 |
+| Up (nose down) | 36 | 44, with one bounce | 14 px | 325 | 6.94 |
+
+- Up at 7/32 of the speed (pixels, 8.8); gravity 18, 14 nose up, 23 nose down.
+- Nose up at the touch it lands clean; otherwise one bounce and 0.63 of speed gone
+  (`LAND_COST`).  Leaving the ground costs nothing now.
+- In the air Down is the nose and does not brake, and Up does not fire a boost.
+- The car's sprite rises by its true height (before: three times it).
+- Rivals' flights are 44 frames and as high as the player's (`HopArc`).
+- `NOSE=D node tools/run.cjs ...` holds a key while the car is in the air.

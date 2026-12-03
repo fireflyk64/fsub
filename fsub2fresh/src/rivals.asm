@@ -26,7 +26,7 @@ DEF R_X          EQU 10                     ; sight) and x + 48
 DEF R_LAPS       EQU 11                     ; laps ahead of the player (signed)
 DEF R_SLOW       EQU 12                     ; a backmarker
 DEF R_HOP        EQU 13                     ; frames left of its flight off a jump pad
-DEF HOP_TIME     EQU 48
+DEF HOP_TIME     EQU 44
 DEF R_SIZE       EQU 16
 DEF MAX_SHOWN    EQU 5                      ; rivals drawn at once
 DEF NSEG         EQU 5                      ; chunks ahead the road is summed over
@@ -129,7 +129,7 @@ InitRivals:
     ret
 
 HopArc:                                     ; a flight's height by frames left, for a car at the
-    db 0, 3, 6, 9, 12, 14, 17, 19, 21, 23, 25, 27, 28, 30, 31, 33, 34, 35, 36, 36, 37, 37, 38, 38, 38, 38, 38, 37, 37, 36, 36, 35, 34, 33, 31, 30, 28, 27, 25, 23, 21, 19, 17, 14, 12, 9, 6, 3, 0         ; bottom of the screen (x 128 / line)
+    db 0, 3, 5, 8, 10, 12, 15, 17, 18, 20, 22, 23, 25, 26, 27, 28, 29, 29, 30, 30, 31, 31, 31, 31, 31, 30, 30, 29, 29, 28, 27, 26, 25, 23, 22, 20, 18, 17, 15, 12, 10, 8, 5, 3, 0         ; bottom of the screen (x 128 / line)
 LevelPace:                                  ; added to every rival's pace (1/16 unit a frame)
     db 0, -16, -3, 0, 4, 8
 
@@ -915,12 +915,7 @@ PlaceRivals:
     or 1                                    ; -1 or 1, two frames each
 .steady
     ldh [hShake], a
-    ld a, [wZ + 1]                          ; (in the air: up the screen, three pixels for
-    push bc                                 ; every one of height, so that a jump looks one)
-    ld c, a
-    add a
-    add c
-    pop bc
+    ld a, [wZ + 1]                          ; (in the air: up the screen by its height)
     cpl
     add HORIZON_Y + CAR_LINE - 8 + 16 + 1
     ldh [hRw], a

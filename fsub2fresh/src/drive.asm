@@ -109,6 +109,11 @@ Handle:
     set PADB_DOWN, a
 .noA
     ld b, a
+    ld a, [wAir]                            ; in the air there are no brakes, and Down is the
+    or a                                    ; nose (UpdateObjects)
+    jr z, .keysSet
+    res PADB_DOWN, b
+.keysSet
     ld a, [wNoControl]                      ; nobody drives for a moment after the rail
     or a
     jr z, .driven

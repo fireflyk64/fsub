@@ -109,6 +109,7 @@ function parseScript(text) {
       if (f % 12 === 0) mood = (rng >>> 16) % 5;
       held.B = mood !== 4; held.A = mood === 4; held.L = mood === 1; held.R = mood === 2;
     }
+    if (process.env.NOSE && rb(sym.wAir)) held[process.env.NOSE] = true;          // NOSE=D|U: held while in the air
     for (const k of Object.keys(setters)) setters[k](e, held[k] ? 1 : 0);
     for (const pk of (process.env.POKE || '').split(',').filter(Boolean)) {     // POKE=wLap=3@2000,...
       const mm = /^(\w+)=(\d+)@(\d+)$/.exec(pk);

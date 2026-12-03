@@ -43,8 +43,16 @@ DEF DIRT_TIME   EQU 30                      ; frames a patch drags for once driv
 DEF DIRT_DRAG   EQU $30                     ; speed lost a frame, down to DIRT_SPEED
 DEF DIRT_SPEED  EQU 3
 DEF HEALTH_MAX  EQU 64
-DEF GRAVITY     EQU 3                       ; F-Zero's fall, in pixels of height (8.8) a frame
-DEF JUMP_VZ_MAX EQU $83
+; The jump, after SNES F-Zero's (measured on Mute City I's plate; see README "The jump"): up at a
+; fixed share of the speed, a plain fall, and the nose in the player's hands.  Its gravities
+; are 25 : 33 : 41 nose up : level : nose down, and a flight at full speed is about two road
+; widths; the same proportions here.
+DEF GRAVITY      EQU 18                     ; the fall, in pixels of height (8.8) a frame
+DEF GRAVITY_UP   EQU 14                     ; Down held: nose up, floating on
+DEF GRAVITY_DOWN EQU 23                     ; Up held: nose down, diving
+DEF JUMP_VZ_MAX  EQU 500                    ; (the take-off at a speed of about 9)
+DEF LAND_COST    EQU $00A0                  ; speed lost landing flat or nose first
+DEF BOUNCE_MIN   EQU 24                     ; a bounce slower than this is no bounce
 
 ; Every frame, after the driving: the car in the air, the dirt's drag, which things are
 ; coming, and what the one under the car does.
@@ -52,10 +60,20 @@ UpdateObjects:
     ; --- in the air
     ld a, [wAir]
     or a
-    jr z, .onGround
+    jp z, .onGround
+    ld c, GRAVITY                           ; the nose: Down lifts it, Up drops it
+    ldh a, [hKeys]
+    bit PADB_DOWN, a
+    jr z, .notUp
+    ld c, GRAVITY_UP
+.notUp
+    bit PADB_UP, a
+    jr z, .fall
+    ld c, GRAVITY_DOWN
+.fall
     ld hl, wVZ
     ld a, [hl]
-    sub GRAVITY
+    sub c
     ld [hl+], a
     ld e, a
     ld a, [hl]
@@ -70,10 +88,58 @@ UpdateObjects:
     adc d
     ld [hl], a
     bit 7, a
-    jr z, .onGround
+    jp z, .onGround
     xor a                                   ; down
     ld [hl-], a
     ld [hl], a
+    ; nose up it lands clean.  Flat or nose first it bounces once, a quarter as fast as it
+    ; came down, and loses speed (not when it is out over the rail: that landing is its last)
+    ldh a, [hKeys]
+    bit PADB_DOWN, a
+    jr nz, .landed
+    ld a, [wAir]
+    cp 2
+    jr z, .landed
+    ld a, [wA + 1]
+    add RAIL_AT
+    cp 2 * RAIL_AT + 1
+    jr nc, .landed
+    ld hl, wVZ
+    ld a, [hl+]
+    cpl
+    ld e, a
+    ld a, [hl]
+    cpl
+    ld d, a
+    inc de
+    srl d
+    rr e
+    srl d
+    rr e
+    ld a, d
+    or a
+    jr nz, .bounce
+    ld a, e
+    cp BOUNCE_MIN
+    jr c, .landed
+.bounce
+    ld a, d
+    ld [hl-], a
+    ld [hl], e
+    ld a, 2
+    ld [wAir], a
+    ld hl, wSpeed
+    ld a, [hl]
+    sub LOW(LAND_COST)
+    ld [hl+], a
+    ld a, [hl]
+    sbc HIGH(LAND_COST)
+    ld [hl], a
+    ld a, SFX_HIT
+    call Sfx
+    jp .onGround
+.landed
+    xor a
     ld [wAir], a
     inc a
     ld [wLanded], a                         ; (RailTest: on the road, or gone?)
@@ -223,42 +289,48 @@ UpdateObjects:
     jp z, .heal
     dec a
     jr nz, .pad
-    ; a jump pad: up at a sixteenth of the speed (no faster than F-Zero's 4.5), and it costs a little
+    ; a jump pad: up at 7/32 of the speed (F-Zero: half its speed in its own height units,
+    ; no faster than at its top speed); the faster in, the higher and the further
     ld a, [wSpeed]
     ld l, a
     ld a, [wSpeed + 1]
     ld h, a
     cp 2
     ret c                                   ; (too slow to leave the ground)
-    REPT 4
+    REPT 2
         srl h
         rr l
     ENDR
     ld d, h
     ld e, l
-    REPT 4
+    REPT 3
         srl h
         rr l
     ENDR
     ld a, e
     sub l
-    cp JUMP_VZ_MAX
+    ld e, a
+    ld a, d
+    sbc h
+    ld d, a
+    cp HIGH(JUMP_VZ_MAX)
     jr c, .vzSet
-    ld a, JUMP_VZ_MAX
+    jr nz, .vzCap
+    ld a, e
+    cp LOW(JUMP_VZ_MAX)
+    jr c, .vzSet
+.vzCap
+    ld de, JUMP_VZ_MAX
 .vzSet
-    ld [wVZ], a
+    ld hl, wVZ
+    ld a, e
+    ld [hl+], a
+    ld [hl], d
     xor a
-    ld [wVZ + 1], a
     ld [wZ], a
     ld [wZ + 1], a
     inc a
     ld [wAir], a
-    ld a, [wSpeed]
-    sub $74
-    ld [wSpeed], a
-    jr nc, .jumped
-    ld hl, wSpeed + 1
-    dec [hl]
 .jumped
     ld a, SFX_BOOST
     jp Sfx
