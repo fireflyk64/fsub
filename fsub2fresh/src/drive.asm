@@ -283,6 +283,24 @@ Handle:
     xor a
     ld [wCharge], a
 .uncharged
+    ldh a, [hNewKeys]                       ; Up fires a boost, if there is one in hand
+    bit PADB_UP, a
+    jr z, .noFire
+    ld a, [wState]
+    ld c, a
+    ld a, [wAir]
+    or c
+    jr nz, .noFire
+    ld a, [wBoosts]
+    or a
+    jr z, .noFire
+    dec a
+    ld [wBoosts], a
+    ld a, BOOST_TIME
+    ld [wBoost], a
+    ld a, SFX_BOOST
+    call Sfx
+.noFire
     ld a, [wBoost]
     or a
     jr z, .noBoost
@@ -468,6 +486,46 @@ Handle:
     ld [wSpeed], a
     ld a, h
     ld [wSpeed + 1], a
+    ; --- the crosswind of this chunk blows the car across (once it is moving), gusting: half
+    ; as much again for a second, every other second, and you can hear it
+    or a
+    ret z
+    ld a, [wS + 2]
+    add LOW(wWind)
+    ld l, a
+    ld h, HIGH(wWind)
+    ld a, [hl]
+    or a
+    ret z
+    ld l, a
+    add a
+    sbc a
+    ld h, a
+    add hl, hl
+    ld d, h
+    ld e, l
+    add hl, hl
+    add hl, hl
+    add hl, de                              ; x 10: 1/16 px a frame in wA's 8.8
+    ldh a, [hFrame]
+    bit 6, a
+    jr z, .steady
+    ld d, h
+    ld e, l
+    sra d
+    rr e
+    add hl, de
+    and 15
+    jr nz, .steady
+    ld a, SFX_SKID
+    call Sfx
+.steady
+    ld a, [wA]
+    add l
+    ld [wA], a
+    ld a, [wA + 1]
+    adc h
+    ld [wA + 1], a
     ret
 
 ; Where the car goes against where it points.  -> hl = its speed along where it points (8.8);

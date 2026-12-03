@@ -24,8 +24,16 @@ DEF OBJ_D1      EQU 16                      ; ... 16 px; further off, nothing
 DEF KIND_DIRT   EQU 1
 DEF KIND_HEAL   EQU 2
 DEF KIND_JUMP   EQU 3
+DEF KIND_PAD    EQU 4
+DEF POUNCE_BEHIND EQU 48                    ; units behind the player a pouncing rival turns up
+DEF KIND_BARRIER EQU 5                      ; (its lane in bits 3 and 4)
+DEF BARRIER_TILE EQU 36
+DEF BARRIER_W   EQU 12                      ; the car hits one within this far across
+DEF BARRIER_COST EQU 12
+DEF BOOST_TIME  EQU 80                      ; frames a boost lasts
+DEF DASH_TIME   EQU 45                      ; ... and one from a boost pad
 DEF PATCH_TILE  EQU 10                      ; per kind six tiles: the 8, 12 and 16 line pieces
-DEF SHADOW_TILE EQU 28
+DEF SHADOW_TILE EQU 34
 DEF PATCH_PAL   EQU 7                       ; dirt and jump pads: brown, light, black
 DEF HEAL_PAL    EQU 4                       ; a recharge patch borrows a rival's green
 DEF DIRT_TIME   EQU 30                      ; frames a patch drags for once driven into
@@ -111,6 +119,27 @@ UpdateObjects:
     ld a, b
     sbc 0
     ld [hl+], a                             ; units ahead = chunks * 256 + OBJ_OFS - ours
+    ld a, d
+    and 7
+    cp KIND_BARRIER
+    jr nz, .patch
+    ld a, d                                 ; a barrier: in a rival's lane
+    rra
+    rra
+    rra
+    and 3
+    add a
+    dec a
+    dec a
+    dec a                                   ; -3, -1, 1, 3
+    ld e, a
+    add a
+    add a
+    add e
+    add a
+    add e                                   ; x 11
+    jr .side
+.patch
     ld a, OBJ_A
     bit 7, d
     jr nz, .side
@@ -169,17 +198,23 @@ UpdateObjects:
     ld a, c
     cp 2 * OBJ_LEN + 1
     ret nc
+    ld a, d
+    and 7
+    cp KIND_BARRIER
+    jp z, .barrier
     ld a, [wA + 1]
     sub [hl]
     add OBJ_W
     cp 2 * OBJ_W + 1
     ret nc
     ld a, d
-    and 3
+    and 7
     dec a
     jr z, .dirt
     dec a
-    jr z, .heal
+    jp z, .heal
+    dec a
+    jr nz, .pad
     ; a jump pad: up at a sixteenth of the speed (no faster than F-Zero's 4.5), and it costs a little
     ld a, [wSpeed]
     ld l, a
@@ -220,15 +255,80 @@ UpdateObjects:
     ld a, SFX_BOOST
     jp Sfx
 .dirt
+    ld a, [wDirt]
+    or a
+    call z, RivalPounce                     ; (into it: somebody pounces)
     ld a, DIRT_TIME
     ld [wDirt], a
     ret
+.pad                                        ; a boost pad: a free burst
+    ld a, [wBoost]
+    or a
+    ret nz
+    ld a, DASH_TIME
+    ld [wBoost], a
+    ld a, SFX_BOOST
+    jp Sfx
 .heal                                       ; energy back, a point a frame
     ld hl, wHealth
     ld a, [hl]
     cp HEALTH_MAX
     ret nc
     inc [hl]
+    ret
+.barrier                                    ; in its lane: it hurts and knocks the car aside, once
+    ld a, [wA + 1]
+    sub [hl]
+    ld e, a
+    add BARRIER_W
+    cp 2 * BARRIER_W + 1
+    ret nc
+    ld a, [wObjs + O_CHUNK]
+    inc a
+    ld hl, wBarrierHit
+    cp [hl]
+    ret z
+    ld [hl], a
+    ld a, BARRIER_COST
+    call Damage
+    ld a, SFX_CRUNCH
+    call Sfx
+    ld hl, SHOVE
+    bit 7, e
+    jr z, .knocked
+    ld hl, -SHOVE
+.knocked
+    ld a, l
+    ld [wShove], a
+    ld a, h
+    ld [wShove + 1], a
+    ; (fall through)
+
+; The player has made a mistake (dirt, a barrier): the last of the rivals, if it is behind,
+; turns up right on the player's tail on the clear side of the road, ready to go by.
+RivalPounce:
+    ld a, [wOrder]
+    add R_HI
+    ld l, a
+    ld h, HIGH(wRivals)
+    bit 7, [hl]
+    ret z                                   ; nobody behind
+    ld a, $FF
+    ld [hl-], a
+    ld [hl], LOW(-POUNCE_BEHIND)
+    inc l
+    inc l
+    inc l
+    xor a
+    ld [hl+], a                             ; not stunned
+    ld a, [wA + 1]
+    rla
+    ld a, -LANE_GAP                         ; we are on the right: it takes the left
+    jr nc, .lane
+    ld a, LANE_GAP
+.lane
+    ld [hl+], a
+    ld [hl], a
     ret
 
 ; a = energy lost (a bump, the rail).  Keeps bc, de, hl.
@@ -301,6 +401,12 @@ PlaceObjects:
     ld c, a
     ld a, [hl+]
     ld b, a
+    cp 3                                    ; (three chunks off or more it would be too small
+    jr c, .near                             ; to draw: not worked out at all)
+    inc l
+    ld [hl], 0
+    jp .next
+.near
     ld a, [hl+]
     ldh [hRa], a
     ld a, [hl]                              ; where it was: as the rivals, its ground line is
@@ -356,8 +462,25 @@ PlaceObjects:
     ldh a, [hOamLo]
     ld e, a
     ld d, HIGH(wOam)
+    ld a, b
+    sub 48
+    ld b, a                                 ; b = sprite x of its middle's left half
     ldh a, [hRpal]
-    and 3
+    and 7
+    cp KIND_BARRIER
+    jr nz, .aPatch
+    ld a, PATCH_PAL
+    ldh [hRc], a
+    ld c, BARRIER_TILE
+    ldh a, [hRd]
+    ld hl, BarrierSize2
+    cp OBJ_D2
+    jr nc, .sized
+    ld hl, BarrierSize1
+    cp OBJ_D1
+    jr c, .next
+    jr .sized
+.aPatch
     dec a
     ld c, a
     add a
@@ -366,16 +489,13 @@ PlaceObjects:
     add PATCH_TILE
     ld c, a                                 ; c = its first tile
     ldh a, [hRpal]
-    and 3
+    and 7
     cp KIND_HEAL
     ld a, PATCH_PAL
     jr nz, .palSet
     ld a, HEAL_PAL
 .palSet
     ldh [hRc], a
-    ld a, b
-    sub 48
-    ld b, a                                 ; b = sprite x of its middle's left half
     ldh a, [hRd]
     ld hl, PatchSize3
     cp OBJ_D3
@@ -429,6 +549,16 @@ PlaceObjects:
 ; y to add to the ground line, pieces, then per piece: x, tile within the kind, flags
 DEF PP  EQU 0
 DEF PPX EQU OAMF_XFLIP
+BarrierSize1:                               ; a roadblock standing on its line: 16 px wide
+    db 1, 2
+    db 0, 0, PP
+    db 8, 0, PPX
+BarrierSize2:                               ; ... and 32
+    db 1, 4
+    db -8, 2, PP
+    db 0, 4, PP
+    db 8, 4, PPX
+    db 16, 2, PPX
 PatchSize1:
     db 4, 2
     db 0, 0, PP

@@ -37,12 +37,16 @@ tick each when it is in and measured.
       the place needed each lap (7th, then 5th: OUT otherwise), OUT at no energy, past the flag
       the car rolls to a stop.  Not yet: the wreck's explosion, the places painted on the
       road, Start to go again (Start is still "next car")
-- [ ] Boost: one a lap (Up), boost pads
-- [ ] Barriers; the tunnel short cut (NEO CITY); rivals taking jumps; the pounce; crosswind
+- [x] Boost: one in hand at the start and one more a lap (Up; the count is in the status
+      bar), boost pads; the low-energy alarm; the energy cells green, amber, red; Start goes
+      again once a race is over; the pit's two recharge patches after the line
+- [x] Barriers (a rival's lane each; a hit costs energy and knocks the car aside); the pounce
+      (into dirt or a barrier, the last rival turns up on your tail); crosswind (GOLD WIND)
+- [ ] The tunnel short cut (NEO CITY); rivals taking jumps; scenery by chunk (water, fields,
+      the underpass: the ground is city everywhere so far)
 - [ ] Signs and scenery announcements (left out for now at the owner's word)
 - [ ] Menu: track, car, rivals (NONE..EXPERT), mode (RACE, PRACTICE, LINK, LEARN), engine note
 - [ ] Course map with the cars on it
-- [ ] Colour: each track's ground and sky palettes (this build is grey so far)
 - [ ] Link cable play for two; the web page (ghost laps, records, lobby, `?build=`)
 
 ## Build and run

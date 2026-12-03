@@ -228,6 +228,7 @@ PIC_MAX = int(os.environ.get("PIC_MAX", "40"))      # bytes a picture may take: 
 TOLS = ((0.75, 0), (1.0, 0), (1.25, 0), (1.5, 0), (2.0, 0), (2.5, 0), (3.0, 0), (4.0, 0),
         (4.0, 1), (4.0, 2), (4.0, 4))        # (tolerance in px, how much looser far off)
 FAR = 0
+HARD_OVER = 6           # bytes over PIC_MAX a picture may be at the very most
 FAR_BELOW = 28          # lines above this one (d smaller) are "far off"
 
 
@@ -240,6 +241,15 @@ def encode_picture(left, right):
             out = encode_chain(fit_chain(left)) + encode_chain(fit_chain(right))
             if len(out) <= PIC_MAX:
                 break
+        # the very few still well over (a hairpin's tangle at a wide angle): without the far
+        # lines of the road, from the horizon down, until it fits
+        cut = D_TOP + 2
+        while len(out) > PIC_MAX + HARD_OVER and cut < 48:
+            l2, r2 = left.copy(), right.copy()
+            l2[:cut - D_TOP] = np.nan
+            r2[:cut - D_TOP] = np.nan
+            out = encode_chain(fit_chain(l2)) + encode_chain(fit_chain(r2))
+            cut += 2
     finally:
         TOL, FAR = TOLS[0]
     return out

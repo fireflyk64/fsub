@@ -10,6 +10,8 @@ DEF STATE_DONE   EQU 2
 DEF STATE_OUT    EQU 3
 DEF LAPS         EQU 3
 DEF COUNT_FRAMES EQU 180
+DEF BOOSTS_MAX   EQU 3
+DEF LOW_HEALTH   EQU 16
 DEF HUD          EQU $9C00
 DEF HUD_PLACE    EQU HUD + 1
 DEF HUD_LAP      EQU HUD + 3                ; "L n / 3", or "OUT"
@@ -17,6 +19,18 @@ DEF HUD_COUNT    EQU HUD + 7
 DEF HUD_SPEED    EQU HUD + 9
 DEF HUD_ENERGY   EQU HUD + 16
 
+MACRO RGB
+    dw (\1) | ((\2) << 5) | ((\3) << 10)
+ENDM
+SECTION "gauge colours", ROMX, BANK[BANK_TAB], ALIGN[4]
+GaugeColours:                               ; the cells' dim and bright colour
+    RGB 3, 14, 4
+    RGB 6, 28, 8
+    RGB 15, 11, 2
+    RGB 31, 22, 4
+    RGB 15, 3, 2
+    RGB 31, 6, 4
+SECTION "hud code", ROMX, BANK[BANK_TAB]
 HudRow:
     db HUDT_P, HUDT_8, 0, HUDT_L, HUDT_1, HUDT_SLASH, HUDT_1 + LAPS - 1, 0
     db HUDT_BARL, HUDT_BAR0, HUDT_BAR0, HUDT_BAR0, HUDT_BAR0, HUDT_BARR, 0, 0
@@ -29,12 +43,23 @@ InitRace:
     ld hl, HUD
     ld bc, HudRow.end - HudRow
     call Copy
+    ld a, 1                                 ; the energy cells have a palette of their own
+    ldh [rVBK], a
+    ld hl, HUD_ENERGY
+    ld a, 6
+    ld [hl+], a
+    ld [hl+], a
+    ld [hl+], a
+    ld [hl], a
+    xor a
+    ldh [rVBK], a
     ld a, STATE_COUNT
     ld [wState], a
     ld a, COUNT_FRAMES
     ld [wCount], a
     ld a, 1
     ld [wLap], a
+    ld [wBoosts], a
     ld a, NUM_RIVALS + 1
     ld [wPlace], a
     ret
@@ -47,7 +72,7 @@ UpdateHud:
     dec a
     jr z, .lap
     dec a
-    jr z, .speed
+    jp z, .speed
     ; --- energy: 0..8 halves
     ld a, [wHealth]
     add 7
@@ -56,6 +81,20 @@ UpdateHud:
     rrca
     and 15
     ld c, a
+    ld hl, GaugeColours                     ; green, amber under five halves, red under three
+    cp 5
+    jr nc, .colour
+    ld l, LOW(GaugeColours + 4)
+    cp 3
+    jr nc, .colour
+    ld l, LOW(GaugeColours + 8)
+.colour
+    ld a, BCPSF_AUTOINC | (6 * 8 + 4)
+    ldh [rBCPS], a
+    REPT 4
+        ld a, [hl+]
+        ldh [rBCPD], a
+    ENDR
     ld hl, HUD_ENERGY
     ld b, 4
 .cell
@@ -94,6 +133,12 @@ UpdateHud:
     ld a, b
 .counted
     ld [HUD_COUNT], a
+    ld a, [wBoosts]                         ; boosts in hand
+    or a
+    jr z, .noBoosts
+    add HUDT_1 - 1
+.noBoosts
+    ld [HUD + 15], a
     ret
 .lap
     ld hl, HUD_LAP
@@ -200,6 +245,19 @@ RaceRules:
     call Sfx
     jr .outNow
 .line
+    ; --- low on energy: an alarm ticks, twice a second
+    ld a, [wState]
+    or a
+    jr nz, .noAlarm
+    ld a, [wHealth]
+    cp LOW_HEALTH
+    jr nc, .noAlarm
+    ldh a, [hFrame]
+    and 31
+    jr nz, .noAlarm
+    ld a, SFX_ALARM
+    call Sfx
+.noAlarm
     ; --- the line: the lap's chunk going from the last quarter of the lap to the first
     ld a, [wS + 2]
     ld b, a
@@ -236,6 +294,14 @@ RaceRules:
     cp LAPS
     jr z, .finished
     inc [hl]
+    ld hl, wBoosts                          ; a boost for every lap done
+    ld a, [hl]
+    cp BOOSTS_MAX
+    jr nc, .boosted
+    inc [hl]
+.boosted
+    ld a, [wLap]
+    dec a
     ld c, a                                 ; the lap just done: the place it needed
     ld b, 0
     ld hl, RankNeeded - 1

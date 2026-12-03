@@ -265,6 +265,7 @@ PATCH_ROLES = {                     # the art's colour numbers are roles: 1 arro
     "dirt": {1: 1, 2: 1, 3: 3},     # (in the patches' palette) brown, black specks
     "heal": {1: 3, 2: 1, 3: 2},     # (in a rival's green palette) green, black arrows
     "jump": {1: 2, 2: 3, 3: 3},     # black, light arrows
+    "pad": {1: 3, 2: 2, 3: 2},      # light, black arrows: a boost pad
 }
 
 
@@ -272,7 +273,7 @@ def patch_tiles():
     """Sprite tiles for the patches on the road, a set per kind (they share one palette), then
     the car's shadow for when it is in the air."""
     out = bytearray()
-    for kind in ("dirt", "heal", "jump"):
+    for kind in ("dirt", "heal", "jump", "pad"):
         for name in ("patch_8.png", "patch_12.png", "patch_16.png"):
             c = colour_numbers(os.path.join(DESIGN, "art", name))[::8, ::8]
             m = np.zeros_like(c)
@@ -283,17 +284,29 @@ def patch_tiles():
     for y, x0 in ((12, 4), (13, 1), (14, 1), (15, 4)):
         sh[y, x0:] = 3
     out += tile_bytes(sh, 0, 0) + tile_bytes(sh, 0, 1)
+    # barriers: the left half of a striped roadblock at two sizes (black, light stripes; in the
+    # rows of its legs only the legs show)
+    for name, cols in (("barrier_16.png", 1), ("barrier_32.png", 2)):
+        c = colour_numbers(os.path.join(DESIGN, "art", name))[::8, ::8]
+        m = np.where(c == 3, 3, np.where(c == 0, 0, 2))
+        legs = [y for y in range(16) if (c[y] == 0).any()]
+        for y in legs:
+            m[y] = np.where(c[y] == 0, 3, 0)
+        for tx in range(cols):
+            out += tile_bytes(m, tx, 0) + tile_bytes(m, tx, 1)
     return bytes(out)
 
 
 def thing_table(track):
-    """Per chunk: 0 nothing, 1 dirt, 2 recharge, 3 jump pad; + 128 on the right side."""
-    kinds = {6: 1, 7: 1 | 128, 10: 2, 11: 2 | 128, 12: 3, 13: 3 | 128}
+    """Per chunk: 0 nothing, 1 dirt, 2 recharge, 3 jump pad, 4 boost pad (+ 128 on the right
+    side); 5 + 8 * lane a barrier.  Every track has the pit: two recharge patches on the left
+    after the line (gen_tracks.py RECHARGE).  (Not yet: 1, the tunnel's mouth.)"""
+    kinds = {2: 5, 3: 5 | 8, 4: 5 | 16, 5: 5 | 24, 6: 1, 7: 1 | 128, 8: 4, 9: 4 | 128,
+             10: 2, 11: 2 | 128, 12: 3, 13: 3 | 128}
     out = [0] * 64
+    out[1] = out[2] = 2
     for chunk, code in track["things"].items():
         out[int(chunk)] = kinds.get(code, 0)
-    if 2 not in [v & 3 for v in out]:                 # (no recharge patch on this track yet:
-        out[56] = 2                                   # one on the last straight, to try it)
     return out
 
 
@@ -388,12 +401,14 @@ def build():
     bgpal += rgb(4, 4, 7) + grey(0, 16) + rgb(31, 31, 31)   # 2: night sky, dark buildings, lights
     bgpal += rgb(24, 26, 31) + grey(0, 12, 31)        # 3: the glow behind the skyline's feet
     bgpal += grey(26, 16, 8, 0)                       # 4: far city band
-    bgpal += grey(0, 0, 0, 0) * 2
+    bgpal += grey(0, 0, 0, 0)
+    bgpal += grey(0, 10, 21, 31)                      # 6: the energy cells (2 and 3 recoloured)
     bgpal += grey(0, 10, 21, 31)                      # 7: status bar
     # --- a blob per track, the same layout in each (TRK_* in data.inc)
     for t, track in enumerate(load_tracks()):
         blob = bytes((3 * v) & 255 for v in chunk_levels(track))
         blob += bytes(track["pace_per_chunk"]) + bytes(thing_table(track))
+        blob += bytes(v & 255 for v in track["wind_per_chunk"])
         blob = blob.ljust(256, b"\0") + track_pictures(track) + bytes(bgpal)
         assert len(blob) == TRK_SIZE, len(blob)
         put(f"track{t}.bin", blob)

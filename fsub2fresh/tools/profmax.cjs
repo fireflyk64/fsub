@@ -62,6 +62,16 @@ const Binjgb = require(path.join(BINJGB, 'binjgb.js'));
   }
   const fr = all.slice(30).map((c) => { const d = Object.assign({}, c); delete d._s; delete d._cell; return d; });
   if (process.env.DUMP) fs.writeFileSync(process.env.DUMP, JSON.stringify(all.slice(30).map((c) => [c.RamCode || 0, c._s, c._cell, Object.entries(c).filter(([k]) => k[0] !== '_' && k !== 'MainLoop').reduce((x, y) => x + y[1], 0), c.StatISR || 0, (c.MoreRoad||0)+(c.Project||0)+(c.PlaceRivals||0)+(c.MulU8||0)])));
+  if (process.env.TOPN) {
+    const b2 = (c) => Object.entries(c).filter(([k]) => k[0] !== '_' && k !== 'MainLoop').reduce((x, y) => x + y[1], 0);
+    const srt = all.slice(30).slice().sort((x, y) => b2(y) - b2(x));
+    const avgc = {}; for (const c of all.slice(30)) for (const [k, v] of Object.entries(c)) avgc[k] = (avgc[k] || 0) + v / (all.length - 30);
+    for (const c of srt.slice(0, +process.env.TOPN)) {
+      const diff = Object.entries(c).filter(([k]) => k[0] !== '_' && k !== 'MainLoop').map(([k, v]) => [k, Math.round((v - (avgc[k] || 0)) * STEP / 2)]).sort((x, y) => y[1] - x[1]).slice(0, 7);
+      console.log('busy', Math.round(b2(c) * STEP / 2), 's', c._s, 'cell', c._cell, 'over avg:', diff.map((d) => d.join(' ')).join(', '));
+    }
+  }
+  console.log('hLoadMax', m.HEAPU8[m._emulator_get_hram_ptr(e) + sym.hLoadMax - 0xFF80], 'lateCount', rw(sym.wLateCount));
   const tot = (c) => Object.values(c).reduce((x, y) => x + y, 0);
   const busy = (c) => tot(c) - (c.MainLoop || 0);
   const scale = (c) => 35112 / tot(c);

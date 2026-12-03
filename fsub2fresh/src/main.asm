@@ -272,7 +272,7 @@ Start:                                      ; (again from here for another track
     BANK_A
     ld de, TRK + TRK_TABLES
     ld hl, wCurve3
-    ld bc, 192
+    ld bc, 256
     call Copy
     ld de, TRK + TRK_TILES0
     ld hl, $8800
@@ -433,8 +433,11 @@ MainLoop:
     inc [hl]
     jp Start
 .sameTrack
-    bit 3, a                                ; Start: the next car
-    jr z, .sameCar
+    bit 3, a                                ; Start: the next car; once the race is over,
+    jr z, .sameCar                          ; the same race again
+    ld a, [wState]
+    cp STATE_DONE
+    jp nc, Start
     ld hl, wCar
     inc [hl]
     jp Start
@@ -2189,10 +2192,11 @@ SECTION "track tables", WRAM0, ALIGN[8]
 wCurve3:   ds 64                            ; the track's tables, copied from its bank:
 wPaceTab:  ds 64                            ; three times the bend level, the field's pace,
 wThings:   ds 64                            ; what lies on the road, all by chunk
-wAccelTab: ds 64                            ; the car's throttle by speed in quarters
+wWind:     ds 64                            ; the crosswind (1/16 px a frame, signed)
 
 SECTION "car tables", WRAMX, ALIGN[8]
-wTurnTab:  ds 64                            ; ... and its turning
+wTurnTab:  ds 64                            ; the car's turning by speed in quarters
+wAccelTab: ds 64                            ; ... and its throttle
 wStage:    ds 2                             ; the wheel's lock (8.8)
 wStageAcc: ds 2
 wMom:      ds 2                             ; where the car goes, against the road (steps, 8.8)
@@ -2214,6 +2218,8 @@ wLap:      ds 1
 wPlace:    ds 1
 wLastChunk: ds 1
 wLapDebt:  ds 1
+wBoosts:   ds 1                             ; boosts in hand
+wBarrierHit: ds 1                           ; the chunk + 1 of the barrier last hit
 
 SECTION "objects", WRAM0, ALIGN[8]
 wObjs:     ds O_SIZE * OBJ_SLOTS
