@@ -863,7 +863,72 @@ def fig_spacetime():
     print('f2-spacetime.png', im.size)
 
 
-FIGS = {'scan': fig_scan, 'ground': fig_ground, 'blinds': fig_blinds, 'whatif': fig_whatif, 'pipeline': fig_pipeline, 'bytes': fig_bytes, 'frametime': fig_frametime, 'clip': fig_clip, 'library': fig_library, 'spacetime': fig_spacetime}
+# ----------------------------------------------------------------------------------------
+# Side by side: the first F-Sub 2 (30 a second) and F-Sub 2 now (60), same track, same driver
+VERSUS = ('old2', 'weave120', 0, 980)           # captures (old, new), frames: both from the grid
+
+
+class OldRun:
+    def __init__(self, name):
+        import json
+        d = os.path.join(HERE, '..', 'cap2', name)
+        self.st = json.load(open(os.path.join(d, 'states.json')))
+        self.n = len(self.st)
+        self._fr = np.memmap(os.path.join(d, 'frames.rgba'), dtype=np.uint8, mode='r', shape=(self.n, 144, 160, 4))
+
+    def frame(self, f):
+        return np.array(self._fr[f, :, :, :3])
+
+
+def new_pictures(run_, a, b):
+    """For each frame: did the ground (lines 56-135) change from the frame before?  Read off the
+    screen, so it counts what a player sees."""
+    out = {}
+    prev = run_.frame(max(a - 1, 0))[56:136]
+    for f in range(a, b):
+        cur = run_.frame(f)[56:136]
+        out[f] = bool((cur != prev).any())
+        prev = cur
+    return out
+
+
+def fig_versus():
+    import subprocess
+    oname, nname, a, b = VERSUS
+    old, new = OldRun(oname), run(nname)
+    chg = [new_pictures(old, a, b), new_pictures(new, a, b)]
+    S3 = 3
+    G = 40
+    W = 2 * 160 * S3 + G
+    Hh = 144 * S3 + 118
+    out = OUT + 'f2-versus.mp4'
+    ff = subprocess.Popen(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24',
+                           '-s', '%dx%d' % (W, Hh), '-r', '60', '-i', '-', '-an', '-c:v', 'libx264',
+                           '-preset', 'slow', '-tune', 'animation', '-crf', '30', '-pix_fmt', 'yuv420p',
+                           '-movflags', '+faststart', '-map_metadata', '-1', out], stdin=subprocess.PIPE)
+    heads = [('The first F-Sub 2 (November 30)', 'the road worked out every picture'),
+             ('F-Sub 2 now (December 3)', 'every road picture stored in ROM')]
+    for f in range(a, b):
+        im = Image.new('RGB', (W, Hh), BG)
+        dr = ImageDraw.Draw(im)
+        for k, (r_, (t1, t2)) in enumerate(zip((old, new), heads)):
+            x = k * (160 * S3 + G)
+            label(dr, (x, 6), t1, 20, INK, True)
+            label(dr, (x, 34), t2, 16, QUIET)
+            im.paste(up(r_.frame(f), S3), (x, 64))
+            n = sum(chg[k][g] for g in range(max(a, f - 59), f + 1))
+            label(dr, (x, 64 + 144 * S3 + 12), 'new road pictures in the last second: %2d' % n, 18,
+                  ORANGE if k == 0 else CYAN, mono=True)
+        label(dr, (W, 6), 'Gold Wind, real time', 16, QUIET, anchor='ra')
+        ff.stdin.write(im.tobytes())
+        if f == a + 600:
+            im.save(OUT + 'f2-versus-poster.png')
+    ff.stdin.close()
+    ff.wait()
+    print('f2-versus.mp4', W, Hh, '%d KB' % (os.path.getsize(out) // 1024), '%.1f s' % ((b - a) / 60))
+
+
+FIGS = {'scan': fig_scan, 'ground': fig_ground, 'blinds': fig_blinds, 'whatif': fig_whatif, 'pipeline': fig_pipeline, 'bytes': fig_bytes, 'frametime': fig_frametime, 'clip': fig_clip, 'library': fig_library, 'spacetime': fig_spacetime, 'versus': fig_versus}
 
 if __name__ == '__main__':
     names = sys.argv[1:] or list(FIGS)

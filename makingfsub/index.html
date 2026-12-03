@@ -690,7 +690,8 @@ The line number is the low byte of the address, and <code>inc h</code> adds one 
 <!-- PART 2: F-SUB 2. Added 2026-12-03 as bullets, for you to turn into prose (as with part 1).
      Every figure is a capture of the running ROM (fsub2fresh build P, commit 92a0bca) or drawn by
      its Python reference renderer, which matches the ROM bit for bit. The scripts are in
-     makingfsub/f2/ (cap.cjs captures, figs.py draws, make.sh runs both); captures go to cap2/.
+     makingfsub/f2/ (cap.cjs and capold.cjs capture, figs.py draws, make.sh runs them); captures go
+     to cap2/. The side-by-side's left half is the first F-Sub 2 (fsub2/, the page's ?build=old).
      Numbers in the bullets were measured on that build unless they say otherwise. -->
 <section id="f2">
 <p class="kicker">Part 2</p>
@@ -902,6 +903,12 @@ StatISR:
 <!-- EDIT: the first column is from fsub2/FSUB2-DESIGN.md (Old Port, a weaving driver); the others are
      sampled from fsub2fresh build P on Neo City (300 frames, the 'auto' driver, makingfsub/cap2/prof).
      Not the same track or driver, so read the table as orders of magnitude. -->
+<figure class="wide">
+  <video src="img/f2-versus.mp4" poster="img/f2-versus-poster.png" width="1000" height="550" controls muted playsinline preload="none" aria-label="Side by side on Gold Wind: the first F-Sub 2, whose road moves every other frame, and F-Sub 2 now, whose road moves every frame">
+    <a href="img/f2-versus.mp4">Watch the side-by-side</a>
+  </video>
+  <figcaption>The first F-Sub 2 (left, the page's <code>?build=old</code>) and F-Sub 2 now (right, build P) on Gold Wind, from the grid through the hairpin. Both are driven by the same weaving script and reach the hairpin within a frame of each other. The counters are read off each screen: how many frames in the last second showed a new road. On the left, everything on the ground moves every other frame; on the right, every frame.</figcaption>
+</figure>
 <ul>
   <li>Before starting over, everything learned went into one document, <code>fsub2/FSUB2-DESIGN.md</code>: what the game is, how the picture is made, what every part costs, what was tried and dropped, and where the method runs out. It has no code, so that someone designing from scratch could read it.</li>
   <li>Three lines in it became the new design:
