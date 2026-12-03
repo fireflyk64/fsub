@@ -5,8 +5,10 @@
 #
 # usage: ./deploy-web.sh [--no-push] [pages-repo-dir]
 #   pages-repo-dir defaults to ../../fireflyk64.github.io (or $PAGES_DIR)
-#   MAIN="BORDER=2 VANISH=87"   the build the page plays (fsub2.gbc)
-#   The other builds are published beside it, for the page's ?build=NAME: fsub2-NAME.gbc
+#   The page plays fsub2.gbc, which since 2026-12-03 is fsub2fresh's ROM
+#   (../fsub2fresh/deploy-web.sh publishes it; this script leaves it alone).
+#   MAIN="BORDER=2 VANISH=87"   this game's main build, published as ?build=old (fsub2-old.gbc)
+#   Its other builds are published beside it, for the page's ?build=NAME: fsub2-NAME.gbc
 #   (b0v70: BORDER=0 VANISH=70, and so on: the Makefile's options).
 # needs: rgbds (rgbasm/rgblink/rgbfix) on PATH, python3, make, git with push access.
 set -euo pipefail
@@ -32,13 +34,13 @@ echo "== build ROMs"
 for b in 0 1 2; do for v in 70 87; do build "fsub2-b${b}v${v}" BORDER=$b VANISH=$v FARON=0 PHYS=60; done; done
 build fsub2-nofar $MAIN FARON=0 PHYS=60   # (?build=nofar: the far end of a short walk straight on)
 build fsub2-p30 $MAIN FARON=1 PHYS=30     # (?build=p30: the car driven 30 times a second)
-build fsub2-far $MAIN FARON=1 PHYS=60     # (?build=far: what the page plays now; old links work)
-build fsub2 $MAIN FARON=1 PHYS=60    # (last: the tree is left built as the page's)
+build fsub2-far $MAIN FARON=1 PHYS=60     # (?build=far: the same as old; old links work)
+build fsub2-old $MAIN FARON=1 PHYS=60     # (?build=old: this game as the page played it; last, so the tree is left built so)
 
 echo "== update $DEST"
 git -C "$PAGES" pull --rebase -q
 mkdir -p "$DEST"
-find "$DEST" -maxdepth 1 \( -name 'fsub2*.gbc' -o -name 'fsub2*.sym' \) ! -name 'fsub2-fresh.*' -delete   # (fsub2fresh publishes its own)
+find "$DEST" -maxdepth 1 \( -name 'fsub2*.gbc' -o -name 'fsub2*.sym' \) ! -name 'fsub2-fresh.*' ! -name 'fsub2.gbc' ! -name 'fsub2.sym' -delete   # (fsub2fresh publishes its own: the page's ROM)
 cp "$HERE"/web/* "$DEST"/
 cp "$OUT"/* "$DEST"/
 
