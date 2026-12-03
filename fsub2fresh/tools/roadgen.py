@@ -103,8 +103,9 @@ def _bounds(t, d):
     """Allowed [lo, hi] in x9 for target t (screen x, may be far off) on line d."""
     mlo = -10 - 1.4 * d
     mhi = 169 + 1.4 * d
-    lo = np.where(t < mlo, -1e9, np.where(t > mhi, mhi, t - TOL)) + X9_OFF
-    hi = np.where(t < mlo, mlo, np.where(t > mhi, 1e9, t + TOL)) + X9_OFF
+    tol = TOL * (1 + FAR * np.maximum(FAR_BELOW - d, 0) / 8.0)    # (looser toward the horizon,
+    lo = np.where(t < mlo, -1e9, np.where(t > mhi, mhi, t - tol)) + X9_OFF   # for the few
+    hi = np.where(t < mlo, mlo, np.where(t > mhi, 1e9, t + tol)) + X9_OFF    # pictures over the cap)
     return lo, hi
 
 
@@ -168,7 +169,9 @@ def _fit_run(t, a, b):
 def _jumps(t, a, b):
     """Lines in a+1..b-1 where the target jumps (rather than slopes) from the line above."""
     out = []
-    v = t[a - D_TOP:b - D_TOP]
+    dl = np.arange(a, b)
+    # (a jump from one place off the screen to another is not seen: no vertices spent on it)
+    v = np.clip(t[a - D_TOP:b - D_TOP], -10 - 1.4 * dl, 169 + 1.4 * dl)
     for i in range(1, len(v)):
         step = abs(v[i] - v[i - 1])
         if step < 14:
@@ -222,20 +225,23 @@ def encode_chain(items):
 
 PIC_MAX = int(os.environ.get("PIC_MAX", "40"))      # bytes a picture may take: what the game
                                                     # pays per frame grows with every vertex
-TOLS = (0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0)
+TOLS = ((0.75, 0), (1.0, 0), (1.25, 0), (1.5, 0), (2.0, 0), (2.5, 0), (3.0, 0), (4.0, 0),
+        (4.0, 1), (4.0, 2), (4.0, 4))        # (tolerance in px, how much looser far off)
+FAR = 0
+FAR_BELOW = 28          # lines above this one (d smaller) are "far off"
 
 
 def encode_picture(left, right):
     """Chains for both edges.  Spans are stored half-open: left = first pixel, right = one past.
     The few pictures that would need more than PIC_MAX bytes are fitted more loosely."""
-    global TOL
+    global TOL, FAR
     try:
-        for TOL in TOLS:
+        for TOL, FAR in TOLS:
             out = encode_chain(fit_chain(left)) + encode_chain(fit_chain(right))
             if len(out) <= PIC_MAX:
                 break
     finally:
-        TOL = TOLS[0]
+        TOL, FAR = TOLS[0]
     return out
 
 

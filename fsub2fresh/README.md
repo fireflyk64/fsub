@@ -22,9 +22,14 @@ tick each when it is in and measured.
 - [x] Patches: dirt, jump pad (air, shadow), recharge
 - [x] The four tracks: NEO CITY, BLUE DEEP, GOLD WIND, OLD PORT (road, pace, things, skyline, song);
       Select goes to the next track until there is a menu.  The ROM is 8 MB (MBC5's limit)
-- [ ] The four cars: ARROW, HORNET, BISON, COMET (top speed, acceleration, turn, grip, armour)
-- [ ] The owner's handling: momentum follows facing at a grip rate, the rail costs speed by the
-      angle of the hit, braking through a bend charges a boost
+- [x] The four cars: ARROW, HORNET, BISON, COMET (top speed, acceleration, turn, grip, armour);
+      Start goes to the next car until there is a menu
+- [x] The owner's handling (`src/drive.asm`): the wheel's lock and F-Zero's turning by speed,
+      momentum follows facing at the car's grip, the rail glances the car off and costs speed
+      by the angle of the hit, braking before a bend charges a boost.  Two things differ from
+      fsub2: off the rail the car comes round to its new course over a few frames (fsub2
+      snapped the view in one), and the throttle table never rounds to nothing short of the
+      car's top less a half (in fsub2 the COMET, "the fastest", stalled below the ARROW)
 - [ ] Status bar: speed, energy gauge, lap, place, time; low-energy alarm
 - [ ] The race: 3-second countdown on the grid, 3 laps, the place needed each lap (rank-out),
       wreck at no energy, the finish (places painted, the car coasts), Start goes again

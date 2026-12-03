@@ -167,6 +167,7 @@ VBlankISR:
 Boot:
     xor a
     ld [wTrack], a
+    ld [wCar], a
 Start:                                      ; (again from here for another track: wTrack is kept)
     di
     ld sp, wStackTop
@@ -190,7 +191,7 @@ Start:                                      ; (again from here for another track
 
     ; clear work RAM page 0 area and HRAM
     ld hl, $C000
-    ld bc, $1000
+    ld bc, $1FF0                            ; (all but the few bytes kept, at the top)
 .clearRam
     xor a
     ld [hl+], a
@@ -221,6 +222,21 @@ Start:                                      ; (again from here for another track
     ld de, CarTiles
     ld hl, $8000
     ld bc, CarTiles.end - CarTiles
+    call Copy
+    ld a, [wCar]                            ; the player's car: its shape over the first four tiles
+    and NUM_CARS - 1
+    ld [wCar], a
+    swap a
+    add a
+    add a                                   ; 64 bytes each
+    ld e, a
+    ld d, 0
+    ld hl, HeroTiles
+    add hl, de
+    ld d, h
+    ld e, l
+    ld hl, $8000
+    ld bc, 64
     call Copy
     ld a, BCPSF_AUTOINC
     ldh [rOCPS], a
@@ -372,6 +388,7 @@ Start:                                      ; (again from here for another track
     ld hl, hDma
     ld bc, DmaCode.end - DmaCode
     call Copy
+    call LoadCar
     call InitRivals
     call EngineOn
     ld a, HEALTH_MAX
@@ -414,6 +431,12 @@ MainLoop:
     inc [hl]
     jp Start
 .sameTrack
+    bit 3, a                                ; Start: the next car
+    jr z, .sameCar
+    ld hl, wCar
+    inc [hl]
+    jp Start
+.sameCar
     call Drive
     call MoveRivals
     call UpdateObjects
@@ -567,131 +590,12 @@ NegHL:
 ; ---------------------------------------------------------------------------------------
 ; Driving.  See the top of the file for what the three state variables mean.
 Drive:
-    ; --- steering: wTurn (steps a frame, 8.8) eases toward the stick
-    ld a, [wSpeed]
-    ld l, a
-    ld a, [wSpeed + 1]
-    ld h, a
-    srl h
-    rr l
-    srl h
-    rr l                                    ; speed / 4: no turning at rest
+    call Handle                             ; the wheel and the speed (src/drive.asm)
+    call Slip                               ; hl = the speed along where the car points
     ld a, l
-    sub LOW(TURN_MAX)
+    ld [wFwd], a
     ld a, h
-    sbc HIGH(TURN_MAX)
-    jr c, .turnCap
-    ld hl, TURN_MAX
-.turnCap                                    ; hl = most the car may turn now
-    ldh a, [hKeys]
-    ld b, a
-    ld de, 0                                ; target
-    bit PADB_RIGHT, b
-    jr z, .notRight
-    ld d, h
-    ld e, l
-.notRight
-    bit PADB_LEFT, b
-    jr z, .notLeft
-    call NegHL
-    ld d, h
-    ld e, l
-.notLeft
-    ; step wTurn toward de by TURN_STEP (or straight to it if nearer)
-    ld a, [wTurn]
-    ld l, a
-    ld a, [wTurn + 1]
-    ld h, a
-    ld a, e
-    sub l
-    ld c, a
-    ld a, d
-    sbc h
-    ld b, a                                 ; bc = target - turn
-    bit 7, b
-    jr nz, .turnDown
-    or a
-    jr nz, .stepUp
-    ld a, c
-    cp TURN_STEP
-    jr c, .turnSet
-.stepUp
-    ld bc, TURN_STEP
-    add hl, bc
-    jr .turnStore
-.turnDown
-    inc a
-    jr nz, .stepDown
-    ld a, c
-    cp LOW(-TURN_STEP)
-    jr nc, .turnSet
-.stepDown
-    ld bc, -TURN_STEP
-    add hl, bc
-    jr .turnStore
-.turnSet
-    ld h, d
-    ld l, e
-.turnStore
-    ld a, l
-    ld [wTurn], a
-    ld a, h
-    ld [wTurn + 1], a
-
-    ; --- speed: B accelerates, A or Down brakes, otherwise it coasts down
-    ld a, [wSpeed]
-    ld l, a
-    ld a, [wSpeed + 1]
-    ld h, a
-    add hl, hl
-    add hl, hl
-    ld e, h                                 ; speed in quarter units
-    ld d, 0
-    ld a, [wSpeed]
-    ld l, a
-    ld a, [wSpeed + 1]
-    ld h, a
-    ldh a, [hKeys]
-    ld b, a
-    and PADF_A | PADF_DOWN
-    jr z, .noBrake
-    push hl
-    ld hl, BrakeTab
-    add hl, de
-    ld c, [hl]
-    pop hl
-    jr .slow
-.noBrake
-    bit PADB_B, b
-    jr z, .coast
-    push hl
-    ld hl, AccelTab
-    add hl, de
-    ld c, [hl]
-    pop hl
-    ld b, 0
-    add hl, bc
-    ld a, h
-    cp HIGH(SPEED_MAX)
-    jr c, .speedOk
-    ld hl, SPEED_MAX
-    jr .speedOk
-.coast
-    ld c, 4
-.slow
-    ld a, l
-    sub c
-    ld l, a
-    jr nc, .speedOk
-    dec h
-    bit 7, h
-    jr z, .speedOk
-    ld hl, 0
-.speedOk
-    ld a, l
-    ld [wSpeed], a
-    ld a, h
-    ld [wSpeed + 1], a
+    ld [wFwd + 1], a
 
     ; --- u = speed + turn * a: turning the car swings its across-axis along the road
     ld a, [wTurn]
@@ -726,10 +630,10 @@ Drive:
     add hl, de
     pop bc
     add hl, bc                              ; 13.5x
-    ld a, [wSpeed]
+    ld a, [wFwd]
     add l
     ld l, a
-    ld a, [wSpeed + 1]
+    ld a, [wFwd + 1]
     adc h
     ld h, a
     ld a, l
@@ -894,6 +798,9 @@ Drive:
     ld [wTheta + 1], a
     ld a, h
     ld [wTheta + 2], a
+    push hl
+    call Grip                               ; where the car goes follows where it points
+    pop hl
 
     ; --- the sky follows the car's true heading: (theta change) - (the bend's part)
     ld a, [wThetaOld]
@@ -954,8 +861,8 @@ Drive:
     ld a, [wSpanR + CAR_LINE]
     ld c, a
     cp b
-    ret c                                   ; no road on that line: nothing to lean on
-    ret z
+    jr c, .offRail                          ; no road on that line: nothing to lean on
+    jr z, .offRail
     push bc
     ld a, b
     sub 48 + 80 - CAR_HALF
@@ -976,6 +883,7 @@ Drive:
     sbc h
     pop bc
     bit 7, a
+    ld c, $FF
     jr nz, .hitRail
     ld a, c
     sub 48 + 80 + CAR_HALF
@@ -1001,64 +909,19 @@ Drive:
     ld a, h
     sbc d
     bit 7, a
-    ret z
+    jr z, .offRail
+    ld c, 0
 .hitRail
     ld a, l
     ld [wA], a
     ld a, h
     ld [wA + 1], a
-    ld a, [wRailCool]                       ; (its rattle, not more than twice a second)
-    or a
-    jr nz, .rattled
-    ld a, 30
-    ld [wRailCool], a
-    ld a, SFX_ROCK
-    call Sfx
-    ld a, RAIL_COST
-    call Damage
-.rattled
-    ; touching the rail costs speed ...
-    ld a, [wSpeed]
-    ld l, a
-    ld a, [wSpeed + 1]
-    ld h, a
-    ld d, h
-    ld e, l
-    REPT 5
-        srl d
-        rr e
-    ENDR
-    ld a, l
-    sub e
-    ld l, a
-    ld a, h
-    sbc d
-    ld h, a
-    ld a, l
-    ld [wSpeed], a
-    ld a, h
-    ld [wSpeed + 1], a
-    ; ... and turns the car along it: an eighth of its heading against the road, each frame
-    ld a, [wTheta + 1]
-    ld l, a
-    ld a, [wTheta + 2]
-    ld h, a
-    ld d, h
-    ld e, l
-    REPT 3
-        sra d
-        rr e
-    ENDR
-    ld a, l
-    sub e
-    ld [wTheta + 1], a
-    ld a, h
-    sbc d
-    ld [wTheta + 2], a
+    jp RailHit                              ; (src/drive.asm)
+.offRail
+    xor a
+    ld [wWall], a
     ret
 
-DEF TURN_MAX  EQU 300                       ; steps a frame, 8.8 (about 2.2 degrees)
-DEF TURN_STEP EQU 40
 
 ; ---------------------------------------------------------------------------------------
 ; The road: picture -> spans.
@@ -2215,6 +2078,7 @@ SECTION "rival code", ROMX, BANK[BANK_TAB]
 INCLUDE "src/rivals.asm"
 INCLUDE "src/sound.asm"
 INCLUDE "src/objects.asm"
+INCLUDE "src/drive.asm"
 
 SECTION "squares", ROMX, BANK[BANK_TAB], ALIGN[8]
 SqrTab:   INCBIN "build/sqr.bin"            ; n * n / 4 for n = 0..511: low bytes, then high
@@ -2235,6 +2099,7 @@ SecTab:   INCBIN "build/sec.bin"
 TanTab:   INCBIN "build/tan.bin"
 AccelTab: INCBIN "build/accel.bin"
 BrakeTab: INCBIN "build/brake.bin"
+TurnFTab: INCBIN "build/turnf.bin"
 CosTab:   INCBIN "build/cos.bin"
 SinATab:  INCBIN "build/sina.bin"
 
@@ -2250,6 +2115,7 @@ FwdTables:
     INCBIN "build/fwd.bin"
 
 SECTION "graphics", ROMX, BANK[BANK_GFX]
+HeroTiles:  INCBIN "build/cars.bin"
 CarTiles:   INCBIN "build/car.bin"
 .end
 ObjPal:     INCBIN "build/objpal.bin"
@@ -2319,6 +2185,25 @@ SECTION "track tables", WRAM0, ALIGN[8]
 wCurve3:   ds 64                            ; the track's tables, copied from its bank:
 wPaceTab:  ds 64                            ; three times the bend level, the field's pace,
 wThings:   ds 64                            ; what lies on the road, all by chunk
+wAccelTab: ds 64                            ; the car's throttle by speed in quarters
+
+SECTION "car tables", WRAMX, ALIGN[8]
+wTurnTab:  ds 64                            ; ... and its turning
+wStage:    ds 2                             ; the wheel's lock (8.8)
+wStageAcc: ds 2
+wMom:      ds 2                             ; where the car goes, against the road (steps, 8.8)
+wFwd:      ds 2
+wDKeys:    ds 1                             ; the keys as driven (none for a moment off the rail)
+wNoControl: ds 1
+wWall:     ds 1
+wWallTick: ds 1
+wRailEase: ds 1
+wCharge:   ds 1
+wBoost:    ds 1
+wSlipIdx:  ds 1
+wTop:      ds 1
+wGrip:     ds 2
+wArmour:   ds 1
 
 SECTION "objects", WRAM0, ALIGN[8]
 wObjs:     ds O_SIZE * OBJ_SLOTS
@@ -2407,5 +2292,6 @@ hSc:       ds 1
 hPhi:      ds 2
 hZ:        ds 2
 
-SECTION "kept", WRAMX[$D000]
+SECTION "kept", WRAMX[$DFF0]
 wTrack:    ds 1                             ; not cleared when a race is set up
+wCar:      ds 1

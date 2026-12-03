@@ -440,6 +440,8 @@ def build():
     with open(os.path.join(DESIGN, "data", "physics.json")) as f:
         phys = json.load(f)
     put("accel.bin", phys["accel_per_frame_256ths"])
+    put("turnf.bin", phys["turn_factor"])
+    put("cars.bin", b"".join(sprite_tiles(f"car_{n}.png") for n in ("arrow", "hornet", "bison", "comet")))
     put("brake.bin", phys["brake_per_frame_256ths"])
 
     with open(os.path.join(BUILD, "data.inc"), "w") as f:

@@ -1,0 +1,801 @@
+; ---------------------------------------------------------------------------------------
+; The owner's handling, as in fsub2 (fzero.asm Steer and Drive), in this build's terms.
+;   wStage   the wheel's lock (8.8, signed): eases to its limit while a direction is held,
+;            ever faster; fades when let go
+;   wTurn    what the lock turns the car a frame: lock x F-Zero's factor at this speed x the car's
+;   wTheta   where the car points, against the road
+;   wMom     where it is going, against the road: follows where it points at the car's grip
+;   wSpeed   F-Zero's throttle curve times the car's; the brakes; a boost
+; The rail glances the car off (a quarter of the angle it came in at, the other way), costs
+; speed by that angle, and takes the wheel for a moment.  Braking on the straight before a
+; bend charges a boost that goes off when the throttle comes back.
+DEF TURN_LIMIT       EQU 3584
+DEF TURN_LIMIT_SKID  EQU 4096
+DEF TURN_ACC0        EQU 512
+DEF TURN_ACC_STEP    EQU 64
+DEF TURN_ACC_MAX     EQU $2000
+DEF TURN_FADE        EQU 1024
+DEF FACING_MAX       EQU 48
+DEF CHARGE_FROM      EQU 4
+DEF CHARGE_MIN       EQU 8
+DEF CHARGE_MAX       EQU 30
+DEF GRIP_LOOSE       EQU 160
+DEF GRIP_DIRT        EQU 32
+DEF GRIP_SLOW        EQU 640
+DEF GRIP_TOLERANCE   EQU 30
+DEF GRIP_SLOW_BELOW  EQU 1279
+DEF COAST            EQU 4
+DEF OVER_SPEED       EQU 16
+DEF WALL_DRAG        EQU 15
+DEF WALL_SLOW_ABOVE  EQU 930
+DEF WALL_NO_CONTROL  EQU 5
+DEF WALL_HARD        EQU 4
+DEF WALL_HURT_EVERY  EQU 9
+DEF AIR_TOP          EQU 2092
+DEF BOOST_MAX        EQU $0B
+DEF BRAKE_FLOOR      EQU 2
+DEF RAIL_EASE        EQU $0300                  ; steps a frame the car comes round off the rail
+DEF NUM_CARS         EQU 4
+
+; hl toward de by at most bc (bc > 0).  Keeps bc, de.
+Approach:
+    push de
+    ld a, e
+    sub l
+    ld e, a
+    ld a, d
+    sbc h
+    ld d, a                                 ; de = how far to go
+    bit 7, d
+    jr nz, .down
+    ld a, c
+    sub e
+    ld a, b
+    sbc d
+    jr nc, .there
+    add hl, bc
+    pop de
+    ret
+.down
+    ld a, e
+    add c
+    ld a, d
+    adc b
+    jr c, .there
+    ld a, l
+    sub c
+    ld l, a
+    ld a, h
+    sbc b
+    ld h, a
+    pop de
+    ret
+.there
+    pop de
+    ld h, d
+    ld l, e
+    ret
+
+; a = the speed in quarters, 0..63.  Destroys d.
+SpeedQ:
+    ld a, [wSpeed + 1]
+    cp 16
+    ld a, 63
+    ret nc
+    ld a, [wSpeed]
+    rlca
+    rlca
+    and 3
+    ld d, a
+    ld a, [wSpeed + 1]
+    add a
+    add a
+    or d
+    ret
+
+; The wheel and the speed: sets wTurn and wSpeed for this frame.
+Handle:
+    ld hl, wWallTick                        ; (the rail's hurt runs down whatever happens)
+    ld a, [hl]
+    or a
+    jr z, .cooled
+    dec [hl]
+.cooled
+    ldh a, [hKeys]
+    bit PADB_A, a                           ; A brakes, as Down does
+    jr z, .noA
+    set PADB_DOWN, a
+.noA
+    ld b, a
+    ld a, [wNoControl]                      ; nobody drives for a moment after the rail
+    or a
+    jr z, .driven
+    dec a
+    ld [wNoControl], a
+    ld b, 0
+.driven
+    ld a, b
+    ld [wDKeys], a
+
+    ; --- the wheel's lock
+    ld a, [wStage]
+    ld l, a
+    ld a, [wStage + 1]
+    ld h, a
+    ld a, b
+    and PADF_LEFT | PADF_RIGHT
+    jr z, .letGo
+    ld de, TURN_LIMIT
+    bit PADB_DOWN, b                        ; braking too, at speed: a skid turn
+    jr z, .limit
+    ld a, [wSpeed + 1]
+    cp 3
+    jr c, .limit
+    ld de, TURN_LIMIT_SKID
+.limit
+    bit PADB_LEFT, b
+    jr z, .toLimit
+    xor a
+    sub e
+    ld e, a
+    sbc a
+    sub d
+    ld d, a
+.toLimit
+    ld a, h                                 ; (turned the other way: straight at once, then this way)
+    xor d
+    bit 7, a
+    jr z, .sameWay
+    ld hl, 0
+.sameWay
+    ld a, [wStageAcc]
+    ld c, a
+    ld a, [wStageAcc + 1]
+    ld b, a
+    call Approach
+    ld a, b
+    cp HIGH(TURN_ACC_MAX)
+    jr nc, .staged
+    push hl
+    ld hl, TURN_ACC_STEP
+    add hl, bc
+    ld a, l
+    ld [wStageAcc], a
+    ld a, h
+    ld [wStageAcc + 1], a
+    pop hl
+    jr .staged
+.letGo
+    ld a, h
+    or l
+    jr z, .rest
+    ld de, 0
+    ld bc, TURN_FADE
+    call Approach
+.rest
+    ld a, LOW(TURN_ACC0)
+    ld [wStageAcc], a
+    ld a, HIGH(TURN_ACC0)
+    ld [wStageAcc + 1], a
+.staged
+    ld a, l
+    ld [wStage], a
+    ld a, h
+    ld [wStage + 1], a
+
+    ; --- what it turns the car: |lock| x the car's turning at this speed / 4 (1/256 steps)
+    ld c, h
+    bit 7, h
+    call nz, NegHL
+    ld a, h
+    ld hl, 0
+    or a
+    jr z, .turned
+    ld e, a
+    call SpeedQ
+    add LOW(wTurnTab)
+    ld l, a
+    ld h, HIGH(wTurnTab)
+    ld a, [hl]
+    push bc
+    call MulU8
+    pop bc
+    srl h
+    rr l
+    srl h
+    rr l
+    ld a, [wDirt]                           ; on dirt: half
+    or a
+    jr z, .clean
+    srl h
+    rr l
+.clean
+    bit 7, c
+    call nz, NegHL
+.turned
+    ; off the rail the car comes round to the way it is now going, quickly but not at once
+    ld a, [wRailEase]
+    or a
+    jr z, .turnSet
+    ld a, [wTheta + 1]
+    ld e, a
+    ld a, [wTheta + 2]
+    ld d, a
+    ld a, [wMom]
+    ld l, a
+    ld a, [wMom + 1]
+    ld h, a
+    ld bc, RAIL_EASE
+    push hl
+    ld h, d
+    ld l, e
+    pop de                                  ; hl = where it points, de = where it goes
+    push hl
+    call Approach
+    pop de
+    ld a, l
+    sub e
+    ld l, a
+    ld a, h
+    sbc d
+    ld h, a                                 ; hl = this frame's turn toward it
+    or l
+    jr nz, .turnSet
+    ld [wRailEase], a                       ; (there)
+.turnSet
+    ld a, l
+    ld [wTurn], a
+    ld a, h
+    ld [wTurn + 1], a
+
+    ; --- the speed
+    ld a, [wSpeed]
+    ld l, a
+    ld a, [wSpeed + 1]
+    ld h, a
+    ld a, [wDKeys]
+    ld b, a
+    ; a bend braked for: back on the throttle, its charge goes off as a boost
+    ld a, [wCharge]
+    or a
+    jr z, .uncharged
+    bit PADB_DOWN, b
+    jr nz, .uncharged                       ; (still braking: still charging)
+    bit PADB_B, b
+    jr z, .uncharged                        ; (coasting: held)
+    cp CHARGE_MIN
+    jr c, .spent
+    srl a                                   ; (a frame of boost for every 2 charged)
+    ld c, a
+    ld a, [wBoost]
+    cp c
+    jr nc, .spent
+    ld a, c
+    ld [wBoost], a
+    ld a, SFX_BOOST
+    call Sfx
+.spent
+    xor a
+    ld [wCharge], a
+.uncharged
+    ld a, [wBoost]
+    or a
+    jr z, .noBoost
+    bit PADB_DOWN, b                        ; braking cuts a boost short
+    jr nz, .cutBoost
+    dec a
+    ld [wBoost], a
+    ld de, $0040
+    add hl, de
+    ld a, h
+    cp BOOST_MAX
+    jp c, .speedSet
+    ld hl, BOOST_MAX << 8
+    jp .speedSet
+.cutBoost
+    xor a
+    ld [wBoost], a
+.noBoost
+    ld a, [wTop]                            ; the top: the car's (a little less in the air)
+    ld d, a
+    ld e, 0
+    ld a, [wAir]
+    or a
+    jr z, .topSet
+    ld a, d
+    cp HIGH(AIR_TOP)
+    jr c, .topSet
+    ld de, AIR_TOP
+.topSet
+    ld a, h                                 ; over it (after a boost): bleed back down
+    cp d
+    jr c, .underLimit
+    jr nz, .overLimit
+    ld a, e
+    cp l
+    jr nc, .underLimit
+.overLimit
+    ld a, l
+    sub OVER_SPEED
+    ld l, a
+    jr nc, .overDone
+    dec h
+.overDone
+    bit PADB_DOWN, b
+    jr nz, .braking
+    jp .speedSet
+.underLimit
+    ld a, [wWall]                           ; at the rail, or just off it: no acceleration,
+    or a                                    ; and it slows the car
+    jr nz, .walled
+    ld a, [wNoControl]
+    or a
+    jr z, .offWall
+.walled
+    ld a, h
+    cp HIGH(WALL_SLOW_ABOVE)
+    jp c, .speedSet
+    ld de, -WALL_DRAG
+    add hl, de
+    jp .speedSet
+.offWall
+    bit PADB_B, b
+    jp z, .coast
+    push de
+    call SpeedQ
+    add LOW(wAccelTab)
+    ld e, a
+    ld d, HIGH(wAccelTab)
+    ld a, [de]
+    ld e, a
+    ld d, 0
+    add hl, de
+    pop de
+    ld a, h                                 ; not past the top
+    cp d
+    jr c, .throttled
+    jr nz, .atTop
+    ld a, e
+    cp l
+    jr nc, .throttled
+.atTop
+    ld h, d
+    ld l, e
+.throttled
+    bit PADB_DOWN, b                        ; throttle and brake together: the brake wins
+    jp z, .speedSet
+.braking
+    ; on the straight with a bend within a chunk and a half: the brakes charge a boost (a
+    ; hairpin twice as fast)
+    ld a, [wCurve]
+    or a
+    jr nz, .uncharging
+    ld a, [wAir]
+    or a
+    jr nz, .uncharging
+    ld a, h
+    cp CHARGE_FROM
+    jr c, .uncharging
+    push hl
+    ld a, [wS + 2]
+    inc a
+    and 63
+    ld l, a
+    ld h, HIGH(wCurve3)
+    ld a, [hl]
+    or a
+    jr nz, .aheadBend
+    ld a, [wS + 1]                          ; (the one after: from half way along this one)
+    cp 128
+    jr c, .noneAhead
+    inc l
+    res 6, l
+    ld a, [hl]
+    or a
+    jr z, .noneAhead
+.aheadBend
+    pop hl
+    bit 7, a
+    jr z, .aheadAbs
+    cpl
+    inc a
+.aheadAbs
+    cp 48                                   ; (three times a level of 16: a hairpin)
+    ld c, 1
+    jr c, .chargeRate
+    inc c
+.chargeRate
+    ld a, [wCharge]
+    add c
+    cp CHARGE_MAX + 1
+    jr c, .charged
+    ld a, CHARGE_MAX
+.charged
+    ld [wCharge], a
+    jr .uncharging
+.noneAhead
+    pop hl
+.uncharging
+    ld a, h
+    cp BRAKE_FLOOR
+    jr c, .speedSet
+    call SpeedQ
+    add LOW(BrakeTab)
+    ld e, a
+    ld a, 0
+    adc HIGH(BrakeTab)
+    ld d, a
+    ld a, [de]
+    ld e, a
+    ld a, b                                 ; steering too: a skid turn brakes half as hard
+    and PADF_LEFT | PADF_RIGHT
+    jr z, .fullBrake
+    srl e
+.fullBrake
+    ld a, l
+    sub e
+    ld l, a
+    jr nc, .braked
+    dec h
+.braked
+    ld a, h
+    cp BRAKE_FLOOR
+    jr nc, .speedSet
+    ld hl, BRAKE_FLOOR << 8
+    jr .speedSet
+.coast
+    ld a, [wAir]                            ; in the air: no drag, no brakes
+    or a
+    jr nz, .speedSet
+    bit PADB_DOWN, b
+    jr nz, .braking
+    ld de, -COAST
+    add hl, de
+    jr c, .speedSet
+    ld hl, 0
+.speedSet
+    ld a, l
+    ld [wSpeed], a
+    ld a, h
+    ld [wSpeed + 1], a
+    ret
+
+; Where the car goes against where it points.  -> hl = its speed along where it points (8.8);
+; what is left slides it across (wA) directly.
+Slip:
+    ld a, [wTheta + 1]
+    ld e, a
+    ld a, [wTheta + 2]
+    ld d, a
+    ld a, [wMom]
+    sub e
+    ld l, a
+    ld a, [wMom + 1]
+    sbc d
+    ld h, a
+    or l
+    jr nz, .slipping
+    ld a, [wSpeed]
+    ld l, a
+    ld a, [wSpeed + 1]
+    ld h, a
+    ret
+.slipping
+    ld a, h                                 ; (the tables go 31 steps either way)
+    add 31
+    cp 62
+    jr c, .inRange
+    bit 7, h
+    ld hl, 30 << 8
+    jr z, .inRange
+    ld hl, -(30 << 8)
+.inRange
+    ld bc, 32 << 8
+    add hl, bc
+    add hl, hl
+    add hl, hl                              ; h = quarter steps + 128
+    ld a, h
+    ld [wSlipIdx], a
+    ld e, a
+    ld d, 0
+    ld hl, CosTab
+    add hl, de
+    ld c, [hl]
+    ld a, [wSpeed]
+    ld e, a
+    ld a, [wSpeed + 1]
+    ld d, a
+    call MulS16U8
+    ld l, h
+    ld h, a
+    push hl                                 ; along
+    ld a, [wSlipIdx]
+    ld e, a
+    ld d, 0
+    ld hl, SinATab
+    add hl, de
+    ld c, [hl]
+    ld a, [wSpeed]
+    ld e, a
+    ld a, [wSpeed + 1]
+    ld d, a
+    call MulS16U8
+    ld l, h
+    ld h, a
+    ld a, [wSlipIdx]
+    bit 7, a
+    call z, NegHL
+    ld a, [wA]
+    add l
+    ld [wA], a
+    ld a, [wA + 1]
+    adc h
+    ld [wA + 1], a
+    pop hl
+    ret
+
+; After the heading's change: the road turned under where the car goes as well (wBend), and
+; where it goes follows where it points, at the car's grip.
+Grip:
+    ld a, [wBend]
+    ld e, a
+    ld a, [wBend + 1]
+    ld d, a
+    ld a, [wMom]
+    ld l, a
+    ld a, [wMom + 1]
+    ld h, a
+    add hl, de
+    bit 7, h
+    jr nz, .neg
+    ld a, h
+    cp THETA_MAX
+    jr c, .inCone
+    ld hl, THETA_MAX << 8
+    jr .inCone
+.neg
+    ld a, h
+    cp LOW(-THETA_MAX)
+    jr nc, .inCone
+    ld hl, -(THETA_MAX << 8)
+.inCone
+    ld a, [wRailEase]                       ; (off the rail: the car is coming round to it)
+    or a
+    jr nz, .store
+    ld a, [wTheta + 1]
+    ld e, a
+    ld a, [wTheta + 2]
+    ld d, a
+    cp h
+    jr nz, .slipping
+    ld a, e
+    cp l
+    jr z, .store
+.slipping
+    ld a, [wAir]
+    or a
+    jr nz, .loose
+    ld a, h
+    sub d
+    bit 7, a
+    jr z, .slideAbs
+    cpl
+    inc a
+.slideAbs
+    cp GRIP_TOLERANCE
+    jr nc, .sliding
+    ld a, [wGrip]
+    ld c, a
+    ld a, [wGrip + 1]
+    ld b, a
+    jr .grip
+.sliding
+    ld a, [wDirt]
+    or a
+    jr z, .notDirt
+    ld bc, GRIP_DIRT
+    jr .grip
+.notDirt
+    ld a, [wSpeed + 1]
+    cp HIGH(GRIP_SLOW_BELOW)
+    jr nc, .loose
+    ld bc, GRIP_SLOW
+    jr .grip
+.loose
+    ld bc, GRIP_LOOSE
+.grip
+    call Approach
+.store
+    ld a, l
+    ld [wMom], a
+    ld a, h
+    ld [wMom + 1], a
+    ret
+
+; The car is at a rail (and has been put back inside it).  c = $FF the left rail, 0 the right.
+RailHit:
+    ld b, 0                                 ; (b: a hard knock, not a brush)
+    ld a, [wMom + 1]
+    xor c
+    bit 7, a
+    jr nz, .away                            ; (going away from it already)
+    ld a, [wMom + 1]
+    bit 7, a
+    jr z, .intoAbs
+    cpl
+    inc a
+.intoAbs
+    cp WALL_HARD
+    jr c, .brush
+    inc b
+    ; the harder into it, the more speed it takes: speed x angle x 4 / 256 (square on, 3/4)
+    cp FACING_MAX
+    jr c, .angle
+    ld a, FACING_MAX
+.angle
+    add a
+    add a
+    ld e, a
+    ld a, [wSpeed + 1]
+    push bc
+    call MulU8
+    pop bc
+    ld a, [wSpeed]
+    sub l
+    ld [wSpeed], a
+    ld a, [wSpeed + 1]
+    sbc h
+    ld [wSpeed + 1], a
+    jr nc, .brush
+    xor a
+    ld [wSpeed], a
+    ld [wSpeed + 1], a
+.brush
+    ld a, [wMom]                            ; off it again, gently: a quarter of the angle
+    cpl
+    ld e, a
+    ld a, [wMom + 1]
+    cpl
+    ld d, a
+    inc de
+    sra d
+    rr e
+    sra d
+    rr e
+    ld a, e
+    ld [wMom], a
+    ld a, d
+    ld [wMom + 1], a
+    ld a, [wTheta + 2]                      ; pointed into it: it comes round to run that way
+    xor c
+    bit 7, a
+    jr nz, .faced
+    ld a, 1
+    ld [wRailEase], a
+.faced
+    ld a, [wStage + 1]                      ; the wheel turned into it: straight
+    xor c
+    bit 7, a
+    jr nz, .away
+    xor a
+    ld [wStage], a
+    ld [wStage + 1], a
+    ld a, LOW(TURN_ACC0)
+    ld [wStageAcc], a
+    ld a, HIGH(TURN_ACC0)
+    ld [wStageAcc + 1], a
+.away
+    ld a, [wWall]
+    or a
+    jr nz, .scraping
+    dec b                                   ; a new knock, a hard one: a moment without control
+    jr nz, .scraping
+    ld a, [wNoControl]
+    or a
+    jr nz, .scraping
+    ld a, WALL_NO_CONTROL
+    ld [wNoControl], a
+.scraping
+    ld a, [wWallTick]                       ; and it hurts, unless it did a moment ago
+    or a
+    jr nz, .done
+    ld a, WALL_HURT_EVERY
+    ld [wWallTick], a
+    ld a, RAIL_COST
+    call Damage
+    ld a, SFX_ROCK
+    call Sfx
+.done
+    ld a, 1
+    ld [wWall], a
+    ret
+
+; The car chosen (wCar): its numbers, and F-Zero's tables by speed times its own.
+;   top speed, acceleration (quarters of the Blue Falcon's), turning (eighths), grip (8.8 steps
+;   a frame), how hard a hit is taken (quarters)
+CarStats:
+    db 8, 4, 8                              ; ARROW (the Blue Falcon: the game is tuned with it)
+    dw $0180
+    db 4
+    db 8, 6, 10                             ; HORNET: quick off the mark, nimble, grippy, fragile
+    dw $01C0
+    db 5
+    db 8, 4, 7                              ; BISON: heavy to turn, but tough
+    dw $0160
+    db 2
+    db 9, 3, 8                              ; COMET: the fastest, slow to get there, and it slides
+    dw $0100
+    db 4
+
+LoadCar:
+    ld a, [wCar]
+    ld l, a
+    add a
+    add l
+    add a
+    ld e, a
+    ld d, 0
+    ld hl, CarStats
+    add hl, de
+    ld a, [hl+]
+    ld [wTop], a
+    ld a, [hl+]
+    ld b, a                                 ; acceleration
+    ld a, [hl+]
+    ld c, a                                 ; turning
+    ld a, [hl+]
+    ld [wGrip], a
+    ld a, [hl+]
+    ld [wGrip + 1], a
+    ld a, [hl]
+    ld [wArmour], a
+    push bc
+    ld a, b
+    ld hl, AccelTab
+    ld de, wAccelTab
+    call .scale
+    ; (the throttle never rounds away to nothing short of the car's top less a half: so the
+    ; ARROW tops out at 7.5 as F-Zero's table has it, and the COMET, a unit faster, at 8.5)
+    ld a, [wTop]
+    add a
+    add a
+    sub 2
+    ld b, a
+    ld hl, wAccelTab
+.trickle
+    ld a, [hl]
+    or a
+    jr nz, .pulls
+    inc [hl]
+.pulls
+    inc hl
+    dec b
+    jr nz, .trickle
+    pop bc
+    ld a, c
+    ld hl, TurnFTab
+    ld de, wTurnTab
+.scale                                      ; 64 bytes at de = those at hl x a / 4
+    ld c, a
+    ld b, 64
+.entry
+    push bc
+    push hl
+    push de
+    ld e, [hl]
+    ld a, c
+    call MulU8
+    srl h
+    rr l
+    srl h
+    rr l
+    ld a, l
+    pop de
+    ld [de], a
+    inc de
+    pop hl
+    inc hl
+    pop bc
+    dec b
+    jr nz, .entry
+    ret

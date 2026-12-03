@@ -234,6 +234,17 @@ UpdateObjects:
 ; a = energy lost (a bump, the rail).  Keeps bc, de, hl.
 Damage:
     push hl
+    push bc
+    push de
+    ld e, a                                 ; the car's build: the cost in quarters, rounded up
+    ld a, [wArmour]
+    call MulU8
+    ld a, l
+    add 3
+    srl a
+    srl a
+    pop de
+    pop bc
     ld hl, wHealth
     cpl
     inc a

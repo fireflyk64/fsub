@@ -32,6 +32,12 @@ const Binjgb = require(path.join(BINJGB, 'binjgb.js'));
     for (const [b, a, s] of syms) { if (a <= pc) { if (pc < 0x4000 ? b === 0 : true) n = s; } else break; }
     return n;
   };
+  const frame1 = () => { for (;;) { if (m._emulator_run_until_f64(e, m._emulator_get_ticks_f64(e) + 70224 * 4) & 1) break; } };
+  for (let t = 0; t < +(process.env.TRACK || 0); t++) {         // TRACK=n: Select n times first
+    for (let i = 0; i < 6; i++) frame1();
+    m._set_joyp_select(e, 1); frame1(); frame1();
+    m._set_joyp_select(e, 0);
+  }
   const cache = {};
   const STEP = 23;
   let f = 0, cur = {}, rng = 12345, mood = 0;
@@ -54,7 +60,7 @@ const Binjgb = require(path.join(BINJGB, 'binjgb.js'));
     cur[n] = (cur[n] || 0) + 1;
   }
   const fr = all.slice(30).map((c) => { const d = Object.assign({}, c); delete d._s; delete d._cell; return d; });
-  if (process.env.DUMP) fs.writeFileSync(process.env.DUMP, JSON.stringify(all.slice(30).map((c) => [c.RamCode || 0, c._s, c._cell, Object.entries(c).filter(([k]) => k[0] !== '_').reduce((x, y) => x + y[1], 0)])));
+  if (process.env.DUMP) fs.writeFileSync(process.env.DUMP, JSON.stringify(all.slice(30).map((c) => [c.RamCode || 0, c._s, c._cell, Object.entries(c).filter(([k]) => k[0] !== '_' && k !== 'MainLoop').reduce((x, y) => x + y[1], 0), c.StatISR || 0, (c.MoreRoad||0)+(c.Project||0)+(c.PlaceRivals||0)+(c.MulU8||0)])));
   const tot = (c) => Object.values(c).reduce((x, y) => x + y, 0);
   const busy = (c) => tot(c) - (c.MainLoop || 0);
   const scale = (c) => 35112 / tot(c);
