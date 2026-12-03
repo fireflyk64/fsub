@@ -569,28 +569,33 @@ Slip:
     ld d, 0
     ld hl, CosTab
     add hl, de
-    ld c, [hl]
+    ld e, [hl]
+    ld a, [wSpeed + 1]                      ; (the speed to a sixteenth: 8 x 8 multiplies)
+    swap a
+    ld b, a
     ld a, [wSpeed]
-    ld e, a
-    ld a, [wSpeed + 1]
-    ld d, a
-    call MulS16U8
-    ld l, h
-    ld h, a
+    swap a
+    and $0F
+    or b
+    ld [wSlipU], a
+    call MulU8
+    REPT 4
+        srl h
+        rr l
+    ENDR
     push hl                                 ; along
     ld a, [wSlipIdx]
     ld e, a
     ld d, 0
     ld hl, SinATab
     add hl, de
-    ld c, [hl]
-    ld a, [wSpeed]
-    ld e, a
-    ld a, [wSpeed + 1]
-    ld d, a
-    call MulS16U8
-    ld l, h
-    ld h, a
+    ld e, [hl]
+    ld a, [wSlipU]
+    call MulU8
+    REPT 4
+        srl h
+        rr l
+    ENDR
     ld a, [wSlipIdx]
     bit 7, a
     call z, NegHL
@@ -726,6 +731,8 @@ RailTest:
     inc a
     ld c, $FF
 .side
+    cp 30                                   ; (this near the middle it cannot be at a rail at
+    jp c, .offRail                          ; any angle or in any bend: nothing to work out)
     ldh [hRailA], a
     cp 104                                  ; (this far along its axis it is out whatever the
     jr c, .inRange                          ; angle: and never let it near 128, where the

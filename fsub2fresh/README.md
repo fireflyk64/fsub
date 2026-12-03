@@ -188,3 +188,21 @@ the heaviest 1% of frames: road chains 14.4k, line interrupt 6.2k, place rivals 
 than seven did not lower those frames; cutting the driving's four 16 x 8 multiplies to 8 x 8
 did, by about 400 cycles: 15 scripted runs (36,000 frames) have every frame on time, the
 heaviest ending on line 145-152 of 154.
+
+## A pass over the key loops (build M)
+
+Measured before and after with the same 14 scripted runs; average frame about 3 lines
+lighter, heaviest 142-151 of 154 (was 147-153).
+
+- Line interrupt: a palette's flag is stored already pointing at its colours 2 and 3 (no
+  `or 4`), and the palette path ends with its own copy of the scroll (no jump back): about 5
+  cycles on each of the ~45 lines a frame that load a palette.
+- Chain walk: the general line loops store the x straight from its register (one instruction
+  fewer a line); the picture is copied out of its bank two bytes a turn.
+- Driving: the slip's two multiplies are 8 x 8 like the rest; the rail test is skipped when
+  the car is within 30 of the centre line, where no angle or bend can put it at a rail.
+
+Looked at and left: the vertex transform, the under-4-px slope set-up and the under-1-px line
+loop in `DrawChain` (already table-driven, nothing to take out), the unrolled `FIN_LINE` (its
+common path could lose the jump to `.store` only by moving every other path out of line), the
+shear table's fill (7 cycles a line, 112 lines), `BuildPal`'s copy (7 cycles a line).

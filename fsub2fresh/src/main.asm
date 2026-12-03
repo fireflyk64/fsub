@@ -103,8 +103,8 @@ StatISR:
     jr nc, .control
 .palette
     push de
-    or 4                                    ; colours 0 and 1 never change: load 2 and 3
-    ld e, a
+    ld e, a                                 ; (the flag is the address of the palette's colours
+                                            ; 2 and 3: 0 and 1 never change)
     ld d, HIGH(wPalData)
     ld a, BCPSF_AUTOINC | 4
     ldh [rBCPS], a
@@ -116,7 +116,15 @@ StatISR:
     ld a, [de]
     ldh [rBCPD], a
     pop de
-    jr .scroll
+    ld a, [hl+]                             ; (the scroll again here, not a jump back to it)
+    ldh [rSCY], a
+    ld a, [hl+]
+    ldh [rSCX], a
+    ld a, l
+    ldh [hLinePtr], a
+    pop hl
+    pop af
+    reti
 .control
     cp REC_START
     jr z, .wait
@@ -567,7 +575,7 @@ InitLines:
     ld a, REC_START
     ld [hl+], a
     ld b, D_END - D_TOP
-    ld c, 8                                 ; first line loads palette 1
+    ld c, 8 | 4                             ; first line loads palette 1
 .line
     ld a, c
     ld [hl+], a
@@ -1244,10 +1252,14 @@ RenderRoad:
     ld a, [hl+]
     ld h, [hl]
     ld l, a
-    ld a, [hl+]                             ; length
+    ld a, [hl+]                             ; length (even: items are two bytes)
+    srl a
     ld b, a
     ld de, wPic
 .copy
+    ld a, [hl+]
+    ld [de], a
+    inc e
     ld a, [hl+]
     ld [de], a
     inc e
@@ -1688,9 +1700,8 @@ DrawChain:
     ld a, d
     cp 2
     jr nz, .posSat
-    ld a, e
+    ld [hl], e
 .posPut
-    ld [hl], a
     inc l
     ld a, e
 .posQ
@@ -1721,6 +1732,7 @@ DrawChain:
 .posSat
     ccf
     sbc a
+    ld [hl], a
     jr .posPut
 
 .neg
@@ -1810,9 +1822,8 @@ DrawChain:
     ld a, d
     cp 2
     jr nz, .negSat
-    ld a, e
+    ld [hl], e
 .negPut
-    ld [hl], a
     inc l
     ld a, e
 .negQ
@@ -1840,6 +1851,7 @@ DrawChain:
 .negSat
     ccf
     sbc a
+    ld [hl], a
     jr .negPut
 
 ; The walk's numbers for an edge.  in: hl = |dx|, c = dd, hO.  de and c are kept.
@@ -2292,6 +2304,7 @@ wRailEase: ds 1
 wCharge:   ds 1
 wBoost:    ds 1
 wSlipIdx:  ds 1
+wSlipU:    ds 1
 wTop:      ds 1
 wGrip:     ds 2
 wArmour:   ds 1

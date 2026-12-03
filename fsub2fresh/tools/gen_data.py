@@ -245,7 +245,7 @@ def flag_tables(tables):
                 name, coarse = band[d]
                 z = int(H / d + 0.5)
                 pid = tables[name][(((z >> 4) if coarse else z) + pos) & 255]
-                row.append(pid if pid != prev else 0)
+                row.append((pid | 4) if pid != prev else 0)   # (| 4: its colours 2 and 3)
                 prev = pid
             out += row.ljust(width, b"\0")
         return bytes(out)
