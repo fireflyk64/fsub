@@ -680,6 +680,192 @@ Grip:
     ld [wMom + 1], a
     ret
 
+; The rail.  The car's state is (s, a, theta): a is measured along the car's own across-axis
+; from where that axis crosses the centre line.  Its true offset u from the centre line, square
+; to the road, on a bend of radius R (signed: + bends right) satisfies exactly
+;     u - u^2 / 2R  =  a cos(theta) - a^2 / 2R
+; so the car is at the right rail (u = X) when  a cos(theta) - (a^2 - X^2) / 2R >= X,  and at
+; the left one when that is <= -X.  (Without the bend's term, at a wide angle on the outside
+; of a tight bend the car was a whole road's width out before it counted as there.)
+; In wA's units R = 4815 / curve3, X = RAIL_AT.
+RailTest:
+    ld a, [wThetaIdx]
+    add 20                                  ; (CosTab's index: quarter steps from -32 steps)
+    ld l, a
+    ld h, 0
+    ld de, CosTab
+    add hl, de
+    ld e, [hl]
+    ld c, 0
+    ld a, [wA + 1]
+    bit 7, a
+    jr z, .side
+    cpl
+    inc a
+    ld c, $FF
+.side
+    ldh [hRailA], a
+    cp 104                                  ; (this far along its axis it is out whatever the
+    jr c, .inRange                          ; angle: and never let it near 128, where the
+    ld l, RAIL_AT + 16                      ; byte would wrap to the other side of the road)
+    bit 7, c
+    jp z, .rightHit
+    jp .leftHit
+.inRange
+    push bc
+    call MulU8
+    pop bc
+    ld l, h
+    ld h, 0
+    bit 7, c
+    call nz, NegHL                          ; hl = a cos(theta), signed
+    xor a
+    ldh [hRailD], a
+    ; which bend: the one where the car is, that is, at the foot of its own perpendicular to
+    ; the road, a sin(theta) back along the lap from where its across-axis crosses the centre
+    ; line (at a wide angle that is a good part of a chunk, and may be the other side of
+    ; where a bend begins or ends)
+    push hl
+    push bc
+    ld a, [wThetaIdx]
+    add 20
+    ld l, a
+    ld h, HIGH(RSinTab)
+    ld e, [hl]
+    ldh a, [hRailA]
+    call MulU8
+    add hl, hl                              ; h = |a sin(theta)| in units
+    pop bc
+    ld a, [wTheta + 2]
+    xor c                                   ; (across to the right and pointing right, or both
+    rla                                     ; left: the foot is behind)
+    ld a, [wS + 1]
+    ld l, a
+    ld a, [wS + 2]
+    jr c, .footAhead
+    ld e, a
+    ld a, l
+    sub h
+    ld a, e
+    sbc 0
+    jr .footChunk
+.footAhead
+    ld e, a
+    ld a, l
+    add h
+    ld a, e
+    adc 0
+.footChunk
+    and 63
+    ld l, a
+    ld h, HIGH(wCurve3)
+    ld a, [hl]
+    ldh [hRailC], a
+    pop hl
+    or a
+    jr z, .straight
+    push hl
+    push bc
+    ldh a, [hRailA]                         ; a^2 / 2R = a^2 x |curve3| / 9629
+    ld e, a
+    call MulU8
+    ld a, h
+    cp 32
+    ld e, 255
+    jr nc, .squared
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    ld e, h                                 ; a^2 / 32
+.squared
+    ldh a, [hRailC]
+    bit 7, a
+    jr z, .curveAbs
+    cpl
+    inc a
+.curveAbs
+    push af
+    call MulU8                              ; / 256, x 0.85
+    ld a, h
+    srl a
+    srl a
+    srl a
+    cpl
+    inc a
+    add h
+    ld l, a                                 ; l = a^2 / 2R
+    pop af
+    push hl
+    ld e, 51                                ; X^2 / 2R = |curve3| / 5
+    call MulU8
+    ld a, h
+    pop hl
+    cpl
+    inc a
+    add l                                   ; (a^2 - X^2) / 2R
+    ld l, a
+    ldh a, [hRailC]
+    bit 7, a
+    ld a, l
+    jr z, .bendRight
+    cpl
+    inc a
+.bendRight
+    ldh [hRailD], a
+    pop bc
+    pop hl
+.straight
+    ldh a, [hRailD]                         ; hl = a cos(theta) - (a^2 - X^2) / 2R
+    cpl
+    inc a
+    ld e, a
+    add a
+    sbc a
+    ld d, a
+    add hl, de
+    bit 7, h
+    jr nz, .leftSide
+    ld a, h
+    or a
+    jr nz, .rightHit
+    ld a, l
+    cp RAIL_AT
+    jr c, .offRail
+.rightHit
+    ld a, l
+    sub RAIL_AT - 1                         ; how far past it, and one: back in by that
+    ld e, a
+    ld a, [wA + 1]
+    sub e
+    ld [wA + 1], a
+    xor a
+    ld [wA], a
+    ld c, 0
+    jr RailHit
+.leftSide
+    call NegHL
+    ld a, h
+    or a
+    jr nz, .leftHit
+    ld a, l
+    cp RAIL_AT
+    jr c, .offRail
+.leftHit
+    ld a, l
+    sub RAIL_AT - 1
+    ld e, a
+    ld a, [wA + 1]
+    add e
+    ld [wA + 1], a
+    xor a
+    ld [wA], a
+    ld c, $FF
+    jr RailHit
+.offRail
+    xor a
+    ld [wWall], a
+    ret
+
 ; The car is at a rail (and has been put back inside it).  c = $FF the left rail, 0 the right.
 RailHit:
     ld b, 0                                 ; (b: a hard knock, not a brush)

@@ -922,55 +922,7 @@ Drive:
     adc h
     ld [wSky + 1], a
 
-    ; --- the rail.  How far the car is from the centre line, square to the road, is its
-    ;     offset along its own across-axis times the cosine of its heading; past RAIL_AT it is
-    ;     put back at the rail and glances off (RailHit).
-    ld a, [wThetaIdx]
-    add 20                                  ; (CosTab's index: quarter steps from -32 steps)
-    ld l, a
-    ld h, 0
-    ld de, CosTab
-    add hl, de
-    ld e, [hl]
-    ld c, 0
-    ld a, [wA + 1]
-    bit 7, a
-    jr z, .side
-    cpl
-    inc a
-    ld c, $FF
-.side
-    push bc
-    call MulU8
-    pop bc
-    ld a, h
-    cp RAIL_AT
-    jr c, .offRail
-    push bc
-    ld a, [wThetaIdx]                       ; back to the rail: RAIL_AT / cos
-    ld l, a
-    ld h, 0
-    ld de, SecTab
-    add hl, de
-    ld e, [hl]
-    ld a, RAIL_AT
-    call MulU8
-    pop bc
-    ld a, h
-    add RAIL_AT - 1
-    bit 7, c
-    jr z, .put
-    cpl
-    inc a
-.put
-    ld [wA + 1], a
-    xor a
-    ld [wA], a
-    jp RailHit                              ; (src/drive.asm)
-.offRail
-    xor a
-    ld [wWall], a
-    ret
+    jp RailTest                             ; --- the rail (src/drive.asm)
 
 
 ; ---------------------------------------------------------------------------------------
@@ -2323,6 +2275,9 @@ hMenuWas:  ds 1
 hMenuDirty: ds 1
 hRand:     ds 1
 hShake:    ds 1
+hRailA:    ds 1
+hRailD:    ds 1
+hRailC:    ds 1
 hRoadLo:   ds 1
 hRoadHi:   ds 1
 hSongBank: ds 1

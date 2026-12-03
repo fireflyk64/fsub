@@ -39,6 +39,8 @@ MenuTitle:
     db "FSUB II", 0
 MenuStart:
     db "PRESS START", 0
+MenuBuild:                                  ; which build this is: the next letter with every ROM
+    db "BUILD C", 0                         ; handed over (so a stale copy can be told)
 
 Menu:
     di
@@ -97,6 +99,9 @@ Menu:
     jr nz, .pal
     ld hl, $9C00 + 2 * 32 + 6
     ld de, MenuTitle
+    call .print
+    ld hl, $9C00 + 1 * 32 + 13
+    ld de, MenuBuild
     call .print
     ld hl, $9C00 + 17 * 32 + 4
     ld de, MenuStart
