@@ -84,6 +84,24 @@ function parseScript(text) {
       if (th < want - 0.6) held.R = true;
       if (th > want + 0.6) held.L = true;
     }
+    if (on('racer')) {        // a competent player: takes boost pads, keeps off dirt and barriers, fires its boosts
+      const things = JSON.parse(fs.readFileSync(path.join(root, '../fsub2/design/data/tracks.json'))).tracks[+(process.env.TRACK || 0)].things;
+      const sU = rb(sym.wS + 1) | (rb(sym.wS + 2) << 8), chunk = sU >> 8, into = sU & 255;
+      const a = (rw(sym.wA) << 16 >> 16) / 256, th = (rw(sym.wTheta + 1) << 16 >> 16) / 256;
+      let target = 0;
+      for (let k = 2; k >= 0; k--) {
+        const code = things[(chunk + k) & 63];
+        if (k === 0 && into > 110) continue;
+        if (code === 8) target = -34; else if (code === 9) target = 34;
+        else if (code === 6) target = 30; else if (code === 7) target = -30;
+        else if (code >= 2 && code <= 5) target = (code - 2) < 2 ? 28 : -28;
+      }
+      const want = Math.max(-10, Math.min(10, -(a - target) * 0.3));
+      held.B = true;
+      if (th < want - 0.6) held.R = true;
+      if (th > want + 0.6) held.L = true;
+      held.U = (f % 30) === 0 && rb(sym.wBoost) === 0 && rb(sym.wCurve) === 0;
+    }
     if (on('weave')) { held.B = true; held[(f >> 5) & 1 ? 'L' : 'R'] = true; }       // rough: swing side to side
     if (on('wall')) { held.B = true; held[(f >> 8) & 1 ? 'L' : 'R'] = true; }        // lean on a rail
     if (on('rand')) {                                                                // random stabs
