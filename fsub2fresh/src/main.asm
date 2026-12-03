@@ -95,7 +95,7 @@ StatISR:
     push de
     or 4                                    ; colours 0 and 1 never change: load 2 and 3
     ld e, a
-    ld d, HIGH(PalData)
+    ld d, HIGH(wPalData)
     ld a, BCPSF_AUTOINC | 4
     ldh [rBCPS], a
     REPT 3
@@ -167,7 +167,7 @@ VBlankISR:
 Boot:
     xor a
     ld hl, wTrack
-    REPT 5
+    REPT 6
         ld [hl+], a
     ENDR
     ld a, 3                                 ; rivals: NORMAL
@@ -247,7 +247,12 @@ Start:                                      ; (again from here for another track
     call Copy
     ld a, BCPSF_AUTOINC
     ldh [rOCPS], a
-    ld hl, ObjPal
+    ld hl, ObjPal                           ; the liveries, or greys with COLOUR OFF
+    ld a, [wColour]
+    or a
+    jr nz, .objColour
+    ld hl, ObjPalGrey
+.objColour
     ld b, 64
 .objPal
     ld a, [hl+]
@@ -311,7 +316,19 @@ Start:                                      ; (again from here for another track
     ldh [rVBK], a
     ld a, BCPSF_AUTOINC
     ldh [rBCPS], a
+    ld de, PalData                          ; the ground's palettes: grey, or the track's tint
     ld hl, TRK + TRK_BGPAL
+    ld a, [wColour]
+    or a
+    jr z, .palGrey
+    ld de, TRK + TRK_PALDATA_C
+    ld hl, TRK + TRK_BGPAL_C
+.palGrey
+    push hl
+    ld hl, wPalData
+    ld bc, 256
+    call Copy
+    pop hl
     ld b, 64
 .bgPal
     ld a, [hl+]
@@ -2141,6 +2158,7 @@ HeroTiles:  INCBIN "build/cars.bin"
 CarTiles:   INCBIN "build/car.bin"
 .end
 ObjPal:     INCBIN "build/objpal.bin"
+ObjPalGrey: INCBIN "build/objpal_grey.bin"
 
 FOR T, 4
 SECTION "track {d:T}", ROMX[$4000], BANK[BANK_TRK + T]
@@ -2208,6 +2226,9 @@ wCurve3:   ds 64                            ; the track's tables, copied from it
 wPaceTab:  ds 64                            ; three times the bend level, the field's pace,
 wThings:   ds 64                            ; what lies on the road, all by chunk
 wWind:     ds 64                            ; the crosswind (1/16 px a frame, signed)
+
+SECTION "palettes live", WRAMX, ALIGN[8]
+wPalData:  ds 256                           ; the ground's palettes, as the interrupt loads them
 
 SECTION "car tables", WRAMX, ALIGN[8]
 wTurnTab:  ds 64                            ; the car's turning by speed in quarters
@@ -2334,4 +2355,5 @@ wCar:      ds 1                             ; five lines, in its order
 wLevel:    ds 1                             ; rivals: NONE, ROOKIE, EASY, NORMAL, HARD, EXPERT
 wMode:     ds 1                             ; MODE_*
 wEngine:   ds 1                             ; 1 = no engine note
+wColour:   ds 1                             ; 1 = colour (0: all grey)
 wMenuRow:  ds 1

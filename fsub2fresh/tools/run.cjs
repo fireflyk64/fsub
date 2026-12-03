@@ -62,7 +62,7 @@ function parseScript(text) {
   for (let i = 0; i < 8; i++) frame1();
   { const w = m._emulator_get_wram_ptr(e), at = sym.wTrack - 0xC000;
     const set = (i, name, dflt) => { m.HEAPU8[w + at + i] = +(process.env[name] || dflt); };
-    set(0, 'TRACK', 0); set(1, 'CAR', 0); set(2, 'LEVEL', 3); set(3, 'MODE', 0); set(4, 'ENGINE', 0); }
+    set(0, 'TRACK', 0); set(1, 'CAR', 0); set(2, 'LEVEL', 3); set(3, 'MODE', 0); set(4, 'ENGINE', 0); set(5, 'COLOUR', 0); }
   m._set_joyp_start(e, 1); frame1(); frame1(); frame1();
   m._set_joyp_start(e, 0);
   for (let f = 0; f < frames; f++) {

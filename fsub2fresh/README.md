@@ -45,7 +45,11 @@ tick each when it is in and measured.
 - [ ] The tunnel short cut (NEO CITY); rivals taking jumps; scenery by chunk (water, fields,
       the underpass: the ground is city everywhere so far)
 - [ ] Signs and scenery announcements (left out for now at the owner's word)
-- [ ] Menu: track, car, rivals (NONE..EXPERT), mode (RACE, PRACTICE, LINK, LEARN), engine note
+- [x] Menu: track, car, rivals (NONE..EXPERT, their pace; five laps against HARD and
+      EXPERT), mode (RACE, PRACTICE, LEARN; LINK when link play exists), engine note, and
+      COLOUR: OFF (the default) is all grey, as fsub and fsub2 were; ON tints each track's city
+      and sky and gives the rivals liveries, the patches and the energy cells their colours.
+      In a race Select toggles the engine note, Select+Start is the menu
 - [ ] Course map with the cars on it
 - [ ] Link cable play for two; the web page (ghost laps, records, lobby, `?build=`)
 

@@ -253,7 +253,19 @@ def flag_tables(tables):
     return rows(FAR_LINES, 32), rows(NEAR_LINES, 64)
 
 
-TRK_SIZE = 9984 + 64
+TRK_SIZE = 9984 + 64 + 64 + 256
+TINTS = {"future": (0.72, 0.85, 1.0), "ocean": (0.5, 0.9, 1.0), "plains": (1.0, 0.86, 0.45),
+         "oldtown": (1.0, 0.72, 0.55)}
+
+
+def tinted(pal, tint):
+    """Palette bytes with every colour scaled by the tint (greys take its hue)."""
+    out = bytearray()
+    for i in range(0, len(pal), 2):
+        c = pal[i] | (pal[i + 1] << 8)
+        ch = [min(31, int(round(((c >> s) & 31) * t))) for s, t in zip((0, 5, 10), tint)]
+        out += rgb(*ch)
+    return out
 HUD_ORDER = ("BLANK 1 2 3 4 5 6 7 8 P L SLASH O U T A FULL HALF EMPTY BARL BAR0 BAR1 BAR2 BAR3 "
              "BAR4 BARR").split()
 HUD_IDS = {}
@@ -410,6 +422,14 @@ def build():
         blob += bytes(track["pace_per_chunk"]) + bytes(thing_table(track))
         blob += bytes(v & 255 for v in track["wind_per_chunk"])
         blob = blob.ljust(256, b"\0") + track_pictures(track) + bytes(bgpal)
+        # COLOUR ON (the menu): the city's shades and the sky's take the track's tint; the road
+        # itself stays grey
+        tint = TINTS[track["skyline"]]
+        blob += bytes(bgpal[:16]) + tinted(bgpal[16:40], tint) + bytes(bgpal[40:])
+        pd = bytearray(paldata)
+        for i in range(0, 256, 8):
+            pd[i + 4:i + 8] = tinted(pd[i + 4:i + 8], tint)
+        blob += bytes(pd)
         assert len(blob) == TRK_SIZE, len(blob)
         put(f"track{t}.bin", blob)
     # sprite palettes: 0 the player's car; 1..7 the rivals' liveries (body, shade, outline)
@@ -419,6 +439,12 @@ def build():
         objpal += grey(31) + rgb(*body) + rgb(*shade) + grey(0)
     objpal += grey(31) + rgb(14, 9, 4) + rgb(31, 30, 18) + grey(0)   # 7: patches (dirt, light, black)
     put("objpal.bin", objpal)
+    # ... and with COLOUR OFF: the liveries as greys
+    og = grey(31, 31, 10, 0)
+    for body, shade in ((27, 12), (22, 8), (30, 15), (18, 6), (25, 10), (20, 9)):
+        og += grey(31, body, shade, 0)
+    og += grey(31, 12, 28, 0)
+    put("objpal_grey.bin", og)
     rival_tables(put)
 
     # --- finalize tables
@@ -482,7 +508,8 @@ def build():
                      ("ROT_PAGE", ROT_PAGE), ("RIV_NEAR_Z", RIV_NEAR_Z),
                      ("TRK_TABLES", 0), ("TRK_SKY_MAP", 256), ("TRK_SKY_ATTR", 512),
                      ("TRK_GROUND_MAP", 768), ("TRK_GROUND_ATTR", 1280), ("TRK_TILES0", 1792),
-                     ("TRK_TILES1", 5888), ("TRK_BGPAL", 9984), ("TRK_SIZE", TRK_SIZE)):
+                     ("TRK_TILES1", 5888), ("TRK_BGPAL", 9984), ("TRK_BGPAL_C", 10048),
+                     ("TRK_PALDATA_C", 10112), ("TRK_SIZE", TRK_SIZE)):
             f.write(f"DEF {k} EQU {v}\n")
         for name, i in HUD_IDS.items():
             f.write(f"DEF HUDT_{name} EQU {i}\n")

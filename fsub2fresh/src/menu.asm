@@ -1,7 +1,7 @@
 ; ---------------------------------------------------------------------------------------
 ; The menu: track, car, rivals, mode, engine note.  Up and Down pick a line, Left and Right
 ; change it, Start races.  Drawn on the sky's map ($9C00) with the screen's interrupts off.
-DEF MENU_ROWS   EQU 5
+DEF MENU_ROWS   EQU 6
 DEF MENU_FONT   EQU 128                     ; the letters' first tile
 DEF MODE_RACE     EQU 0
 DEF MODE_PRACTICE EQU 1                     ; no damage, never out
@@ -18,11 +18,11 @@ MenuFont:
     INCBIN "build/menu_font.bin"
 .end
 MenuLabels:
-    db "TRACK   ", "CAR     ", "RIVALS  ", "MODE    ", "ENGINE  "
+    db "TRACK   ", "CAR     ", "RIVALS  ", "MODE    ", "ENGINE  ", "COLOUR  "
 MenuCounts:
-    db 4, 4, 6, 3, 2
+    db 4, 4, 6, 3, 2, 2
 MenuValues:
-    dw .tracks, .cars, .levels, .modes, .engine
+    dw .tracks, .cars, .levels, .modes, .engine, .colour
 .tracks
     db "NEO CITY ", "BLUE DEEP", "GOLD WIND", "OLD PORT "
 .cars
@@ -33,6 +33,8 @@ MenuValues:
     db "RACE     ", "PRACTICE ", "LEARN    "
 .engine
     db "ON       ", "OFF      "
+.colour
+    db "OFF      ", "ON       "
 MenuTitle:
     db "FSUB II", 0
 MenuStart:
@@ -96,7 +98,7 @@ Menu:
     ld hl, $9C00 + 2 * 32 + 6
     ld de, MenuTitle
     call .print
-    ld hl, $9C00 + 16 * 32 + 4
+    ld hl, $9C00 + 17 * 32 + 4
     ld de, MenuStart
     call .print
     xor a
@@ -220,7 +222,7 @@ Menu:
     REPT 6
         add hl, hl
     ENDR                                    ; two map rows a line
-    ld de, $9C00 + 5 * 32 + 1
+    ld de, $9C00 + 4 * 32 + 1
     add hl, de
     ld a, [wMenuRow]
     cp c

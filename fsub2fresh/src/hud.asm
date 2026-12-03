@@ -87,6 +87,10 @@ UpdateHud:
     rrca
     and 15
     ld c, a
+    ld a, [wColour]                         ; (COLOUR OFF: the cells stay grey)
+    or a
+    ld a, c
+    jr z, .cells
     ld hl, GaugeColours                     ; green, amber under five halves, red under three
     cp 5
     jr nc, .colour
@@ -101,6 +105,7 @@ UpdateHud:
         ld a, [hl+]
         ldh [rBCPD], a
     ENDR
+.cells
     ld hl, HUD_ENERGY
     ld b, 4
 .cell
