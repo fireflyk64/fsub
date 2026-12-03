@@ -31,7 +31,7 @@ DEF BARRIER_TILE EQU 36                     ; 14 tiles: 32, 24, 16, 8, 4 px wide
 DEF BOOM_TILE   EQU 50                      ; the wreck: three frames of four tiles, then four empty
 DEF BOOM_FRAMES EQU 8                       ; frames of the game each is shown
 DEF BARRIER_W   EQU 12                      ; the car hits one within this far across
-DEF BARRIER_COST EQU 12
+DEF BARRIER_COST EQU 8
 DEF BOOST_TIME  EQU 80                      ; frames a boost lasts
 DEF DASH_TIME   EQU 45                      ; ... and one from a boost pad
 DEF PATCH_TILE  EQU 10                      ; per kind six tiles: the 8, 12 and 16 line pieces
@@ -271,8 +271,12 @@ UpdateObjects:
     ld [wBoost], a
     ld a, SFX_BOOST
     jp Sfx
-.heal                                       ; energy back, a point a frame
+.heal                                       ; energy back, two points a frame
     ld hl, wHealth
+    ld a, [hl]
+    cp HEALTH_MAX
+    ret nc
+    inc [hl]
     ld a, [hl]
     cp HEALTH_MAX
     ret nc

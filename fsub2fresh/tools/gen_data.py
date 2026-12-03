@@ -344,10 +344,32 @@ def thing_table(track):
     after the line (gen_tracks.py RECHARGE).  (Not yet: 1, the tunnel's mouth.)"""
     kinds = {2: 5, 3: 5 | 8, 4: 5 | 16, 5: 5 | 24, 6: 1, 7: 1 | 128, 8: 4, 9: 4 | 128,
              10: 2, 11: 2 | 128, 12: 3, 13: 3 | 128}
+    # The owner found the race too hard on energy (2026-12-03: "fewer signs and a jump pad"):
+    # every other barrier of the design is left out, and each track has two jump pads: the
+    # design's (if it has one) and one more, where a left-out barrier stood if the road runs
+    # straight from there (a flight is two chunks with no steering), or else on the first
+    # clear straight well away from the other.
+    bends = chunk_levels(track)
+    things = {int(k): v for k, v in track["things"].items()}
+    straight = lambda k: all(bends[(k + i) % 64] == 0 for i in range(0, 3))
+    barriers = sorted(k for k, v in things.items() if 2 <= v <= 5)
+    dropped = barriers[1::2]
+    for k in dropped:
+        del things[k]
+    jumps = [k for k, v in things.items() if v in (12, 13)]
+    far = lambda k: all(min((k - j) % 64, (j - k) % 64) >= 12 for j in jumps)
+    spots = [k for k in dropped if straight(k) and far(k)]
+    spots += [k for k in range(6, 62) if straight(k) and far(k)
+              and all((k + i) % 64 not in things for i in (-1, 0, 1, 2))]
+    while len(jumps) < 2 and spots:
+        k = spots.pop(0)
+        if far(k):
+            things[k] = 12 + len(jumps) % 2
+            jumps.append(k)
     out = [0] * 64
     out[1] = out[2] = 2
-    for chunk, code in track["things"].items():
-        out[int(chunk)] = kinds.get(code, 0)
+    for chunk, code in things.items():
+        out[chunk] = kinds.get(code, 0)
     return out
 
 

@@ -30,7 +30,7 @@ DEF WALL_DRAG        EQU 15
 DEF WALL_SLOW_ABOVE  EQU 930
 DEF WALL_NO_CONTROL  EQU 5
 DEF WALL_HARD        EQU 4
-DEF WALL_HURT_EVERY  EQU 9
+DEF WALL_HURT_EVERY  EQU 30
 DEF AIR_TOP          EQU 2092
 DEF BOOST_MAX        EQU $0B
 DEF BRAKE_FLOOR      EQU 2
@@ -497,6 +497,22 @@ Handle:
     ld a, [hl]
     or a
     ret z
+    ld e, a                                 ; (it never blows the car onto the rail: within a
+    ld a, [wA + 1]                          ; few units of the one it blows toward, none; or it
+    ld d, a                                 ; would pin the car there, hurting as it went)
+    xor e
+    bit 7, a
+    jr nz, .blows
+    ld a, d
+    bit 7, a
+    jr z, .nearRail
+    cpl
+    inc a
+.nearRail
+    cp RAIL_AT - 5
+    ret nc
+.blows
+    ld a, e
     ld l, a
     add a
     sbc a

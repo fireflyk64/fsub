@@ -42,7 +42,7 @@ DEF SHOVE        EQU $0300                  ; a bump slides the player this much
 DEF LANE_GAP     EQU 22
 DEF LANE_MAX     EQU 33
 DEF KNOCK_COST   EQU 3                      ; energy a bump costs
-DEF RAIL_COST    EQU 5                      ; ... and the rail
+DEF RAIL_COST    EQU 3                      ; ... and the rail
 DEF LATE_LY      EQU 85                     ; PlaceRivals starting on this line or later is late
 
 ; a * e -> hl, unsigned (quarter squares).  Destroys a, bc, d.
