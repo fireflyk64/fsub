@@ -353,7 +353,8 @@ def thing_table(track):
     things = {int(k): v for k, v in track["things"].items()}
     straight = lambda k: all(bends[(k + i) % 64] == 0 for i in range(0, 3))
     barriers = sorted(k for k, v in things.items() if 2 <= v <= 5)
-    dropped = barriers[1::2]
+    # (OLD PORT keeps all of its barriers, at the owner's word: "since it's old and all")
+    dropped = [] if track["name"] == "OLD PORT" else barriers[1::2]
     for k in dropped:
         del things[k]
     jumps = [k for k, v in things.items() if v in (12, 13)]
