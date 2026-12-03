@@ -38,7 +38,7 @@ build fsub2 $MAIN FARON=1 PHYS=60    # (last: the tree is left built as the page
 echo "== update $DEST"
 git -C "$PAGES" pull --rebase -q
 mkdir -p "$DEST"
-rm -f "$DEST"/fsub2*.gbc "$DEST"/fsub2*.sym
+find "$DEST" -maxdepth 1 \( -name 'fsub2*.gbc' -o -name 'fsub2*.sym' \) ! -name 'fsub2-fresh.*' -delete   # (fsub2fresh publishes its own)
 cp "$HERE"/web/* "$DEST"/
 cp "$OUT"/* "$DEST"/
 
