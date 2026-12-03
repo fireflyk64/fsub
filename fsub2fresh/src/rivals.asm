@@ -221,9 +221,9 @@ MoveRivals:
     ld a, [wS + 2]
     adc b
     and 63
-    add LOW(PaceTab)
+    add LOW(wPaceTab)
     ld e, a
-    adc HIGH(PaceTab)
+    adc HIGH(wPaceTab)
     sub e
     ld d, a
     ld a, [de]
@@ -482,9 +482,9 @@ PlaceRivals:
     ldh [hZ + 1], a
     ld [wSegZ + 1], a
     ld a, [wS + 2]
-    add LOW(Curve3)
+    add LOW(wCurve3)
     ld l, a
-    adc HIGH(Curve3)
+    adc HIGH(wCurve3)
     sub l
     ld h, a
     ld a, [hl]
@@ -1037,9 +1037,9 @@ MoreRoad:
     ld a, [wS + 2]
     add [hl]
     and 63
-    add LOW(Curve3)
+    add LOW(wCurve3)
     ld e, a
-    adc HIGH(Curve3)
+    adc HIGH(wCurve3)
     sub e
     ld d, a
     ld a, [de]

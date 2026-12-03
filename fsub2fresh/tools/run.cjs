@@ -57,6 +57,12 @@ function parseScript(text) {
   const video = process.env.VIDEO ? fs.openSync(process.env.VIDEO, 'w') : 0;   // raw RGBA, every frame
   const states = [];
   let rng = 12345, mood = 0;
+  const frame1 = () => { for (;;) { const ev = m._emulator_run_until_f64(e, m._emulator_get_ticks_f64(e) + 70224 * 4); if (ev & 1) break; } };
+  for (let t = 0; t < +(process.env.TRACK || 0); t++) {         // TRACK=n: Select n times first
+    for (let i = 0; i < 6; i++) frame1();
+    m._set_joyp_select(e, 1); frame1(); frame1();
+    m._set_joyp_select(e, 0);
+  }
   for (let f = 0; f < frames; f++) {
     const held = {};
     for (const k of Object.keys(setters)) held[k] = script.some((s) => s.key === k && f >= s.from && f <= s.to);

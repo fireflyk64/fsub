@@ -93,9 +93,9 @@ UpdateObjects:
     add b
     and 63
     ld c, a
-    add LOW(Things)
+    add LOW(wThings)
     ld e, a
-    adc HIGH(Things)
+    adc HIGH(wThings)
     sub e
     ld d, a
     ld a, [de]

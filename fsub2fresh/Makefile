@@ -24,8 +24,10 @@ build/options: FORCE
 	@echo "PIC_MAX=$(PIC_MAX)" | cmp -s - $@ || echo "PIC_MAX=$(PIC_MAX)" > $@
 FORCE:
 
-build/road0.bin: tools/gen_road.py tools/roadgen.py tools/common.py build/options
-	$(PY) tools/gen_road.py 0
+ROADS = build/road0.bin build/road1.bin build/road2.bin build/road3.bin
+build/road%.bin: tools/gen_road.py tools/roadgen.py tools/common.py build/options
+	$(PY) tools/gen_road.py $*
+.PRECIOUS: build/road%.bin
 
 build/data.inc: tools/gen_data.py tools/road.py tools/common.py
 	$(PY) tools/gen_data.py
@@ -33,7 +35,7 @@ build/data.inc: tools/gen_data.py tools/road.py tools/common.py
 SONGS = race ocean wind port
 OBJS = build/main.o build/hUGEDriver.o $(SONGS:%=build/%.o)
 
-build/main.o: src/main.asm src/rivals.asm src/sound.asm src/objects.asm build/data.inc build/road0.bin
+build/main.o: src/main.asm src/rivals.asm src/sound.asm src/objects.asm build/data.inc $(ROADS)
 	$(RGBASM) -I . -I include -o $@ src/main.asm
 
 build/hUGEDriver.o: src/hUGEDriver.asm
@@ -50,6 +52,6 @@ build/fsub2.gb: $(OBJS)
 	$(RGBLINK) -o build/fsub2.gb -n build/fsub2.sym -m build/fsub2.map $(OBJS)
 	$(RGBFIX) -v -C -m MBC5 -p 0xFF -t FSUB2 build/fsub2.gb
 
-road: build/road0.bin
+road: $(ROADS)
 
 .PHONY: all road FORCE

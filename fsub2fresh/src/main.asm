@@ -21,17 +21,24 @@
 
 INCLUDE "hardware.inc"
 INCLUDE "build/data.inc"
-INCLUDE "build/road0.inc"
+FOR T, 4
+    INCLUDE "build/road{d:T}.inc"
+ENDR
 
 DEF BANK_TAB    EQU 1
 DEF BANK_GFX    EQU 2
-DEF BANK_DIR    EQU 3
 DEF BANK_FWD    EQU 4
 DEF BANK_PALN   EQU 5
 DEF BANK_SONG   EQU 6                       ; four songs, a bank each
 DEF BANK_PALF   EQU 10
 DEF BANK_FIN    EQU 11                      ; Finalize's lines and tables
-DEF BANK_ROAD   EQU 12
+DEF BANK_TRK    EQU 12                      ; a bank per track: road directory, tables, pictures
+DEF BANK_ROAD   EQU 16                      ; the tracks' road pictures, one after another
+DEF ROADBASE0   EQU BANK_ROAD
+DEF ROADBASE1   EQU ROADBASE0 + ROAD0_BANKS
+DEF ROADBASE2   EQU ROADBASE1 + ROAD1_BANKS
+DEF ROADBASE3   EQU ROADBASE2 + ROAD2_BANKS
+DEF TRK         EQU $5000                   ; a track's blob in its bank, after the directory
 
 DEF LCDC_SKY    EQU LCDCF_ON | LCDCF_WIN9C00 | LCDCF_WINON | LCDCF_OBJ16 | LCDCF_OBJON | LCDCF_BGON | LCDCF_BG9C00
 DEF LCDC_GROUND EQU LCDCF_ON | LCDCF_WIN9C00 | LCDCF_WINON | LCDCF_OBJ16 | LCDCF_OBJON | LCDCF_BGON
@@ -122,7 +129,7 @@ StatISR:
 
 SECTION "header", ROM0[$100]
     nop
-    jp Start
+    jp Boot
     ds $150 - @, 0
 
 ; ---------------------------------------------------------------------------------------
@@ -157,7 +164,10 @@ VBlankISR:
     pop af
     reti
 
-Start:
+Boot:
+    xor a
+    ld [wTrack], a
+Start:                                      ; (again from here for another track: wTrack is kept)
     di
     ld sp, wStackTop
 .waitVBlank
@@ -195,6 +205,8 @@ Start:
     ld [hl+], a
     dec b
     jr nz, .clearHram
+    ld a, $FF                               ; (a button still down from before is not a new press)
+    ldh [hKeys], a
 
 
     ; --- video memory
@@ -206,55 +218,83 @@ Start:
     call Copy
     xor a
     ldh [rVBK], a
-    ld de, BgTiles0
-    ld hl, $8800
-    ld bc, $1000
-    call Copy
     ld de, CarTiles
     ld hl, $8000
     ld bc, CarTiles.end - CarTiles
     call Copy
-    ld de, GroundMap
-    ld hl, $9800
-    ld bc, GroundMap.end - GroundMap
-    call Copy
-    ld de, SkyMap
-    ld hl, $9C00
-    ld bc, SkyMap.end - SkyMap
-    call Copy
-    ld a, 1
-    ldh [rVBK], a
-    ld de, BgTiles1
-    ld hl, $8800
-    ld bc, $1000
-    call Copy
-    ld de, GroundAttr
-    ld hl, $9800
-    ld bc, GroundAttr.end - GroundAttr
-    call Copy
-    ld de, SkyAttr
-    ld hl, $9C00
-    ld bc, SkyAttr.end - SkyAttr
-    call Copy
-    xor a
-    ldh [rVBK], a
-
     ld a, BCPSF_AUTOINC
-    ldh [rBCPS], a
     ldh [rOCPS], a
-    ld hl, BgPal
-    ld b, 64
-.bgPal
-    ld a, [hl+]
-    ldh [rBCPD], a
-    dec b
-    jr nz, .bgPal
+    ld hl, ObjPal
     ld b, 64
 .objPal
     ld a, [hl+]
     ldh [rOCPD], a
     dec b
     jr nz, .objPal
+
+    ; --- the track: its bank, where its road pictures start, its tables and pictures
+    ld a, [wTrack]
+    and 3
+    ld [wTrack], a
+    ld c, a
+    add BANK_TRK
+    ldh [hTrkBank], a
+    ld a, c
+    add a
+    add c
+    ld c, a
+    ld b, 0
+    ld hl, TrackTab
+    add hl, bc
+    ld a, [hl+]
+    ldh [hRoadLo], a
+    ld a, [hl+]
+    ldh [hRoadHi], a
+    ld a, [hl]
+    ldh [hSongBank], a
+    ldh a, [hTrkBank]
+    BANK_A
+    ld de, TRK + TRK_TABLES
+    ld hl, wCurve3
+    ld bc, 192
+    call Copy
+    ld de, TRK + TRK_TILES0
+    ld hl, $8800
+    ld bc, $1000
+    call Copy
+    ld de, TRK + TRK_GROUND_MAP
+    ld hl, $9800
+    ld bc, 14 * 32
+    call Copy
+    ld de, TRK + TRK_SKY_MAP
+    ld hl, $9C00
+    ld bc, 8 * 32
+    call Copy
+    ld a, 1
+    ldh [rVBK], a
+    ld de, TRK + TRK_TILES1
+    ld hl, $8800
+    ld bc, $1000
+    call Copy
+    ld de, TRK + TRK_GROUND_ATTR
+    ld hl, $9800
+    ld bc, 14 * 32
+    call Copy
+    ld de, TRK + TRK_SKY_ATTR
+    ld hl, $9C00
+    ld bc, 8 * 32
+    call Copy
+    xor a
+    ldh [rVBK], a
+    ld a, BCPSF_AUTOINC
+    ldh [rBCPS], a
+    ld hl, TRK + TRK_BGPAL
+    ld b, 64
+.bgPal
+    ld a, [hl+]
+    ldh [rBCPD], a
+    dec b
+    jr nz, .bgPal
 
     ; --- sprites: the car is two 8x16 objects
     ld hl, _OAMRAM
@@ -313,9 +353,17 @@ Start:
     ldh [rAUDTERM], a
     ld a, $77
     ldh [rAUDVOL], a
-    ld a, BANK_SONG
+    ld a, [wTrack]
+    add a
+    ld c, a
+    ld b, 0
+    ld hl, SongTab
+    add hl, bc
+    ld a, [hl+]
+    ld h, [hl]
+    ld l, a
+    ldh a, [hSongBank]
     BANK_A
-    ld hl, race_song
     call hUGE_init
 
     ld a, BANK_TAB                          ; the bank the main loop expects between frames
@@ -359,6 +407,13 @@ MainLoop:
     ldh [hBackHi], a
 
     call ReadKeys
+    ldh a, [hNewKeys]                       ; Select: the next track (until there is a menu)
+    bit 2, a
+    jr z, .sameTrack
+    ld hl, wTrack
+    inc [hl]
+    jp Start
+.sameTrack
     call Drive
     call MoveRivals
     call UpdateObjects
@@ -368,7 +423,7 @@ MainLoop:
     call BuildPal
     call DriveSound
 
-    ld a, BANK_SONG
+    ldh a, [hSongBank]
     BANK_A
     call hUGE_dosound
     ld a, BANK_TAB
@@ -771,7 +826,7 @@ Drive:
     ld a, h                                 ; chunk = s >> 8
     ld e, a
     ld d, 0
-    ld hl, Curve3
+    ld hl, wCurve3
     add hl, de
     ld a, [hl]
     ld [wCurve], a
@@ -1025,7 +1080,7 @@ RenderRoad:
     ld a, [wS + 2]
     ld c, a
     ld b, 0
-    ld hl, Curve3
+    ld hl, wCurve3
     add hl, bc
     ld a, [hl]
     ldh [hTmp], a
@@ -1215,7 +1270,7 @@ RenderRoad:
     ENDR
 
     ; --- find the picture: directory entry for s / 8, then the cell's pointer in its block
-    ld a, BANK_DIR
+    ldh a, [hTrkBank]
     BANK_A
     ld a, [wS + 1]
     ld l, a
@@ -1231,13 +1286,16 @@ RenderRoad:
     set 6, h                                ; $4000 + (s / 16) * 4
     ld a, [hl+]
     ld b, a
-    inc hl                                  ; (bank high byte: not needed below 256 banks)
+    inc hl                                  ; (a track has under 256 banks of them)
     ld a, [hl+]
     ld h, [hl]
     ld l, a
-    ld a, b
-    add BANK_ROAD
-    BANK_A
+    ldh a, [hRoadLo]
+    add b
+    ld [rROMB0], a
+    ldh a, [hRoadHi]                        ; the ROM has more than 256 banks: the ninth bit
+    adc 0
+    ld [rROMB1], a
     ldh a, [hCell]
     add a
     add l
@@ -1257,6 +1315,8 @@ RenderRoad:
     inc e
     dec b
     jr nz, .copy
+    xor a                                   ; every other bank is below 256
+    ld [rROMB1], a
 
     ; --- walk both chains, with the tables for this frame's forward move and turn
     ld a, BANK_FWD
@@ -2171,13 +2231,10 @@ SECTION "rival sin", ROMX, BANK[BANK_TAB], ALIGN[8]
 RSinTab:  INCBIN "build/rsin.bin"
 
 SECTION "small tables", ROMX, BANK[BANK_TAB]
-PaceTab:  INCBIN "build/pace.bin"
-Things:   INCBIN "build/things.bin"
 SecTab:   INCBIN "build/sec.bin"
 TanTab:   INCBIN "build/tan.bin"
 AccelTab: INCBIN "build/accel.bin"
 BrakeTab: INCBIN "build/brake.bin"
-Curve3:   INCBIN "build/curve3.bin"
 CosTab:   INCBIN "build/cos.bin"
 SinATab:  INCBIN "build/sina.bin"
 
@@ -2193,29 +2250,32 @@ FwdTables:
     INCBIN "build/fwd.bin"
 
 SECTION "graphics", ROMX, BANK[BANK_GFX]
-BgTiles0:   INCBIN "build/bg_tiles0.bin"
-BgTiles1:   INCBIN "build/bg_tiles1.bin"
 CarTiles:   INCBIN "build/car.bin"
 .end
-GroundMap:  INCBIN "build/ground_map.bin"
-.end
-GroundAttr: INCBIN "build/ground_attr.bin"
-.end
-SkyMap:     INCBIN "build/sky_map.bin"
-.end
-SkyAttr:    INCBIN "build/sky_attr.bin"
-.end
-BgPal:      INCBIN "build/bgpal.bin"
 ObjPal:     INCBIN "build/objpal.bin"
 
-SECTION "road directory", ROMX[$4000], BANK[BANK_DIR]
-RoadDir:
-    INCBIN "build/road0_dir.bin"
-
-FOR N, ROAD0_BANKS
-SECTION "road {d:N}", ROMX[$4000], BANK[BANK_ROAD + N]
-    INCBIN "build/road0.bin", N * $4000, $4000
+FOR T, 4
+SECTION "track {d:T}", ROMX[$4000], BANK[BANK_TRK + T]
+    INCBIN "build/road{d:T}_dir.bin"
+    INCBIN "build/track{d:T}.bin"
+FOR N, ROAD{d:T}_BANKS
+SECTION "road {d:T} {d:N}", ROMX[$4000], BANK[ROADBASE{d:T} + N]
+    INCBIN "build/road{d:T}.bin", N * $4000, $4000
 ENDR
+ENDR
+
+SECTION "track table", ROM0
+TrackTab:                                   ; first bank of its road pictures, its song's bank
+    dw ROADBASE0
+    db BANK(race_song)
+    dw ROADBASE1
+    db BANK(ocean_song)
+    dw ROADBASE2
+    db BANK(wind_song)
+    dw ROADBASE3
+    db BANK(port_song)
+SongTab:
+    dw race_song, ocean_song, wind_song, port_song
 
 ; ---------------------------------------------------------------------------------------
 SECTION "line buffers", WRAM0[$C000]
@@ -2255,6 +2315,11 @@ wVZ:       ds 2                             ; ... and rising how fast
 wLateCount: ds 2                            ; frames the rivals were left as they were (a meter)
 wOamUsed:  ds 1
 
+SECTION "track tables", WRAM0, ALIGN[8]
+wCurve3:   ds 64                            ; the track's tables, copied from its bank:
+wPaceTab:  ds 64                            ; three times the bend level, the field's pace,
+wThings:   ds 64                            ; what lies on the road, all by chunk
+
 SECTION "objects", WRAM0, ALIGN[8]
 wObjs:     ds O_SIZE * OBJ_SLOTS
 
@@ -2288,6 +2353,10 @@ hVBlank:   ds 1
 hSkyX:     ds 1
 hSkyNext:  ds 1
 hKeys:     ds 1
+hTrkBank:  ds 1
+hRoadLo:   ds 1
+hRoadHi:   ds 1
+hSongBank: ds 1
 hNewKeys:  ds 1
 hFrame:    ds 1
 hLoad:     ds 1
@@ -2337,3 +2406,6 @@ hSk:       ds 1
 hSc:       ds 1
 hPhi:      ds 2
 hZ:        ds 2
+
+SECTION "kept", WRAMX[$D000]
+wTrack:    ds 1                             ; not cleared when a race is set up

@@ -9,6 +9,33 @@ barriers, the tunnel, link play.
 The rest of fsub2 is being layered onto this road one part at a time, the frame's load
 measured after each (`tools/profmax.cjs`, `tools/run.cjs`): see "The frame's budget" below.
 
+## What must come over from fsub and fsub2
+
+The owner's instruction (2026-12-02): this game is to have the important features of fsub (and
+of fsub2, which was built from it).  The list, in the order the owner gave for layering them in;
+tick each when it is in and measured.
+
+- [x] Road at 60 Hz, the car sprite, simple driving
+- [x] Music (hUGEDriver, the track's song)
+- [x] Seven rivals: pace by chunk and skill, catch-up, bumps, stun, liveries
+- [x] The car's sounds: engine note, brake scrub, rail rattle, crunch
+- [x] Patches: dirt, jump pad (air, shadow), recharge
+- [x] The four tracks: NEO CITY, BLUE DEEP, GOLD WIND, OLD PORT (road, pace, things, skyline, song);
+      Select goes to the next track until there is a menu.  The ROM is 8 MB (MBC5's limit)
+- [ ] The four cars: ARROW, HORNET, BISON, COMET (top speed, acceleration, turn, grip, armour)
+- [ ] The owner's handling: momentum follows facing at a grip rate, the rail costs speed by the
+      angle of the hit, braking through a bend charges a boost
+- [ ] Status bar: speed, energy gauge, lap, place, time; low-energy alarm
+- [ ] The race: 3-second countdown on the grid, 3 laps, the place needed each lap (rank-out),
+      wreck at no energy, the finish (places painted, the car coasts), Start goes again
+- [ ] Boost: one a lap (Up), boost pads
+- [ ] Barriers; the tunnel short cut (NEO CITY); rivals taking jumps; the pounce; crosswind
+- [ ] Signs and scenery announcements (left out for now at the owner's word)
+- [ ] Menu: track, car, rivals (NONE..EXPERT), mode (RACE, PRACTICE, LINK, LEARN), engine note
+- [ ] Course map with the cars on it
+- [ ] Colour: each track's ground and sky palettes (this build is grey so far)
+- [ ] Link cable play for two; the web page (ghost laps, records, lobby, `?build=`)
+
 ## Build and run
 
     make                 # build/fsub2.gb  (needs rgbds 1.0, python3 with numpy + Pillow)
