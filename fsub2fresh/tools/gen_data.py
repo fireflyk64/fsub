@@ -305,20 +305,26 @@ def patch_tiles():
     for y in [y for y in range(16) if (c[y] == 0).any()]:
         m[y] = np.where(c[y] == 0, 3, 0)
     full = np.concatenate([m, m[:, ::-1]], axis=1)    # 32 x 16
-    for w in (32, 24, 16, 8, 4):
-        h = w // 2
-        small = full[(np.arange(h) * 16) // h][:, (np.arange(w) * 32) // w]
-        if w == 4:                                    # (too small for stripes: a block)
-            small = np.full((2, 4), 3)
-        canvas = np.zeros((16, 16), dtype=int)
-        if w >= 16:                                   # left half, against the canvas's right
-            canvas[16 - h:, 16 - w // 2:] = small[:, :w // 2]
-            cols = (0, 1) if w > 16 else (1,)
-        else:
-            canvas[16 - h:, :w] = small
-            cols = (0,)
-        for tx in cols:
-            out += tile_bytes(canvas, tx, 0) + tile_bytes(canvas, tx, 1)
+
+    def five_sizes(full):
+        out = bytearray()
+        for w in (32, 24, 16, 8, 4):
+            h = w // 2
+            small = full[(np.arange(h) * 16) // h][:, (np.arange(w) * 32) // w]
+            if w == 4:                                # (too small for stripes: a block)
+                small = np.full((2, 4), 3)
+            canvas = np.zeros((16, 16), dtype=int)
+            if w >= 16:                               # left half, against the canvas's right
+                canvas[16 - h:, 16 - w // 2:] = small[:, :w // 2]
+                cols = (0, 1) if w > 16 else (1,)
+            else:
+                canvas[16 - h:, :w] = small
+                cols = (0,)
+            for tx in cols:
+                out += tile_bytes(canvas, tx, 0) + tile_bytes(canvas, tx, 1)
+        return out
+
+    out += five_sizes(full)
     # the wreck: three frames of a burst, 16 x 16 (two sprites each), then nothing
     yy, xx = np.mgrid[0:16, 0:16]
     r = np.hypot(xx - 7.5, yy - 7.5)
@@ -335,6 +341,20 @@ def patch_tiles():
         for x in xs:
             mk[y, x] = 1
     out += tile_bytes(mk, 0, 0) + tile_bytes(mk, 0, 1)
+    # the jump pad: a ramp standing up off the road (a black wedge, a light lip, two light
+    # chevrons pointing up it), at the barrier's five sizes
+    ramp = np.zeros((16, 32), dtype=int)
+    for y in range(3, 16):
+        inset = (15 - y) * 7 // 12
+        ramp[y, inset:32 - inset] = 3                 # black, to stand out from the road
+    ramp[3, 7:25] = 2                                 # a light lip along its top
+    ramp[4, 7:25] = 2
+    for top in (6, 10):                               # light chevrons
+        for k in range(5):
+            for x in (15 - k, 16 + k, 14 - k, 17 + k, 13 - k, 18 + k):
+                if top + k < 15:
+                    ramp[top + k, x] = 2
+    out += five_sizes(ramp)
     return bytes(out)
 
 

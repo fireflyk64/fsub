@@ -28,6 +28,7 @@ DEF KIND_PAD    EQU 4
 DEF POUNCE_BEHIND EQU 48                    ; units behind the player a pouncing rival turns up
 DEF KIND_BARRIER EQU 5                      ; (its lane in bits 3 and 4)
 DEF BARRIER_TILE EQU 36                     ; 14 tiles: 32, 24, 16, 8, 4 px wide
+DEF RAMP_TILE   EQU 68                      ; the jump pad's ramp: 14 tiles, as the barrier's
 DEF BOOM_TILE   EQU 50                      ; the wreck: three frames of four tiles, then four empty
 DEF BOOM_FRAMES EQU 8                       ; frames of the game each is shown
 DEF BARRIER_W   EQU 12                      ; the car hits one within this far across
@@ -487,11 +488,15 @@ PlaceObjects:
     ld b, a                                 ; b = sprite x of its middle's left half
     ldh a, [hRpal]
     and 7
+    ld c, RAMP_TILE                         ; a jump pad is a ramp, standing up as a barrier
+    cp KIND_JUMP                            ; does and sized as one
+    jr z, .standing
     cp KIND_BARRIER
     jr nz, .aPatch
+    ld c, BARRIER_TILE
+.standing
     ld a, PATCH_PAL
     ldh [hRc], a
-    ld c, BARRIER_TILE
     ldh a, [hRd]
     ld hl, BarrierSize32                    ; (as wide as a lane, by its distance)
     cp 62
