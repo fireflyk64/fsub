@@ -244,3 +244,23 @@ F-Zero's 258):
 - The car's sprite rises by its true height (before: three times it).
 - Rivals' flights are 44 frames and as high as the player's (`HopArc`).
 - `NOSE=D node tools/run.cjs ...` holds a key while the car is in the air.
+
+## The lean (build P)
+
+fsub's car leans into a turn for nothing: its sprite is two halves, and the half on the
+inside sits a pixel lower.  The same here (`PlaceRivals`, `Project`, `src/rivals.asm`):
+
+- The player's car leans when the wheel's lock is 7 or more of its 14 (not in the air).
+- The two nearest rivals drawn (`LEAN_SHOWN`), at the 16 and 12 pixel sizes, lean toward the
+  lane they are moving over to; otherwise by their heading against the view (their chunk's
+  heading at its start plus its curve for as far as they are into it) plus half the chunk's
+  curve, so a car in a bend leans into it.  4 steps (7.5 degrees) or more leans (`LEAN_AT`).
+- A frame whose rivals start on line 76 or later leaves the leans as they were (`LEAN_LY`).
+
+Cost, same 12 runs as build O (four tracks; centre line, weaving, racing among ROOKIE
+rivals): the heaviest frame ends about a line later (139-152 of 154, was 137-151), every frame
+on time, the road still bit for bit the reference.
+
+There is no drawing of a car turned anywhere in fsub or fsub2: every car is one symmetric
+picture.  Drawn turned frames (rotations of the 16, 12 and 8 pixel cars, four a side, about 40
+sprite tiles of the 46 free) were tried on paper only.

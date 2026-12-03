@@ -2513,6 +2513,7 @@ hRsign:    ds 1
 hRidx:     ds 1
 hRd:       ds 1
 hRw:       ds 1
+hRturn:    ds 1
 hRflag:    ds 1
 hRi:       ds 1
 hOamLo:    ds 1

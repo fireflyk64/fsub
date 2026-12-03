@@ -26,6 +26,11 @@ DEF R_X          EQU 10                     ; sight) and x + 48
 DEF R_LAPS       EQU 11                     ; laps ahead of the player (signed)
 DEF R_SLOW       EQU 12                     ; a backmarker
 DEF R_HOP        EQU 13                     ; frames left of its flight off a jump pad
+DEF R_TURN       EQU 14                     ; seen turned: 0 no, 1 to the left, 2 to the right
+DEF LEAN_AT      EQU 4                      ; steps off the view's heading at which a car leans
+DEF LEAN_LY      EQU 76                     ; PlaceRivals starting this late leaves the leans as they were
+DEF LEAN_SHOWN   EQU 2                      ; only the nearest cars' turning is worked out
+DEF HERO_LEAN    EQU 7                      ; the wheel's lock at which the player's car leans
 DEF HOP_TIME     EQU 44
 DEF R_SIZE       EQU 16
 DEF MAX_SHOWN    EQU 5                      ; rivals drawn at once
@@ -642,7 +647,7 @@ PlaceRivals:
     ldh [hRiv], a
     ldh a, [hShown]                         ; no more than MAX_SHOWN drawn at once: the
     cp MAX_SHOWN                            ; furthest off, were there more, are left out
-    jr nc, .hidden
+    jp nc, .hidden
     ldh a, [hRiv]
     add R_D
     ld l, a
@@ -712,8 +717,19 @@ PlaceRivals:
     inc l
     ld a, [hl]
     ldh [hRpal], a
+    ld a, $FF                               ; (unless Project says how it leans, as it was)
+    ldh [hRturn], a
     call Project
     jr c, .hidden
+    ldh a, [hRturn]
+    ld c, a
+    inc a
+    jr z, .placed
+    ldh a, [hRiv]
+    add R_TURN
+    ld l, a
+    ld h, HIGH(wRivals)
+    ld [hl], c
 .placed
     ldh a, [hRiv]
     add R_D
@@ -790,7 +806,19 @@ PlaceRivals:
     ldh a, [hRpal]
 .pair                                       ; h = y, c / l = tiles, a = the right half's flags
     ldh [hRw], a
+    push hl
+    ldh a, [hRiv]
+    add R_TURN
+    ld l, a
+    ld h, HIGH(wRivals)
+    ld a, [hl]
+    pop hl
+    ldh [hRturn], a
+    dec a                                   ; turned left: the left half a pixel lower
     ld a, h
+    jr nz, .leftY
+    inc a
+.leftY
     ld [de], a
     inc e
     ld a, b
@@ -803,7 +831,12 @@ PlaceRivals:
     ldh a, [hRpal]
     ld [de], a
     inc e
+    ldh a, [hRturn]
+    cp 2                                    ; turned right: the right half
     ld a, h
+    jr nz, .rightY
+    inc a
+.rightY
     ld [de], a
     inc e
     ld a, b
@@ -919,6 +952,27 @@ PlaceRivals:
     cpl
     add HORIZON_Y + CAR_LINE - 8 + 16 + 1
     ldh [hRw], a
+    ld a, [wStage + 1]                      ; the wheel well over: the car leans into the turn,
+    ld c, a                                 ; the half on that side a pixel lower (as fsub's)
+    add HERO_LEAN - 1
+    cp 2 * HERO_LEAN - 1
+    jr c, .level
+    ld a, [wAir]
+    or a
+    jr nz, .level
+    ld a, c
+    and $80
+    or 1
+    jr .leant
+.level
+    xor a
+.leant
+    ld c, a                                 ; 0 level, 1 right, $81 left
+    cp $81
+    ldh a, [hRw]
+    jr nz, .heroLeftY
+    inc a
+.heroLeftY
     ld [de], a
     inc e
     ldh a, [hShake]
@@ -931,7 +985,12 @@ PlaceRivals:
     xor a
     ld [de], a
     inc e
+    ld a, c
+    dec a
     ldh a, [hRw]
+    jr nz, .heroRightY
+    inc a
+.heroRightY
     ld [de], a
     inc e
     ldh a, [hShake]
@@ -986,7 +1045,85 @@ Project:
     jp nz, ProjectLine.hidden
     call MoreRoad
     jr .reach
-.reached                                    ; along its chunk's chord, as far as it is into it
+.reached
+    ; the nearest cars lean as they turn (fsub's lean: the half on the inside of the turn a
+    ; pixel lower): toward the lane one is moving over to; else by how it is turned against
+    ; the view (its chunk's heading at the start, and the chunk's curve for as far as it is
+    ; into it) and half its chunk's curve more, for the bend it is steering round.
+    ldh a, [rLY]                            ; (not in a frame that is running heavy)
+    cp LEAN_LY
+    jr nc, .noLean
+    xor a
+    ldh [hRturn], a
+    ldh a, [hShown]
+    cp LEAN_SHOWN
+    jr nc, .noLean
+    ldh a, [hRk]
+    add LOW(wSegC)
+    ld l, a
+    ld h, HIGH(wSegC)
+    ld a, [hl]
+    ldh [hSc], a
+    or a
+    jr z, .turnSet                          ; (a straight: a = 0)
+    bit 7, a
+    jr z, .curveAbs
+    cpl
+    inc a
+.curveAbs
+    ld e, a
+    ldh a, [hRt]
+    call MulU8
+    ldh a, [hSc]
+    bit 7, a
+    ld a, h
+    jr z, .turnSet
+    cpl
+    inc a
+.turnSet
+    ld c, a
+    ldh a, [hRk]
+    add a
+    add LOW(wSegPhi) + 1
+    ld l, a
+    ld h, HIGH(wSegPhi)
+    ld a, [hl]
+    add c                                   ; steps against the view, + = to the right
+    ld c, a
+    ldh a, [hSc]
+    sra a
+    add c
+    ld c, a
+    ldh a, [hRiv]                           ; changing lanes?
+    add R_A
+    ld l, a
+    ld h, HIGH(wRivals)
+    ld a, [hl+]
+    cpl
+    inc a
+    add [hl]                                ; where it is heading - where it is
+    ld b, a
+    add 2
+    cp 5
+    ld a, c
+    jr c, .steady
+    ld a, b
+    add a                                   ; (a lane is 22 across: doubled, well past LEAN_AT)
+.steady
+    ld c, 0
+    add LEAN_AT - 1
+    cp 2 * LEAN_AT - 1
+    jr c, .leanSet
+    ld c, 2
+    sub LEAN_AT - 1
+    bit 7, a
+    jr z, .leanSet
+    dec c
+.leanSet
+    ld a, c
+    ldh [hRturn], a
+.noLean
+    ldh a, [hRk]                            ; along its chunk's chord, as far as it is into it
     add LOW(wSegCos)
     ld l, a
     ld h, HIGH(wSegCos)

@@ -128,6 +128,7 @@ function parseScript(text) {
       a: rw(sym.wA), theta: rb(sym.wTheta) | (rb(sym.wTheta + 1) << 8) | (rb(sym.wTheta + 2) << 16),
       speed: rw(sym.wSpeed), turn: rw(sym.wTurn), cell: rb(sym.hCell), sub: rb(sym.hSub), ti: rb(sym.hTi),
       mom: rw(sym.wMom), ease: rb(sym.wRailEase), wall: rb(sym.wWall), noc: rb(sym.wNoControl), stage: rw(sym.wStage), keys: rb(sym.wDKeys),
+      riv: [0, 1, 2, 3, 4, 5, 6].map((i) => [rb(sym.wRivals + 16 * i + 9), rb(sym.wRivals + 16 * i + 14)]),   // ground line, lean
       air: rb(sym.wAir), z: rb(sym.wZ + 1), dirt: rb(sym.wDirt), health: rb(sym.wHealth),
       k: rw(sym.hKeep), load: rb(sym.hLoad), loadMax: rb(sym.hLoadMax), frame: rb(sym.hFrame),
       buf: ready ? page(ready) : null,
