@@ -90,6 +90,11 @@ function parseScript(text) {
       held.B = mood !== 4; held.A = mood === 4; held.L = mood === 1; held.R = mood === 2;
     }
     for (const k of Object.keys(setters)) setters[k](e, held[k] ? 1 : 0);
+    for (const pk of (process.env.POKE || '').split(',').filter(Boolean)) {     // POKE=wLap=3@2000,...
+      const mm = /^(\w+)=(\d+)@(\d+)$/.exec(pk);
+      if (mm && +mm[3] === f) m.HEAPU8[wram + sym[mm[1]] - 0xC000] = +mm[2];
+    }
+    if (!process.env.MORTAL && sym.wHealth) m.HEAPU8[wram + sym.wHealth - 0xC000] = 64;   // (the test drivers lean on rails: keep them in the race)
     for (;;) {
       const ev = m._emulator_run_until_f64(e, m._emulator_get_ticks_f64(e) + 70224 * 4);
       if (ev & 16) throw new Error('invalid opcode at frame ' + f);
@@ -117,5 +122,5 @@ function parseScript(text) {
   const loads = states.map((s) => (s.load >= 144 ? s.load - 144 : s.load + 10));
   console.log(`ran ${frames} frames; game frames ${last.frame}; s=${(last.s / 256).toFixed(1)} a=${((last.a << 16 >> 16) / 256).toFixed(2)} ` +
               `theta=${((last.theta << 8 >> 8) / 65536).toFixed(2)} speed=${(last.speed / 256).toFixed(2)}; ` +
-              `late ${sym.wLateCount ? rw(sym.wLateCount) : '-'}; work ends on line (of 154 from VBlank): avg ${(loads.reduce((x, y) => x + y, 0) / loads.length).toFixed(1)} max ${Math.max(...loads)}; loadMax=${last.loadMax}`);
+              `state ${rb(sym.wState)} lap ${rb(sym.wLap)} place ${rb(sym.wPlace)}; late ${sym.wLateCount ? rw(sym.wLateCount) : '-'}; work ends on line (of 154 from VBlank): avg ${(loads.reduce((x, y) => x + y, 0) / loads.length).toFixed(1)} max ${Math.max(...loads)}; loadMax=${last.loadMax}`);
 })().catch((err) => { console.error(err); process.exit(1); });

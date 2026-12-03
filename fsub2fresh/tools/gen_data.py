@@ -254,6 +254,9 @@ def flag_tables(tables):
 
 
 TRK_SIZE = 9984 + 64
+HUD_ORDER = ("BLANK 1 2 3 4 5 6 7 8 P L SLASH O U T A FULL HALF EMPTY BARL BAR0 BAR1 BAR2 BAR3 "
+             "BAR4 BARR").split()
+HUD_IDS = {}
 RIV_HALF = 52           # the road's half width in wA's units (84 * 64 / 104)
 RIV_NEAR_Z = 180        # nearest a rival is drawn (ground line 92)
 
@@ -326,6 +329,14 @@ def track_pictures(track):
     (512 each), then the tiles of both VRAM banks (4096 each)."""
     ts = TileSet()
     blank = ts.add(bytes(16))                         # tile 0: colour 0 everywhere
+    # the status bar's tiles next, so that they have the same numbers on every track
+    # (the sheet holds fsub2's colour numbers: 0 black, 1 dark grey, 2 white, 3 light grey)
+    hud = np.array([0, 1, 3, 2])[colour_numbers(os.path.join(DESIGN, "art", "hud_tiles.png"))[::4, ::4]]
+    global HUD_IDS
+    HUD_IDS = {name: ts.add(tile_bytes(hud, i % 16, i // 16)) for i, name in enumerate(HUD_ORDER)}
+    assert all(HUD_IDS[str(n + 1)] == HUD_IDS["1"] + n for n in range(8))
+    assert all(HUD_IDS[f"BAR{n}"] == HUD_IDS["BAR0"] + n for n in range(5))
+    assert HUD_IDS["HALF"] == HUD_IDS["FULL"] + 1 and HUD_IDS["EMPTY"] == HUD_IDS["FULL"] + 2
     # --- sky map ($9C00): row 0 status bar, row 1 blank, rows 2..7 the skyline picture
     sky = colour_numbers(os.path.join(DESIGN, "art", f"sky_{track['skyline']}.png"))
     assert sky.shape == (48, 256)
@@ -456,6 +467,8 @@ def build():
                      ("TRK_GROUND_MAP", 768), ("TRK_GROUND_ATTR", 1280), ("TRK_TILES0", 1792),
                      ("TRK_TILES1", 5888), ("TRK_BGPAL", 9984), ("TRK_SIZE", TRK_SIZE)):
             f.write(f"DEF {k} EQU {v}\n")
+        for name, i in HUD_IDS.items():
+            f.write(f"DEF HUDT_{name} EQU {i}\n")
         f.write(f"DEF FAR_LINES EQU {len(FAR_LINES)}\nDEF NEAR_LINES EQU {len(NEAR_LINES)}\n")
 
 

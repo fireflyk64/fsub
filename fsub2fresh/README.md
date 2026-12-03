@@ -29,10 +29,14 @@ tick each when it is in and measured.
       by the angle of the hit, braking before a bend charges a boost.  Two things differ from
       fsub2: off the rail the car comes round to its new course over a few frames (fsub2
       snapped the view in one), and the throttle table never rounds to nothing short of the
-      car's top less a half (in fsub2 the COMET, "the fastest", stalled below the ARROW)
-- [ ] Status bar: speed, energy gauge, lap, place, time; low-energy alarm
-- [ ] The race: 3-second countdown on the grid, 3 laps, the place needed each lap (rank-out),
-      wreck at no energy, the finish (places painted, the car coasts), Start goes again
+      car's top less a half (by the code, fsub2's COMET, "the fastest", stalled below the ARROW;
+      not checked by running fsub2)
+- [x] Status bar (`src/hud.asm`): place, lap, speedometer, energy cells.  Not yet: the
+      low-energy alarm, boosts left
+- [x] The race: 3-second countdown on the grid (a digit in the bar, a pip a second), 3 laps,
+      the place needed each lap (7th, then 5th: OUT otherwise), OUT at no energy, past the flag
+      the car rolls to a stop.  Not yet: the wreck's explosion, the places painted on the
+      road, Start to go again (Start is still "next car")
 - [ ] Boost: one a lap (Up), boost pads
 - [ ] Barriers; the tunnel short cut (NEO CITY); rivals taking jumps; the pounce; crosswind
 - [ ] Signs and scenery announcements (left out for now at the owner's word)
@@ -119,6 +123,7 @@ work ended on; drivers `auto`, `weave`, `wall`, `rand`, `left`, `right`.
 | road alone, pictures uncapped | 90-100 | 144 |
 | road alone, `PIC_MAX=40` (now the default) | 89-97 | 123 |
 | + song, 7 rivals, the car's sounds, patches | 112-115 | 142-148 |
+| + four tracks, the owner's handling, status bar, race rules | 103-121 | 138-150 |
 
 What was done to fit: no road picture stored with more than 40 bytes of vertices
 (`PIC_MAX`); the 16 x 8 multiplies by table (`MulU8`); the spans-to-scroll pass unrolled, one
@@ -126,7 +131,14 @@ copy per line; rivals kept in distance order by one comparison a frame; a rival'
 worked out every other frame unless it is beside the player, its x every frame; the road
 ahead summed only as far as some rival is; a frame that reaches the rivals late (line 77)
 places one in four afresh and leaves the rest where they were (`wLateCount` counts those
-frames: 0.5 to 4% of them).
+frames: 0.5 to 4% of them then; 3 to 16% since the handling and status bar went in, GOLD
+WIND the lightest and the weaving driver the heaviest: room has to be found here next).
+
+The other tracks have busier pictures than NEO CITY (a hairpin seen at a wide angle shows the
+road in several pieces).  Two changes to the generator keep them in budget: a jump of an edge
+from one place off the screen to another spends no vertices, and a picture still over the cap
+at the loosest fit is fitted more loosely toward the horizon.  Longest picture: 50, 56, 44, 62
+bytes on the four tracks; all four tracks, six drivers, 2,400 frames each: every frame on time.
 
 Where it goes in an average frame of about 27.7k: chain walk 10.4k, line interrupt 5.9k,
 spans to scroll 3.2k, road set-up 1.8k, rivals about 2.6k, driving 0.8k, stripes 0.7k, music

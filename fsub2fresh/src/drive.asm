@@ -114,6 +114,11 @@ Handle:
     ld [wNoControl], a
     ld b, 0
 .driven
+    ld a, [wState]                          ; and nobody on the grid, past the flag, or out
+    or a
+    jr z, .racing
+    ld b, 0
+.racing
     ld a, b
     ld [wDKeys], a
 
@@ -450,6 +455,11 @@ Handle:
     bit PADB_DOWN, b
     jr nz, .braking
     ld de, -COAST
+    ld a, [wState]                          ; (past the flag, or out: the car rolls to a stop)
+    cp STATE_DONE
+    jr c, .slow
+    ld de, -$0020
+.slow
     add hl, de
     jr c, .speedSet
     ld hl, 0

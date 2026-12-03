@@ -146,6 +146,9 @@ MoveRivals:
     ld [hl-], a
     ld [hl], c
 .sorted
+    ld a, [wState]                          ; (on the grid until the countdown is over)
+    dec a
+    jr z, .capDone
     ld hl, wRivCap                          ; off the grid: the field's pace builds up
     ld a, [hl]
     inc a

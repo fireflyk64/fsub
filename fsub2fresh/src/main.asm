@@ -389,6 +389,7 @@ Start:                                      ; (again from here for another track
     ld bc, DmaCode.end - DmaCode
     call Copy
     call LoadCar
+    call InitRace
     call InitRivals
     call EngineOn
     ld a, HEALTH_MAX
@@ -419,6 +420,7 @@ MainLoop:
     or a
     jr z, .wait
 
+    call UpdateHud                          ; (first: the screen is between pictures)
     ldh a, [hFrontHi]                       ; draw into the buffer that is not on screen
     xor HIGH(wLineA) ^ HIGH(wLineB)
     ldh [hBackHi], a
@@ -438,6 +440,7 @@ MainLoop:
     jp Start
 .sameCar
     call Drive
+    call RaceRules
     call MoveRivals
     call UpdateObjects
     call RenderRoad
@@ -2079,6 +2082,7 @@ INCLUDE "src/rivals.asm"
 INCLUDE "src/sound.asm"
 INCLUDE "src/objects.asm"
 INCLUDE "src/drive.asm"
+INCLUDE "src/hud.asm"
 
 SECTION "squares", ROMX, BANK[BANK_TAB], ALIGN[8]
 SqrTab:   INCBIN "build/sqr.bin"            ; n * n / 4 for n = 0..511: low bytes, then high
@@ -2204,6 +2208,12 @@ wSlipIdx:  ds 1
 wTop:      ds 1
 wGrip:     ds 2
 wArmour:   ds 1
+wState:    ds 1                             ; STATE_*
+wCount:    ds 1                             ; frames of countdown left
+wLap:      ds 1
+wPlace:    ds 1
+wLastChunk: ds 1
+wLapDebt:  ds 1
 
 SECTION "objects", WRAM0, ALIGN[8]
 wObjs:     ds O_SIZE * OBJ_SLOTS

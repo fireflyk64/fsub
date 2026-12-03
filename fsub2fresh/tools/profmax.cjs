@@ -53,6 +53,7 @@ const Binjgb = require(path.join(BINJGB, 'binjgb.js'));
       if (mode === 'weave') h[(f >> 5) & 1 ? 'L' : 'R'] = 1;
       if (mode === 'wall') h[(f >> 8) & 1 ? 'L' : 'R'] = 1;
       if (mode === 'rand') { rng = (rng * 1103515245 + 12345) >>> 0; if (f % 12 === 0) mood = (rng >>> 16) % 5; h.B = mood !== 4; h.A = mood === 4; h.L = mood === 1; h.R = mood === 2; }
+      if (sym.wHealth) m.HEAPU8[wram + sym.wHealth - 0xC000] = 64;
       m._set_joyp_B(e, h.B ? 1 : 0); m._set_joyp_A(e, h.A ? 1 : 0); m._set_joyp_left(e, h.L ? 1 : 0); m._set_joyp_right(e, h.R ? 1 : 0);
     }
     const pc = m._emulator_get_PC(e);

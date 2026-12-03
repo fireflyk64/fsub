@@ -1,0 +1,257 @@
+; ---------------------------------------------------------------------------------------
+; The race's rules and the status bar (the window's one row, map $9C00 row 0):
+;   P n   L n/3   speedometer   energy (four cells, two halves each)
+; A 3-second countdown on the grid, three laps, a place needed by the end of each lap but the
+; last (7th, then 5th: F-Zero's rank-out), out of the race with no energy left, and past the
+; flag the car coasts to a stop.
+DEF STATE_RACE   EQU 0
+DEF STATE_COUNT  EQU 1
+DEF STATE_DONE   EQU 2
+DEF STATE_OUT    EQU 3
+DEF LAPS         EQU 3
+DEF COUNT_FRAMES EQU 180
+DEF HUD          EQU $9C00
+DEF HUD_PLACE    EQU HUD + 1
+DEF HUD_LAP      EQU HUD + 3                ; "L n / 3", or "OUT"
+DEF HUD_COUNT    EQU HUD + 7
+DEF HUD_SPEED    EQU HUD + 9
+DEF HUD_ENERGY   EQU HUD + 16
+
+HudRow:
+    db HUDT_P, HUDT_8, 0, HUDT_L, HUDT_1, HUDT_SLASH, HUDT_1 + LAPS - 1, 0
+    db HUDT_BARL, HUDT_BAR0, HUDT_BAR0, HUDT_BAR0, HUDT_BAR0, HUDT_BARR, 0, 0
+    db HUDT_FULL, HUDT_FULL, HUDT_FULL, HUDT_FULL
+.end
+
+; The screen is off: the row as a race starts, and the race's state.
+InitRace:
+    ld de, HudRow
+    ld hl, HUD
+    ld bc, HudRow.end - HudRow
+    call Copy
+    ld a, STATE_COUNT
+    ld [wState], a
+    ld a, COUNT_FRAMES
+    ld [wCount], a
+    ld a, 1
+    ld [wLap], a
+    ld a, NUM_RIVALS + 1
+    ld [wPlace], a
+    ret
+
+; At the top of a frame, while the screen is between pictures: one part of the row a frame.
+UpdateHud:
+    ldh a, [hFrame]
+    and 3
+    jr z, .place
+    dec a
+    jr z, .lap
+    dec a
+    jr z, .speed
+    ; --- energy: 0..8 halves
+    ld a, [wHealth]
+    add 7
+    rrca
+    rrca
+    rrca
+    and 15
+    ld c, a
+    ld hl, HUD_ENERGY
+    ld b, 4
+.cell
+    ld a, c
+    cp 2
+    jr c, .part
+    ld a, 2
+.part
+    ld e, a
+    ld a, HUDT_EMPTY
+    sub e
+    ld [hl+], a
+    ld a, c
+    sub e
+    ld c, a
+    dec b
+    jr nz, .cell
+    ret
+.place
+    ld a, [wPlace]
+    add HUDT_1 - 1
+    ld [HUD_PLACE], a
+    ld a, [wState]                          ; the countdown's digit, while it runs
+    dec a
+    ld a, 0
+    jr nz, .counted
+    ld a, [wCount]
+    ld b, HUDT_1 + 2
+    cp 120
+    jr nc, .digit
+    dec b
+    cp 60
+    jr nc, .digit
+    dec b
+.digit
+    ld a, b
+.counted
+    ld [HUD_COUNT], a
+    ret
+.lap
+    ld hl, HUD_LAP
+    ld a, [wState]
+    cp STATE_OUT
+    jr z, .out
+    ld a, HUDT_L
+    ld [hl+], a
+    ld a, [wLap]
+    add HUDT_1 - 1
+    ld [hl+], a
+    ld a, HUDT_SLASH
+    ld [hl+], a
+    ld [hl], HUDT_1 + LAPS - 1
+    ret
+.out
+    ld a, HUDT_O
+    ld [hl+], a
+    ld a, HUDT_U
+    ld [hl+], a
+    ld a, HUDT_T
+    ld [hl+], a
+    ld [hl], 0
+    ret
+.speed                                      ; 0..16: four tiles of four steps
+    call SpeedQ
+    srl a
+    cp 17
+    jr c, .level
+    ld a, 16
+.level
+    ld c, a
+    ld hl, HUD_SPEED
+    ld b, 4
+.bar
+    ld a, c
+    cp 4
+    jr c, .fill
+    ld a, 4
+.fill
+    ld e, a
+    add HUDT_BAR0
+    ld [hl+], a
+    ld a, c
+    sub e
+    ld c, a
+    dec b
+    jr nz, .bar
+    ret
+
+; Once a frame, after the driving.
+RaceRules:
+    ld a, [wState]
+    cp STATE_COUNT
+    jr nz, .started
+    ld hl, wCount
+    dec [hl]
+    ld a, [hl]
+    jr z, .go
+    cp 120                                  ; a pip a second
+    jr z, .pip
+    cp 60
+    ret nz
+.pip
+    ld a, SFX_HIT
+    jp Sfx
+.go
+    xor a
+    ld [wState], a
+    ld a, SFX_BOOST
+    jp Sfx
+.started
+    ; --- the place: one more than the rivals ahead (until the race is over)
+    or a
+    jr nz, .placed
+    ldh a, [hFrame]
+    and 3
+    jr nz, .placed
+    ld hl, wRivals + R_LO
+    ld de, R_SIZE - 1
+    ld bc, (NUM_RIVALS << 8) | 1
+.rival
+    ld a, [hl+]
+    or [hl]
+    jr z, .notAhead
+    bit 7, [hl]
+    jr nz, .notAhead
+    inc c
+.notAhead
+    add hl, de
+    dec b
+    jr nz, .rival
+    ld a, c
+    ld [wPlace], a
+.placed
+    ; --- no energy left: out
+    ld a, [wState]
+    or a
+    jr nz, .line
+    ld a, [wHealth]
+    or a
+    jr nz, .line
+    ld a, SFX_BOOM
+    call Sfx
+    jr .outNow
+.line
+    ; --- the line: the lap's chunk going from the last quarter of the lap to the first
+    ld a, [wS + 2]
+    ld b, a
+    ld hl, wLastChunk
+    ld c, [hl]
+    ld [hl], b
+    ld a, c
+    cp 48
+    jr c, .notOver
+    ld a, b
+    cp 16
+    ret nc
+    ld hl, wLapDebt                         ; (over it again after rolling back across it)
+    ld a, [hl]
+    or a
+    jr z, .lapDone
+    dec [hl]
+    ret
+.notOver
+    cp 16
+    ret nc
+    ld a, b
+    cp 48
+    ret c
+    ld hl, wLapDebt                         ; back across it
+    inc [hl]
+    ret
+.lapDone
+    ld a, [wState]
+    or a
+    ret nz
+    ld hl, wLap
+    ld a, [hl]
+    cp LAPS
+    jr z, .finished
+    inc [hl]
+    ld c, a                                 ; the lap just done: the place it needed
+    ld b, 0
+    ld hl, RankNeeded - 1
+    add hl, bc
+    ld a, [wPlace]
+    dec a
+    cp [hl]
+    ret c
+.outNow
+    ld a, STATE_OUT
+    ld [wState], a
+    ret
+.finished
+    ld a, STATE_DONE
+    ld [wState], a
+    ld a, SFX_BOOST
+    jp Sfx
+RankNeeded:
+    db 7, 5

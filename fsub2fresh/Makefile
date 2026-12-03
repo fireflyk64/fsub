@@ -35,7 +35,7 @@ build/data.inc: tools/gen_data.py tools/road.py tools/common.py
 SONGS = race ocean wind port
 OBJS = build/main.o build/hUGEDriver.o $(SONGS:%=build/%.o)
 
-build/main.o: src/main.asm src/rivals.asm src/sound.asm src/objects.asm src/drive.asm build/data.inc $(ROADS)
+build/main.o: src/main.asm src/rivals.asm src/sound.asm src/objects.asm src/drive.asm src/hud.asm build/data.inc $(ROADS)
 	$(RGBASM) -I . -I include -o $@ src/main.asm
 
 build/hUGEDriver.o: src/hUGEDriver.asm
