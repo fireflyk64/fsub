@@ -42,8 +42,10 @@ tick each when it is in and measured.
       again once a race is over; the pit's two recharge patches after the line
 - [x] Barriers (a rival's lane each; a hit costs energy and knocks the car aside); the pounce
       (into dirt or a barrier, the last rival turns up on your tail); crosswind (GOLD WIND)
-- [ ] The tunnel short cut (NEO CITY); rivals taking jumps; scenery by chunk (water, fields,
-      the underpass: the ground is city everywhere so far)
+- [x] Rivals take the jump pads in their lane (their sprites rise by the flight's arc);
+      scenery by chunk (city, underpass, water, fields: the ground's palettes change one colour
+      every fourth frame, about four seconds for the whole picture; `SceneStep`)
+- [ ] The tunnel short cut (NEO CITY): parked at the owner's word, as link play is
 - [ ] Signs and scenery announcements (left out for now at the owner's word)
 - [x] Menu: track, car, rivals (NONE..EXPERT, their pace; five laps against HARD and
       EXPERT), mode (RACE, PRACTICE, LEARN; LINK when link play exists), engine note, and

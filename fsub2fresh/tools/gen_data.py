@@ -253,7 +253,28 @@ def flag_tables(tables):
     return rows(FAR_LINES, 32), rows(NEAR_LINES, 64)
 
 
-TRK_SIZE = 9984 + 1280 + 64 + 64 + 256
+TRK_SIZE = 9984 + 1280 + 64 + 64 + 256 + 64
+SCENERY_SETS = {0: ("city", "underpass", "water"), 1: ("fields", "underpass", "city")}
+
+
+def scenery_colours(pal, kind, tint):
+    """A ground palette's two city colours as another scenery: the same pattern of shades,
+    seen as an underpass (dark), water (dark and flat, blue in colour) or fields (pale; wheat
+    in colour).  tint: the track's, with COLOUR ON; None for grey."""
+    out = bytearray()
+    for i in range(0, len(pal), 2):
+        c = pal[i] | (pal[i + 1] << 8)
+        v = c & 31                                    # (the base is grey)
+        if kind == "city":
+            ch = [v * t for t in (tint or (1, 1, 1))]
+        elif kind == "underpass":
+            ch = [v * 0.35 * t for t in (tint or (1, 1, 1))]
+        elif kind == "water":
+            ch = (v * 0.2, v * 0.5 + 3, v * 0.8 + 8) if tint else (4 + v * 0.3,) * 3
+        else:                                         # fields
+            ch = (v * 0.7 + 9, v * 0.6 + 7, v * 0.2 + 1) if tint else (12 + v * 0.6,) * 3
+        out += rgb(*[min(31, int(round(x))) for x in ch])
+    return out
 TINTS = {"future": (0.72, 0.85, 1.0), "ocean": (0.5, 0.9, 1.0), "plains": (1.0, 0.86, 0.45),
          "oldtown": (1.0, 0.72, 0.55)}
 
@@ -517,6 +538,7 @@ def build():
     bgpal += grey(0, 10, 21, 31)                      # 6: the energy cells (2 and 3 recoloured)
     bgpal += grey(0, 10, 21, 31)                      # 7: status bar
     # --- a blob per track, the same layout in each (TRK_* in data.inc)
+    scenery = bytearray()
     for t, track in enumerate(load_tracks()):
         blob = bytes((3 * v) & 255 for v in chunk_levels(track))
         blob += bytes(track["pace_per_chunk"]) + bytes(thing_table(track))
@@ -530,8 +552,20 @@ def build():
         for i in range(0, 256, 8):
             pd[i + 4:i + 8] = tinted(pd[i + 4:i + 8], tint)
         blob += bytes(pd)
+        blob += bytes(track["scenery_per_chunk"])
+        # the ground's palettes for each of the track's three sceneries, grey and in colour
+        for colour in (False, True):
+            for kind in SCENERY_SETS[track["palette_set"]]:
+                sp = bytearray(paldata)
+                for i in range(0, 256, 8):
+                    sp[i + 4:i + 8] = scenery_colours(sp[i + 4:i + 8], kind, tint if colour else None)
+                scenery += sp
         assert len(blob) == TRK_SIZE, len(blob)
         put(f"track{t}.bin", blob)
+    put("scenery.bin", scenery)
+    order = [8 * (1 + (n * 37) % 31) + 4 + 2 * ((n * 37) // 31 % 2) for n in range(62)]
+    assert len(set(order)) == 62
+    put("fade_order.bin", order)
     # sprite palettes: 0 the player's car; 1..7 the rivals' liveries (body, shade, outline)
     objpal = grey(31, 31, 10, 0)
     for body, shade in (((31, 12, 8), (14, 4, 4)), ((8, 20, 31), (3, 8, 16)), ((30, 28, 6), (14, 12, 2)),
@@ -609,7 +643,7 @@ def build():
                      ("TRK_TABLES", 0), ("TRK_SKY_MAP", 256), ("TRK_SKY_ATTR", 512),
                      ("TRK_GROUND_MAP", 768), ("TRK_GROUND_ATTR", 1280), ("TRK_TILES0", 1792),
                      ("TRK_TILES1", 5888), ("TRK_MAP", 9984), ("TRK_BGPAL", 11264),
-                     ("TRK_BGPAL_C", 11328), ("TRK_PALDATA_C", 11392), ("TRK_SIZE", TRK_SIZE)):
+                     ("TRK_BGPAL_C", 11328), ("TRK_PALDATA_C", 11392), ("TRK_SCENERY", 11648), ("TRK_SIZE", TRK_SIZE)):
             f.write(f"DEF {k} EQU {v}\n")
         for name, i in HUD_IDS.items():
             f.write(f"DEF HUDT_{name} EQU {i}\n")

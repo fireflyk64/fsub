@@ -20,6 +20,7 @@ DEF CHARGE_FROM      EQU 4
 DEF CHARGE_MIN       EQU 8
 DEF CHARGE_MAX       EQU 30
 DEF GRIP_LOOSE       EQU 160
+DEF GRIP_AIR         EQU 8
 DEF GRIP_DIRT        EQU 32
 DEF GRIP_SLOW        EQU 640
 DEF GRIP_TOLERANCE   EQU 30
@@ -216,6 +217,12 @@ Handle:
     srl h
     rr l
 .clean
+    ld a, [wAir]                            ; in the air: half (the owner: a tap carried the
+    or a                                    ; car off the road before it came down)
+    jr z, .grounded
+    srl h
+    rr l
+.grounded
     bit 7, c
     call nz, NegHL
 .turned
@@ -646,9 +653,12 @@ Grip:
     cp l
     jr z, .store
 .slipping
-    ld a, [wAir]
-    or a
-    jr nz, .loose
+    ld a, [wAir]                            ; in the air the car goes on much as it left the
+    or a                                    ; ground: turning it turns its nose, and only
+    jr z, .onGround                         ; slowly its path
+    ld bc, GRIP_AIR
+    jr .grip
+.onGround
     ld a, h
     sub d
     bit 7, a

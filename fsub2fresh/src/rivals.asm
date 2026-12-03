@@ -25,6 +25,8 @@ DEF R_D          EQU 9                      ; where it was last placed: ground l
 DEF R_X          EQU 10                     ; sight) and x + 48
 DEF R_LAPS       EQU 11                     ; laps ahead of the player (signed)
 DEF R_SLOW       EQU 12                     ; a backmarker
+DEF R_HOP        EQU 13                     ; frames left of its flight off a jump pad
+DEF HOP_TIME     EQU 48
 DEF R_SIZE       EQU 16
 DEF MAX_SHOWN    EQU 5                      ; rivals drawn at once
 DEF NSEG         EQU 5                      ; chunks ahead the road is summed over
@@ -126,6 +128,8 @@ InitRivals:
     jr nz, .order
     ret
 
+HopArc:                                     ; a flight's height by frames left, for a car at the
+    db 0, 3, 6, 9, 12, 14, 17, 19, 21, 23, 25, 27, 28, 30, 31, 33, 34, 35, 36, 36, 37, 37, 38, 38, 38, 38, 38, 37, 37, 36, 36, 35, 34, 33, 31, 30, 28, 27, 25, 23, 21, 19, 17, 14, 12, 9, 6, 3, 0         ; bottom of the screen (x 128 / line)
 LevelPace:                                  ; added to every rival's pace (1/16 unit a frame)
     db 0, -16, -3, 0, 4, 8
 
@@ -257,7 +261,7 @@ MoveRivals:
     ldh a, [hFrame]
     and 7
     cp NUM_RIVALS
-    jr nc, .paceDone
+    jp nc, .paceDone
     swap a
     ld l, a
     ld h, HIGH(wRivals)
@@ -268,9 +272,11 @@ MoveRivals:
     ld b, a                                 ; bc = units ahead
     ld a, [wS + 1]
     add c
+    ldh [hRofs], a
     ld a, [wS + 2]
     adc b
     and 63
+    ldh [hRchunk], a
     add LOW(wPaceTab)
     ld e, a
     adc HIGH(wPaceTab)
@@ -330,6 +336,41 @@ MoveRivals:
     add R_PACE - R_STUN
     ld l, a
     ld [hl], c
+    ; a jump pad in its chunk, just behind it, and in its lane: it takes off (seen from when
+    ; it is next drawn; this look is its only one in the pad's stretch)
+    ldh a, [hRofs]
+    sub 64
+    cp 64
+    jr nc, .paceDone
+    ldh a, [hRchunk]
+    add LOW(wThings)
+    ld e, a
+    ld d, HIGH(wThings)
+    ld a, [de]
+    ld d, a
+    and 7
+    cp 3
+    jr nz, .paceDone
+    ld e, 0                                 ; where the pad is across the road
+    bit 6, d
+    jr nz, .padAt
+    ld e, 34
+    bit 7, d
+    jr nz, .padAt
+    ld e, -34
+.padAt
+    ld a, l
+    sub R_PACE - R_A
+    ld l, a
+    ld a, [hl]
+    sub e
+    add 14
+    cp 29
+    jr nc, .paceDone
+    ld a, l
+    add R_HOP - R_A
+    ld l, a
+    ld [hl], HOP_TIME
 .paceDone
     xor a
 .each
@@ -704,6 +745,8 @@ PlaceRivals:
     or a
     call z, .player
 .rival
+    ld a, e
+    ldh [hRstart], a
     ld a, c
     cp RIV_D16
     jr nc, .size16
@@ -776,6 +819,38 @@ PlaceRivals:
 .emitted
     ld a, e
     ldh [hOamLo], a
+    ldh a, [hRiv]                           ; off a jump pad: its sprites up the screen, by
+    add R_HOP                               ; the flight's arc and how near it is
+    ld l, a
+    ld h, HIGH(wRivals)
+    ld a, [hl]
+    or a
+    jr z, .nextRival
+    dec [hl]
+    add LOW(HopArc)
+    ld l, a
+    adc HIGH(HopArc)
+    sub l
+    ld h, a
+    ld e, [hl]
+    ldh a, [hRd]
+    call MulU8
+    add hl, hl
+    ld c, h                                 ; px: the arc x its line / 128
+    ldh a, [hOamLo]
+    ld b, a
+    ldh a, [hRstart]
+    ld l, a
+    ld h, HIGH(wOam)
+.lift
+    ld a, [hl]
+    sub c
+    ld [hl], a
+    ld a, l
+    add 4
+    ld l, a
+    cp b
+    jr nz, .lift
 .nextRival
     ldh a, [hRi]
     inc a

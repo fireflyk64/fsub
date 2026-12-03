@@ -27,6 +27,7 @@ ENDR
 
 DEF BANK_TAB    EQU 1
 DEF BANK_GFX    EQU 2
+DEF BANK_SCENE  EQU 3                       ; the ground's palettes by scenery
 DEF BANK_FWD    EQU 4
 DEF BANK_PALN   EQU 5
 DEF BANK_SONG   EQU 6                       ; four songs, a bank each
@@ -322,6 +323,10 @@ Start:                                      ; (again from here for another track
     ld hl, wMapLo
     ld bc, 5 * 256
     call Copy
+    ld de, TRK + TRK_SCENERY
+    ld hl, wScenery
+    ld bc, 64
+    call Copy
     ld de, TRK + TRK_TILES0
     ld hl, $8800
     ld bc, $1000
@@ -371,6 +376,18 @@ Start:                                      ; (again from here for another track
     ldh [rBCPD], a
     dec b
     jr nz, .bgPal
+
+    ; --- the ground as the scenery on the line has it
+    ld a, [wScenery]
+    ld [wSceneNow], a
+    call ScenePage
+    ld d, a
+    ld e, 0
+    ld a, BANK_SCENE
+    BANK_A
+    ld hl, wPalData
+    ld bc, 256
+    call Copy
 
     ; --- sprites: the car is two 8x16 objects
     ld hl, _OAMRAM
@@ -539,6 +556,7 @@ MainLoop:
     call Finalize
     PHASE 10
     call BuildPal
+    call SceneStep
     PHASE 11
     call DriveSound
 
@@ -2032,6 +2050,82 @@ RamCodeSrcEnd:
 
 ; ---------------------------------------------------------------------------------------
 ; Page-aligned tables in bank 0 (the interrupt and Finalize index them by low byte).
+; The ground changes scenery where the track does (wScenery, by chunk): not at once, but one
+; colour of its palettes every fourth frame, in a scattered order, so that it comes over the
+; whole picture in about four seconds.  (In bank 0: it reads another bank's palettes.)
+SECTION "scenery", ROM0
+ScenePage:                                  ; a = scenery -> a = the page of its palettes
+    ld c, a
+    ld a, [wColour]
+    ld b, a
+    add a
+    add b
+    add c
+    ld c, a
+    ld a, [wTrack]
+    add a
+    ld b, a
+    add a
+    add b                                   ; x 6
+    add c
+    add $40
+    ret
+SceneStep:
+    ld a, [wFadeLeft]
+    or a
+    jr nz, .fading
+    ld a, [wS + 2]
+    ld l, a
+    ld h, HIGH(wScenery)
+    ld a, [hl]
+    ld hl, wSceneNow
+    cp [hl]
+    ret z
+    ld [hl], a
+    call ScenePage
+    ld [wScenePage], a
+    ld a, 62 * 4
+    ld [wFadeLeft], a
+    ret
+.fading
+    dec a
+    ld [wFadeLeft], a
+    ld e, a
+    and 3
+    ret nz
+    ld a, e
+    rrca
+    rrca
+    and 63
+    ld e, a
+    ld d, 0
+    ld hl, FadeOrder
+    add hl, de
+    ld l, [hl]
+    ld h, HIGH(wPalData)
+    ld e, l
+    ld a, [wScenePage]
+    ld d, a
+    ld a, BANK_SCENE
+    BANK_A
+    ld a, [de]
+    ld b, a
+    inc e
+    ld a, [de]
+    di                                      ; (both bytes of the colour between two lines)
+    ld [hl], b
+    inc l
+    ld [hl], a
+    ei
+    ld a, BANK_TAB
+    BANK_A
+    ret
+FadeOrder:
+    INCBIN "build/fade_order.bin"
+
+SECTION "scenery palettes", ROMX[$4000], BANK[BANK_SCENE]
+    INCBIN "build/scenery.bin"
+
 SECTION "sky record", ROM0
 SkyRec:
     db REC_SKY
@@ -2288,6 +2382,7 @@ wMapHi:    ds 256                           ; its pixel's address in video memor
 wMapBit:   ds 256                           ; its bit there,
 wMapX:     ds 256                           ; and where on the screen it is
 wMapY:     ds 256
+wScenery:  ds 64                            ; the scenery of each chunk (0..2: the track's three)
 
 SECTION "car tables", WRAMX, ALIGN[8]
 wTurnTab:  ds 64                            ; the car's turning by speed in quarters
@@ -2314,6 +2409,9 @@ wLap:      ds 1
 wPlace:    ds 1
 wLastChunk: ds 1
 wLapDebt:  ds 1
+wSceneNow: ds 1                             ; the scenery the ground is, or is turning into
+wScenePage: ds 1
+wFadeLeft: ds 1                             ; frames of that turning left
 wLanded:   ds 1                             ; the car came down this frame
 wBoom:     ds 1                             ; frames since the car blew up (0: it has not)
 wMapTurn:  ds 1                             ; whose turn on the course map, and which half of it
@@ -2363,6 +2461,9 @@ hMenuWas:  ds 1
 hMenuDirty: ds 1
 hRand:     ds 1
 hShake:    ds 1
+hRofs:     ds 1
+hRchunk:   ds 1
+hRstart:   ds 1
 hShown:    ds 1
 hU8:       ds 1
 hPhase:    ds 1
