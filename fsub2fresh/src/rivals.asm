@@ -741,13 +741,24 @@ PlaceRivals:
 .player
     ld a, 1
     ldh [hRflag], a
+    ld a, [wWall]                           ; scraping the rail: the car rattles, a pixel
+    or a                                    ; side to side
+    jr z, .steady
+    ldh a, [hFrame]
+    rra
+    rra
+    sbc a
+    or 1                                    ; -1 or 1, two frames each
+.steady
+    ldh [hShake], a
     ld a, [wZ + 1]                          ; (in the air: that much up the screen)
     cpl
     add HORIZON_Y + CAR_LINE - 8 + 16 + 1
     ldh [hRw], a
     ld [de], a
     inc e
-    ld a, 72 + 8
+    ldh a, [hShake]
+    add 72 + 8
     ld [de], a
     inc e
     xor a
@@ -758,7 +769,8 @@ PlaceRivals:
     ldh a, [hRw]
     ld [de], a
     inc e
-    ld a, 80 + 8
+    ldh a, [hShake]
+    add 80 + 8
     ld [de], a
     inc e
     ld a, 2

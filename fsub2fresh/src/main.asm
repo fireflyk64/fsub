@@ -52,6 +52,7 @@ ASSERT HIGH(XO_BASE) == 1
 DEF BUF_FIRST   EQU 1                       ; offset of the first line's record
 DEF BUF_END     EQU BUF_FIRST + 3 * (D_END - D_TOP)
 DEF CAR_LINE    EQU 80                      ; ground line the car sits on
+DEF RAIL_AT     EQU 44                      ; the rail, from the centre line (wA's units: 72 world)
 DEF CAR_HALF    EQU 8                       ; px either side of screen x 80 the car needs
 DEF SPEED_MAX   EQU $0800
 
@@ -921,69 +922,50 @@ Drive:
     adc h
     ld [wSky + 1], a
 
-    ; --- the rail.  The picture last drawn has the road's edges on the car's own line;
-    ;     with the wA it was drawn for, that places both rails in wA's terms, and the car
-    ;     is simply kept between them.
-    ld a, [wSpanL + CAR_LINE]
-    ld b, a
-    ld a, [wSpanR + CAR_LINE]
-    ld c, a
-    cp b
-    jr c, .offRail                          ; no road on that line: nothing to lean on
-    jr z, .offRail
-    push bc
-    ld a, b
-    sub 48 + 80 - CAR_HALF
-    ld e, a
-    sbc a
-    ld d, a                                 ; px from the car's left side to the left rail
-    ld c, 205
-    call MulS16U8                           ; x 0.8: the same in wA's units
-    ld a, [wARender]
-    add l
+    ; --- the rail.  How far the car is from the centre line, square to the road, is its
+    ;     offset along its own across-axis times the cosine of its heading; past RAIL_AT it is
+    ;     put back at the rail and glances off (RailHit).
+    ld a, [wThetaIdx]
+    add 20                                  ; (CosTab's index: quarter steps from -32 steps)
     ld l, a
-    ld a, [wARender + 1]
-    adc h
-    ld h, a                                 ; hl = furthest left the car may be
-    ld a, [wA]
-    sub l
-    ld a, [wA + 1]
-    sbc h
-    pop bc
-    bit 7, a
-    ld c, $FF
-    jr nz, .hitRail
-    ld a, c
-    sub 48 + 80 + CAR_HALF
-    ld e, a
-    sbc a
-    ld d, a
-    ld c, 205
-    call MulS16U8
-    ld a, [wARender]
-    add l
-    ld l, a
-    ld a, [wARender + 1]
-    adc h
-    ld h, a                                 ; hl = furthest right
-    ld a, l
-    ld e, a
-    ld a, [wA]
-    ld d, a
-    ld a, e
-    sub d
-    ld a, [wA + 1]
-    ld d, a
-    ld a, h
-    sbc d
-    bit 7, a
-    jr z, .offRail
+    ld h, 0
+    ld de, CosTab
+    add hl, de
+    ld e, [hl]
     ld c, 0
-.hitRail
-    ld a, l
-    ld [wA], a
+    ld a, [wA + 1]
+    bit 7, a
+    jr z, .side
+    cpl
+    inc a
+    ld c, $FF
+.side
+    push bc
+    call MulU8
+    pop bc
     ld a, h
+    cp RAIL_AT
+    jr c, .offRail
+    push bc
+    ld a, [wThetaIdx]                       ; back to the rail: RAIL_AT / cos
+    ld l, a
+    ld h, 0
+    ld de, SecTab
+    add hl, de
+    ld e, [hl]
+    ld a, RAIL_AT
+    call MulU8
+    pop bc
+    ld a, h
+    add RAIL_AT - 1
+    bit 7, c
+    jr z, .put
+    cpl
+    inc a
+.put
     ld [wA + 1], a
+    xor a
+    ld [wA], a
     jp RailHit                              ; (src/drive.asm)
 .offRail
     xor a
@@ -2340,6 +2322,7 @@ hMenuI:    ds 1
 hMenuWas:  ds 1
 hMenuDirty: ds 1
 hRand:     ds 1
+hShake:    ds 1
 hRoadLo:   ds 1
 hRoadHi:   ds 1
 hSongBank: ds 1
