@@ -246,7 +246,7 @@ whether part 2 belongs on this page under a broader title, or moves to its own p
       <li><a href="#f2-warp">From a stored picture to this frame's road</a></li>
       <li><a href="#f2-budget">Sixty pictures a second in 35,112 cycles</a></li>
       <li><a href="#f2-layers">Putting the game back on, one part at a time</a></li>
-      <li><a href="#f2-snes">How it would translate to the SNES</a></li>
+      <li><a href="#f2-nes">How it would translate to the NES</a></li>
       <li><a href="#f2-recipe">A recipe for your own hardware</a></li>
     </ol>
   </details>
@@ -745,8 +745,8 @@ The line number is the low byte of the address, and <code>inc h</code> adds one 
   <figcaption>Everything the ground needs, as stored in video memory (colour numbers). Row m is the road seen straight on at one depth, so every row holds a road of a different width.</figcaption>
 </figure>
 <ul>
-  <li>The ground is still one static picture, 256 pixels wide and 112 rows tall. Row m is the road at depth 16,640 / (m + 1) units, seen straight on and centred on x = 128. Its road is about 1.6 &times; (m + 1) pixels wide: 2 pixels on row 0, 168 on row 103. Row 104 is road from edge to edge, and rows 105-111 are near ground with no road at all. The city stripes use colour numbers 2 and 3, as in F-Sub.</li>
-  <li>F-Sub rewrote the palette and SCX on every line. F-Sub 2 also rewrites SCY, the vertical scroll. A line shows row (LY + SCY) mod 256 of the map, so with its own SCY any line can show any row of the picture.</li>
+  <li>The ground is still one static picture, 256 pixels wide and 112 rows tall (14 rows of tiles). Rows 0-103 each hold the road seen straight on at one depth, so each holds a road of a different width (the numbers are below). Row 104 is road from edge to edge, and rows 105-111 are near ground with no road at all. The city stripes use colour numbers 2 and 3, as in F-Sub.</li>
+  <li>F-Sub rewrote the palette and SCX on every line. F-Sub 2 also rewrites SCY, the vertical scroll, so any line can show any row of the picture.</li>
   <li>That turns the picture into a lookup table of roads:
     <ul>
       <li><strong>SCY</strong> picks the row whose road is as wide as the real road where it crosses this line.</li>
@@ -755,6 +755,28 @@ The line number is the low byte of the address, and <code>inc h</code> adds one 
     </ul>
   </li>
   <li>So the renderer's entire output is two numbers for each of the 80 ground lines: the road's left edge and right edge on that line (a <em>span</em>).</li>
+</ul>
+
+<h3>The numbers behind the picture</h3>
+<!-- EDIT: This block is the maths the rest of part 2 leans on. Each bullet is one idea, with its
+     formula and a worked example you can check by hand. -->
+<figure class="wide">
+  <img src="img/f2-camera.png" alt="Two diagrams of the camera: from the side, the camera 104 units above the ground with the screen 160 units in front, rays to points 208 and 520 units ahead crossing the screen 80 and 32 lines below the horizon; from above, a point u across and z ahead landing at x = 80 + 160u/z" width="1200" height="480" loading="lazy" decoding="async">
+  <figcaption>The camera behind every picture, drawn to scale. The rays cross the screen exactly where the formulas say.</figcaption>
+</figure>
+<ul>
+  <li><strong>Lines.</strong> The horizon is screen line 48. "Ground line d" means d lines below it, so it is screen line LY = 48 + d. The ground on screen is d = 8 to 87 (screen lines 56-135).</li>
+  <li><strong>The camera.</strong> It sits 104 units above the ground, and the screen is 160 pixels wide and, in effect, 160 pixels in front of it (a focal length of 160). A point on the ground u units to the right of the camera's axis and z units ahead lands at screen x and ground line d:<math display="block"><mrow><mi mathvariant="normal" class="v">x</mi><mo>=</mo><mn>80</mn><mo>+</mo><mfrac><mrow><mn>160</mn><mo>&#xd7;</mo><mi mathvariant="normal" class="v">u</mi></mrow><mi mathvariant="normal" class="v">z</mi></mfrac><mspace width="1.2em"/><mi mathvariant="normal" class="v">d</mi><mo>=</mo><mfrac><mrow><mn>160</mn><mo>&#xd7;</mo><mn>104</mn></mrow><mi mathvariant="normal" class="v">z</mi></mfrac><mo>=</mo><mfrac><mn>16,640</mn><mi mathvariant="normal" class="v">z</mi></mfrac></mrow></math>
+    These come from similar triangles: across, u/z = (x &minus; 80)/160; down, 104/z = d/160.</li>
+  <li><strong>Pixels per unit.</strong> Put the two together and z drops out:<math display="block"><mrow><mi mathvariant="normal" class="v">x</mi><mo>=</mo><mn>80</mn><mo>+</mo><mfrac><mrow><mi mathvariant="normal" class="v">u</mi><mo>&#xd7;</mo><mi mathvariant="normal" class="v">d</mi></mrow><mn>104</mn></mfrac></mrow></math>
+    On ground line d, one unit sideways is d/104 pixels. Example: the road's edge 84 units to the right, 520 units ahead, is on ground line d = 16,640/520 = 32 (screen line 80) at x = 80 + 84 &times; 32/104 = 105.8.</li>
+  <li><strong>The car.</strong> It sits on ground line 80, so it is z = 16,640/80 = 208 units in front of the camera.</li>
+  <li><strong>Row m of the picture.</strong> Row m is the road as ground line d = m + 1 sees it straight ahead: depth z = 16,640/(m + 1), the road 84 units either side of the centre. By the formula above its width in pixels is<math display="block"><mrow><msub><mi mathvariant="normal" class="v">W</mi><mi mathvariant="normal" class="v">m</mi></msub><mo>=</mo><mfrac><mrow><mn>2</mn><mo>&#xd7;</mo><mn>84</mn><mo>&#xd7;</mo><mrow><mo>(</mo><mi mathvariant="normal" class="v">m</mi><mo>+</mo><mn>1</mn><mo>)</mo></mrow></mrow><mn>104</mn></mfrac><mo>&#x2248;</mo><mn>1.6</mn><mo>&#xd7;</mo><mrow><mo>(</mo><mi mathvariant="normal" class="v">m</mi><mo>+</mo><mn>1</mn><mo>)</mo></mrow></mrow></math>
+    centred on map x = 128, so it runs from 128 &minus; W<sub>m</sub>/2 to 128 + W<sub>m</sub>/2. Row 0 is 2 pixels wide, row 31 is 52, row 103 is 168.</li>
+  <li><strong>What the registers do.</strong> On screen line LY the Color draws map row (LY + SCY) mod 256, and screen pixel x shows map pixel (x + SCX) mod 256. So to show row m on line LY, with its road's middle (map x 128) at screen x c:<math display="block"><mrow><mi>SCY</mi><mo>=</mo><mrow><mo>(</mo><mi mathvariant="normal" class="v">m</mi><mo>&#x2212;</mo><mi>LY</mi><mo>)</mo></mrow><mtext>&#xa0;mod 256</mtext><mo>,</mo><mspace width="1.2em"/><mi>SCX</mi><mo>=</mo><mrow><mo>(</mo><mn>128</mn><mo>&#x2212;</mo><mi mathvariant="normal" class="v">c</mi><mo>)</mo></mrow><mtext>&#xa0;mod 256</mtext></mrow></math>
+  </li>
+  <li><strong>From a span to m and c.</strong> If the road on a line runs from x = L to x = R, then<math display="block"><mrow><mi mathvariant="normal" class="v">w</mi><mo>=</mo><mi mathvariant="normal" class="v">R</mi><mo>&#x2212;</mo><mi mathvariant="normal" class="v">L</mi><mo>,</mo><mspace width="1.2em"/><mi mathvariant="normal" class="v">c</mi><mo>=</mo><mfrac><mrow><mi mathvariant="normal" class="v">L</mi><mo>+</mo><mi mathvariant="normal" class="v">R</mi></mrow><mn>2</mn></mfrac></mrow></math>
+    and the game picks the row whose width W<sub>m</sub> is nearest w. (In the code the spans are stored as x + 48, one byte each. That is why <code>Finalize</code> writes SCX = 176 &minus; l &minus; w/2: 176 = 128 + 48.)</li>
 </ul>
 <figure class="wide">
   <img src="img/f2-whatif.png" alt="The same road picture drawn two ways: with each line keeping its own row and only sliding, the road comes apart; with each line choosing its row, it matches the true edges" width="990" height="344" loading="lazy" decoding="async">
@@ -766,14 +788,15 @@ The line number is the low byte of the address, and <code>inc h</code> adds one 
 </figure>
 <ul>
   <li>Read the middle plot from the top. The far road is narrow, so lines 56-77 borrow rows 7-28. Around line 80 the road crosses the screen in the corner and is wide even though it is far away, so lines 80-90 borrow rows 69-94, some of the widest in the picture. The near road below comes back to rows 48-86.</li>
-  <li>Turning spans into scroll values (<code>Finalize</code>) has four cases, each a table lookup by the span's width:
+  <li>Turning spans into scroll values (<code>Finalize</code>) has four cases. Each is a table lookup by the span's width w = R &minus; L, and always SCY = (m &minus; LY) mod 256:
     <ul>
-      <li>Both edges on screen: the row of nearest width, slid so its middle lands on the span's middle (SCX = 176 &minus; left &minus; width/2, in the span's x + 48 units).</li>
-      <li>The road runs off one side: the narrowest row at least that wide, slid so the edge you can see lines up.</li>
-      <li>No road on this line: a far line shows its own depth's row, slid until the road is just off the screen. From screen line 108 down, rows are too wide to hide their road, so those lines use one of the seven road-less rows.</li>
+      <li>Both edges on screen: m is the row of nearest width, and SCX = 128 &minus; c puts its middle on the span's middle.</li>
+      <li>The left edge is off the screen (L is stored as &minus;48, so w is at least the visible width): m is the narrowest row with W<sub>m</sub> &ge; w, and its right edge is lined up with R: SCX = (128 + W<sub>m</sub>/2) &minus; R. If the right edge is off instead, line up the left: SCX = (128 &minus; W<sub>m</sub>/2) &minus; L.</li>
+      <li>No road on this line: a far line (d below 60) shows its own row, m = d &minus; 1, slid until its road is just off the screen. From screen line 108 down the rows are too wide to hide their road, so those lines use one of the seven road-less rows.</li>
       <li>Road from edge to edge: row 104.</li>
     </ul>
   </li>
+  <li>A worked example from the frame above, screen line 80 (d = 32). Its road runs from off the left edge to x = 66, so w = 66 &minus; (&minus;48) = 114. Row 69 is exactly 114 pixels wide (map x 71 to 185). So SCY = (69 &minus; 80) mod 256 = 245 and SCX = 185 &minus; 66 = 119. Those are the two bytes the ROM wrote for that line.</li>
   <li>It has limits by construction:
     <ul>
       <li>One span per line. Both legs of a hairpin can't share a scanline, so the nearer one wins.</li>
@@ -920,7 +943,7 @@ StatISR:
   <video src="img/f2-versus.mp4" poster="img/f2-versus-poster.png" width="1000" height="550" controls muted playsinline preload="none" aria-label="Side by side on Gold Wind: the first F-Sub 2, whose road moves every other frame, and F-Sub 2 now, whose road moves every frame">
     <a href="img/f2-versus.mp4">Watch the side-by-side</a>
   </video>
-  <figcaption>The first F-Sub 2 (left, the page's <code>?build=old</code>) and F-Sub 2 now (right, build P) on Gold Wind, from the grid through the hairpin. Both are driven by the same weaving script and reach the hairpin within a frame of each other. The counters are read off each screen: how many frames in the last second showed a new road. On the left, everything on the ground moves every other frame; on the right, every frame.</figcaption>
+  <figcaption>The first F-Sub 2 (left, the page's <code>?build=old</code>) and F-Sub 2 now (right, build P) on Gold Wind, from the grid through the hairpin and the 90-degree left-hander after it (21 seconds). Both are driven by the same weaving script and reach the hairpin within a frame of each other. The counters are read off each screen: how many frames in the last second showed a new road. On the left, everything on the ground moves every other frame; on the right, every frame.</figcaption>
 </figure>
 <ul>
   <li>Before starting over, everything learned went into one document, <code>fsub2/FSUB2-DESIGN.md</code>: what the game is, how the picture is made, what every part costs, what was tried and dropped, and where the method runs out. It has no code, so that someone designing from scratch could read it.</li>
@@ -941,8 +964,17 @@ StatISR:
      would have been an expensive cartridge; in an emulator or on a flash cart it costs nothing. -->
 <ul>
   <li>A road picture depends on three things: where the car is along the lap (s), how far it is across the road (a), and which way it points (&theta;). Storing every combination is far too much, unless one of them is free.</li>
-  <li>Sideways is free. Moving the camera u units sideways moves a point on ground line d by u &middot; d / 104 pixels, the same for every point on that line. That is a shear: one number per line, and exact for any sideways move. So a stored picture assumes the car is on the centre line, and a is applied at run time.</li>
-  <li>That leaves s and &theta;. There is a picture every 16 units along the lap (1,024 a lap) for each of 29 headings 3.75 degrees apart (&minus;52.5 to +52.5 degrees: the 48.75-degree cone, plus what a bend can add within one step). That makes 29,696 pictures per track.</li>
+  <li>Sideways is free. If the camera moves a units to its right, every ground point's u becomes u &minus; a, so<math display="block"><mrow><mi mathvariant="normal" class="v">x&#x2032;</mi><mo>=</mo><mn>80</mn><mo>+</mo><mfrac><mrow><mrow><mo>(</mo><mi mathvariant="normal" class="v">u</mi><mo>&#x2212;</mo><mi mathvariant="normal" class="v">a</mi><mo>)</mo></mrow><mo>&#xd7;</mo><mi mathvariant="normal" class="v">d</mi></mrow><mn>104</mn></mfrac><mo>=</mo><mi mathvariant="normal" class="v">x</mi><mo>&#x2212;</mo><mfrac><mrow><mi mathvariant="normal" class="v">a</mi><mo>&#xd7;</mo><mi mathvariant="normal" class="v">d</mi></mrow><mn>104</mn></mfrac></mrow></math>
+    Every point on ground line d moves by the same a &times; d/104 pixels, and the amount grows in step with d. That is a shear: one number per line, and exact for any sideways move. So a stored picture assumes the car is on the centre line, and the offset is applied at run time. (The game keeps a in units of 104/64 = 1.625 world units, so the shift on line d is simply a &times; d/64 pixels.)</li>
+  <li>That leaves s and &theta;:
+    <ul>
+      <li>Headings are counted in steps, 192 to a full turn, so one step is 1.875 degrees.</li>
+      <li>Positions: one picture every 16 units along the lap. Picture i is taken at s = 16i, for i = 0 to 1,023.</li>
+      <li>Headings: one picture every 2 steps (3.75 degrees). Cell k looks 3.75k degrees off the road, for k = &minus;14 to 14, so &minus;52.5 to +52.5 degrees.</li>
+      <li>Why that far: the car may point at most 26 steps (48.75 degrees) off the road. Between two picture positions a bend can add up to 3 more steps, because the sharpest bend turns 90 degrees in 256 units, which is 5.625 degrees (3 steps) in 16 units.</li>
+      <li>That makes 29 &times; 1,024 = 29,696 pictures per track.</li>
+    </ul>
+  </li>
   <li>Each picture is made offline with plain geometry (Python and numpy, <code>tools/roadgen.py</code>):
     <ul>
       <li>The course is sampled every 4 units over three laps, so any window of it is exact.</li>
@@ -997,26 +1029,42 @@ StatISR:
   <figcaption>One real frame, step by step (Neo City). Grey rings and lines show where each vertex was before the step. The frame is the screen. Every number comes from the car's state alone, and the result matches the ROM's own line buffer for that frame byte for byte.</figcaption>
 </figure>
 <ul>
-  <li><strong>Pick.</strong> The picture is number s / 16 along the lap. The heading cell comes from &theta;, plus however far the bend turns between the picture's position and the car. What is left over is three small numbers:
+  <li><strong>Pick the picture.</strong> With s the car's place along the lap (defined below):<math display="block"><mrow><mi mathvariant="normal" class="v">i</mi><mo>=</mo><mrow><mo>&#x230a;</mo><mfrac><mi mathvariant="normal" class="v">s</mi><mn>16</mn></mfrac><mo>&#x230b;</mo></mrow><mo>,</mo><mspace width="1.2em"/><mi mathvariant="normal" class="v">&#x3b5;</mi><mo>=</mo><mi mathvariant="normal" class="v">s</mi><mo>&#x2212;</mo><mn>16</mn><mi mathvariant="normal" class="v">i</mi><mo>,</mo><mspace width="1.2em"/><msub><mi mathvariant="normal" class="v">&#x3b8;</mi><mi mathvariant="normal" class="v">i</mi></msub><mo>=</mo><mi mathvariant="normal" class="v">&#x3b8;</mi><mo>+</mo><mi mathvariant="normal" class="v">&#x3ba;</mi><mi mathvariant="normal" class="v">&#x3b5;</mi></mrow></math>
     <ul>
-      <li>forward: how far past the picture's position, 0-15.5 units in half units, 32 levels;</li>
-      <li>turn: how much heading is left inside the cell, 16 sub-steps of about 0.23 degrees;</li>
-      <li>slide: how far across the road, as a slope K in 1/256 pixel per line.</li>
+      <li>i is the stored position just behind the car, and &epsilon; (0 to 16 units) is how far past it the car is.</li>
+      <li>Over those &epsilon; units the road itself turns. &kappa; is the chunk's bend in steps per unit: a chunk of level L turns 3L/256 steps per unit (level 16, the sharpest, turns 90 degrees in 256 units). So &theta;<sub>i</sub> is the car's heading against the road at picture i's position.</li>
+      <li>The cell is the nearest multiple of 2 steps to &theta;<sub>i</sub>. What is left over, &delta; (&minus;1 to +1 step, that is &plusmn;1.875 degrees), is the turn still to make, in 16 sub-steps of 0.234 degrees.</li>
     </ul>
   </li>
-  <li><strong>Forward.</strong> A camera moved t units along its view sees depth z at z &minus; t. So line d moves to d / (1 &minus; t &middot; d / 16,640), and x spreads about the centre by the same factor. One table indexed by (t, line) gives the new line in quarter lines, and another indexed by (growth, x) gives the x correction. This is exact for a move straight along the view.</li>
-  <li><strong>Turn.</strong> Turning the view by &delta; moves a point at screen x to 80 + 160 &middot; tan(atan((x &minus; 80) / 160) &minus; &delta;) and stretches its depth by cos b / cos(b &minus; &delta;). Two tables indexed by sub-step and x, and one indexed by stretch and line, do this to within rounding.</li>
-  <li><strong>Slide.</strong> Subtract K &middot; d from each vertex's x, from a 112-entry table of K &middot; d filled once a frame.</li>
-  <li><strong>Walk.</strong> Between consecutive vertices, an integer line walk (y in quarter lines, carrying a remainder) gives one x per line. Each x is stored as a byte, x + 48, clamped.</li>
+  <li><strong>Where the car's camera is, seen from the picture's camera.</strong> It is &epsilon; units further along the road. The picture's camera looks &phi; off the road (&phi; is the heading half way along those &epsilon; units), so that move is t straight ahead and &epsilon; &times; sin &phi; to the side. Turning also moves the camera: the car turns about itself, and its camera is 208 units behind it, so turning by &delta; slides the camera 208 &times; sin &delta; sideways. In all:<math display="block"><mrow><mi mathvariant="normal" class="v">a&#x2032;</mi><mo>=</mo><mi mathvariant="normal" class="v">a</mi><mo>&#x2212;</mo><mi mathvariant="normal" class="v">&#x3b5;</mi><mo>&#xd7;</mo><mi mathvariant="normal">sin</mi><mo>&#x2061;</mo><mi mathvariant="normal" class="v">&#x3c6;</mi><mo>&#x2212;</mo><mn>208</mn><mo>&#xd7;</mo><mi mathvariant="normal">sin</mi><mo>&#x2061;</mo><mi mathvariant="normal" class="v">&#x3b4;</mi><mo>,</mo><mspace width="1.2em"/><mi mathvariant="normal" class="v">t</mi><mo>=</mo><mi mathvariant="normal" class="v">&#x3b5;</mi><mo>&#xd7;</mo><mi mathvariant="normal">cos</mi><mo>&#x2061;</mo><mi mathvariant="normal" class="v">&#x3c6;</mi></mrow></math>
+    with a the car's own offset. (In the code: t in half units, 32 levels; a&prime; in the 1.625-unit steps above.)</li>
+  <li><strong>Forward, by t.</strong> A ground point's depth drops from z to z &minus; t, and its u does not change. So d = 16,640/z becomes 16,640/(z &minus; t), and x &minus; 80 = u &times; d/104 scales by the same factor:<math display="block"><mrow><mi mathvariant="normal" class="v">d&#x2032;</mi><mo>=</mo><mfrac><mi mathvariant="normal" class="v">d</mi><mrow><mn>1</mn><mo>&#x2212;</mo><mfrac><mrow><mi mathvariant="normal" class="v">t</mi><mo>&#xd7;</mo><mi mathvariant="normal" class="v">d</mi></mrow><mn>16,640</mn></mfrac></mrow></mfrac><mo>,</mo><mspace width="1.2em"/><mi mathvariant="normal" class="v">x&#x2032;</mi><mo>=</mo><mn>80</mn><mo>+</mo><mrow><mo>(</mo><mi mathvariant="normal" class="v">x</mi><mo>&#x2212;</mo><mn>80</mn><mo>)</mo></mrow><mo>&#xd7;</mo><mfrac><mi mathvariant="normal" class="v">d&#x2032;</mi><mi mathvariant="normal" class="v">d</mi></mfrac></mrow></math>
+    This is exact for a move straight along the view. For example, with t = 8 a vertex on line 32 goes to 32/(1 &minus; 8 &times; 32/16,640) = 32.5, half a line down. A vertex on line 80 goes to 83.2, three lines down: near things rush, far things creep. In the ROM: a table of d&prime; in quarter lines by (t, d), and a table of the x change (x &minus; 80) &times; t &times; d&prime;/16,640 by (that factor in 32 steps, x).</li>
+  <li><strong>Turn, by &delta;.</strong> A point at screen x is seen at an angle b off the view axis. Turning the view by &delta; makes that angle b &minus; &delta;. The point's distance from the camera doesn't change, so its depth along the new axis is z &times; cos(b &minus; &delta;)/cos b, and d = 16,640/z changes by the inverse:<math display="block"><mrow><mi mathvariant="normal" class="v">b</mi><mo>=</mo><mi mathvariant="normal">atan</mi><mo>&#x2061;</mo><mfrac><mrow><mi mathvariant="normal" class="v">x</mi><mo>&#x2212;</mo><mn>80</mn></mrow><mn>160</mn></mfrac><mo>,</mo><mspace width="1.2em"/><mi mathvariant="normal" class="v">x&#x2032;</mi><mo>=</mo><mn>80</mn><mo>+</mo><mn>160</mn><mo>&#xd7;</mo><mi mathvariant="normal">tan</mi><mo>&#x2061;</mo><mrow><mo>(</mo><mi mathvariant="normal" class="v">b</mi><mo>&#x2212;</mo><mi mathvariant="normal" class="v">&#x3b4;</mi><mo>)</mo></mrow><mo>,</mo><mspace width="1.2em"/><mi mathvariant="normal" class="v">d&#x2032;</mi><mo>=</mo><mi mathvariant="normal" class="v">d</mi><mo>&#xd7;</mo><mfrac><mrow><mi mathvariant="normal">cos</mi><mo>&#x2061;</mo><mi mathvariant="normal" class="v">b</mi></mrow><mrow><mi mathvariant="normal">cos</mi><mo>&#x2061;</mo><mrow><mo>(</mo><mi mathvariant="normal" class="v">b</mi><mo>&#x2212;</mo><mi mathvariant="normal" class="v">&#x3b4;</mi><mo>)</mo></mrow></mrow></mfrac></mrow></math>
+    For example, turning 1 degree moves a vertex at the centre (x = 80) by 160 &times; tan 1&deg; = 2.8 pixels, and one at the right edge (x = 160, b = 26.6&deg;) by 3.5 pixels. The right-edge vertex's line also shrinks by 0.85%. In the ROM: the x change by (sub-step, x); the stretch by (sub-step, x) as a number c from &minus;14 to 14 (d&prime; = d &times; (1 + c/256)), and c &times; d by (c, line).</li>
+  <li><strong>Slide, by a&prime;.</strong> From the shear above:<math display="block"><mrow><mtext>shift on line&#xa0;</mtext><mi mathvariant="normal" class="v">d</mi><mo>=</mo><mfrac><mrow><mi mathvariant="normal" class="v">a&#x2032;</mi><mo>&#xd7;</mo><mi mathvariant="normal" class="v">d</mi></mrow><mn>104</mn></mfrac><mtext>&#xa0;pixels</mtext></mrow></math>
+    The game fills a 112-entry table of this once a frame by adding a&prime;/104 to a running total, one line at a time, then adds or subtracts it from each vertex's x by the vertex's line.</li>
+  <li><strong>Walk.</strong> After the three steps each vertex has a line y, kept in quarter lines (y/4 is the line), and an x. Between two vertices (y<sub>0</sub>, x<sub>0</sub>) and (y<sub>1</sub>, x<sub>1</sub>), the edge's x on each whole line n in between is<math display="block"><mrow><mi mathvariant="normal" class="v">x</mi><mrow><mo>(</mo><mi mathvariant="normal" class="v">n</mi><mo>)</mo></mrow><mo>=</mo><msub><mi mathvariant="normal" class="v">x</mi><mn>0</mn></msub><mo>+</mo><mrow><mo>(</mo><msub><mi mathvariant="normal" class="v">x</mi><mn>1</mn></msub><mo>&#x2212;</mo><msub><mi mathvariant="normal" class="v">x</mi><mn>0</mn></msub><mo>)</mo></mrow><mo>&#xd7;</mo><mfrac><mrow><mn>4</mn><mi mathvariant="normal" class="v">n</mi><mo>&#x2212;</mo><msub><mi mathvariant="normal" class="v">y</mi><mn>0</mn></msub></mrow><mrow><msub><mi mathvariant="normal" class="v">y</mi><mn>1</mn></msub><mo>&#x2212;</mo><msub><mi mathvariant="normal" class="v">y</mi><mn>0</mn></msub></mrow></mfrac></mrow></math>
+    rounded. The game steps it with integers, Bresenham style: a whole number of pixels per line plus a remainder that carries, so there is no division per line. Each x is stored as one byte, x + 48, clamped to 0-255.</li>
   <li><strong>Spans to SCY and SCX.</strong> One unrolled copy of the code per ground line, 80 in all, each a few table lookups.</li>
   <li>The chain walk runs from RAM (<code>DrawChain</code>, at <code>$C700</code>) because it rewrites its own instructions once a frame: the table pages for this frame's forward level and sub-step, and whether the slide adds or subtracts.</li>
   <li>The car's state is kept in the picture's own terms, so the game needs no geometry while it runs:
     <ul>
-      <li>s is where the line through the car, square to its heading, crosses the centre line;</li>
-      <li>a is how far along that line the car is;</li>
-      <li>&theta; is its heading against the road there.</li>
+      <li>s: draw the line through the car square to its heading; s is where it meets the road's centre line, in units along the lap;</li>
+      <li>a: how far along that line the car is (+ is right);</li>
+      <li>&theta;: the car's heading against the road at s.</li>
     </ul>
-    Driving forward u moves s by u / cos &theta; and a by u &middot; tan &theta;, and a bend turns &theta; by its curvature times the change in s. That is exact on straights and arcs alike, and the rail is worked out from the same numbers.</li>
+  </li>
+</ul>
+<figure class="wide">
+  <img src="img/f2-state.png" alt="A top-down diagram: a straight road, a car pointing 28 degrees right of the road, the line through the car square to its heading meeting the centre line at s, the distance a along it, and two cameras 208 units behind s and behind the car, offset sideways by a" width="1100" height="500" loading="lazy" decoding="async">
+  <figcaption>The car's state. The stored picture for s is taken from a camera 208 units behind s, looking &theta; off the road; the car's camera is 208 units behind the car, looking the same way. They differ only by a sideways move of a.</figcaption>
+</figure>
+<ul>
+  <li>Why those three: the stored picture for position s is taken from a camera 208 units behind the centre-line point s, looking &theta; off the road. The car's camera is 208 units behind the car, looking the same way, and the car is a units along the line square to that heading. So the two cameras differ by exactly a, sideways, which is the one move that is exact as a shear.</li>
+  <li>Driving. Put the road along the y axis and the car at (X, Y). The line through the car square to its heading meets x = 0 at<math display="block"><mrow><mi mathvariant="normal" class="v">s</mi><mo>=</mo><mi mathvariant="normal" class="v">Y</mi><mo>+</mo><mi mathvariant="normal" class="v">X</mi><mi mathvariant="normal">tan</mi><mo>&#x2061;</mo><mi mathvariant="normal" class="v">&#x3b8;</mi><mo>,</mo><mspace width="1.2em"/><mi mathvariant="normal" class="v">a</mi><mo>=</mo><mfrac><mi mathvariant="normal" class="v">X</mi><mrow><mi mathvariant="normal">cos</mi><mo>&#x2061;</mo><mi mathvariant="normal" class="v">&#x3b8;</mi></mrow></mfrac></mrow></math>
+    Moving u units along the heading adds u &times; sin &theta; to X and u &times; cos &theta; to Y. Substituting gives<math display="block"><mrow><mo>&#x394;</mo><mi mathvariant="normal" class="v">s</mi><mo>=</mo><mfrac><mi mathvariant="normal" class="v">u</mi><mrow><mi mathvariant="normal">cos</mi><mo>&#x2061;</mo><mi mathvariant="normal" class="v">&#x3b8;</mi></mrow></mfrac><mo>,</mo><mspace width="1.2em"/><mo>&#x394;</mo><mi mathvariant="normal" class="v">a</mi><mo>=</mo><mi mathvariant="normal" class="v">u</mi><mi mathvariant="normal">tan</mi><mo>&#x2061;</mo><mi mathvariant="normal" class="v">&#x3b8;</mi><mo>,</mo><mspace width="1.2em"/><mo>&#x394;</mo><mi mathvariant="normal" class="v">&#x3b8;</mi><mo>=</mo><mo>&#x2212;</mo><mi mathvariant="normal" class="v">&#x3ba;</mi><mo>&#x394;</mo><mi mathvariant="normal" class="v">s</mi></mrow></math>
+    The last part is the bend: the road turns under the car, so &theta; changes by the curvature times the growth of s. That is exact on straights and arcs alike, and the rail test is worked out from the same three numbers.</li>
   <li>Accuracy against exact geometry, on random car states: 97.6% of visible edges within 1 pixel and 99.3% within 2, with pictures of any size. The 40-byte cap that keeps the heaviest frames on time costs a little of that: on 400 random car states, 95.7% of edges within 1 pixel and 98.8% within 2 on Neo City, and 89.7% and 95.5% on Old Port, whose hairpins seen at wide angles make the busiest pictures. At a 36-byte cap the road visibly wobbled, so the cap stayed at 40.</li>
   <li class="reuse"><strong>To reuse:</strong> split the state into "which stored picture" and a few small leftovers. Make each leftover an exact, or nearly exact, transform of the stored vertices, done by tables indexed by the leftover. Then draw edges between vertices, not pixels.</li>
 </ul>
@@ -1087,37 +1135,41 @@ StatISR:
 </ul>
 </section>
 
-<section id="f2-snes">
-<h2>How it would translate to the SNES</h2>
-<!-- EDIT: Nothing here has been built or run on a SNES. Before publishing, check the register details
-     against a reference such as fullsnes or the SNESdev wiki. -->
+<section id="f2-nes">
+<h2>How it would translate to the NES</h2>
+<!-- EDIT: Nothing here has been built or run on a NES. Before publishing, check the register details
+     against the nesdev wiki (its "PPU scrolling" page, the split X/Y scroll recipe, and "MMC3"). The
+     part-1 section "How a port to the NES might look" is the starting point this builds on. -->
 <ul>
-  <li>The SNES F-Zero this game is modelled on already has true corners. Mode 7 maps one 1024 &times; 1024-pixel picture of the whole track onto the floor through a 2 &times; 2 matrix, and HDMA rewrites the matrix on every line to make the perspective. F-Sub 2's method is what you do on a machine without Mode 7. It still translates well, and on a SNES most of its costs disappear.</li>
+  <li>Part 1 sketched F-Sub on the NES: cycle-timed code writes the horizontal scroll on every line, and an MMC3 switches between recoloured copies of the road's tiles in CHR ROM, because the NES can't change its palette mid-frame without blanking the screen. F-Sub 2 needs one more thing on top of that: a vertical scroll per line.</li>
+  <li>That is the hard part. The NES's vertical scroll (the second write to <code>$2005</code>) only takes effect at the top of the frame. During the frame the PPU draws from its internal address register, called v, which holds a coarse Y and fine Y as well as X. Changing Y mid-frame means rewriting v directly, with four writes in a fixed order. This is the split X/Y scroll documented on the nesdev wiki:</li>
 </ul>
-<table>
-  <thead><tr><th>Game Boy Color</th><th>SNES</th></tr></thead>
-  <tbody>
-    <tr><td>Line interrupt writing SCY and SCX (5.6k cycles a frame, 16%)</td><td>Two HDMA channels in mode 2 (one register, written twice) to <code>BG1VOFS</code> and <code>BG1HOFS</code>. The hardware copies one entry per line in HBlank, and the CPU only pauses briefly.</td></tr>
-    <tr><td>Four bytes of palette on a line that changes</td><td>HDMA mode 3 to <code>CGADD</code>/<code>CGDATA</code> (<code>$2121</code>/<code>$2122</code>): an address, then one 15-bit colour per channel. Use two channels for two colours. A table entry's repeat count covers runs of unchanged lines.</td></tr>
-    <tr><td>Line buffer pages at <code>$C000</code>/<code>$C100</code>, flipped in VBlank</td><td>Two sets of HDMA tables in work RAM. In VBlank, point the channels' table addresses at the finished set.</td></tr>
-    <tr><td>Control byte: wait for HBlank, switch tilemaps at the horizon</td><td>Not needed. Put the sky on another background layer with its own scroll.</td></tr>
-    <tr><td>256 &times; 256 map, 112 rows, 2 bits a pixel</td><td>Maps up to 64 &times; 64 tiles, and 16 &times; 16-pixel tiles (up to 1024 &times; 1024 pixels), 4 bits a pixel. That allows wider rows, finer steps of width, and a real ground texture.</td></tr>
-    <tr><td>One road span per line</td><td>Mode 1 has two 16-colour layers. A second road layer with its own per-line scrolls (two more channels) could show the far leg of a hairpin on the same line, with tile priority deciding which is in front.</td></tr>
-    <tr><td>Forward, turn and slide by lookup tables (no multiply instruction)</td><td>A hardware 8 &times; 8 multiply and 16 / 8 divide, and 16-bit registers. Turning by arithmetic would let you store far fewer headings.</td></tr>
-    <tr><td>3.6 MB of pictures in an 8 MB MBC5 ROM</td><td>Ordinary boards top out at 4 MB (a few released games reached 6). Store fewer headings and turn the rest by multiply, or store pictures for fewer positions.</td></tr>
-  </tbody>
-</table>
+<pre><code><span class="c">; one ground line (the four values worked out ahead)</span>
+    lda nt_bits      <span class="c">; nametable number &lt;&lt; 2</span>
+    sta $2006        <span class="c">; 1: changes only the PPU's temporary copy, t</span>
+    lda row          <span class="c">;    (writes 1 and 2 may happen mid-line)</span>
+    sta $2005        <span class="c">; 2: Y = the row to show next (absolute)</span>
+    ldx fine_x       <span class="c">; the line's X scroll (the Color's SCX)</span>
+    ldy low          <span class="c">; ((row &amp; $F8) &lt;&lt; 2) | (scx &gt;&gt; 3)</span>
+    <span class="c">; ---- in HBlank ----</span>
+    stx $2005        <span class="c">; 3: fine X changes at once</span>
+    sty $2006        <span class="c">; 4: t to v: the next line starts there</span></code></pre>
 <ul>
-  <li>What you get: about a sixth of the CPU back from the line interrupt, a richer ground, and possibly two road layers. The CPU cycles per line are in the same range as the double-speed Color, with a multiplier besides.</li>
-  <li>What Mode 7 still does better: the texture is correct everywhere (the city beside an angled road is the true city), any heading works with no cone, and nothing is precomputed.</li>
-  <li>What this method does better:
+  <li>The row is absolute here, not relative to the line (the Color shows row LY + SCY; this sets the row itself). So the NES line record would hold m directly, and the subtraction goes away.</li>
+  <li>Timing: an NTSC NES has 113&#8532; CPU cycles per scanline. HBlank (dots 256-340 of 341) is about 28 of them. With X and Y loaded beforehand, the two writes that must land in HBlank take 8 cycles. A CHR bank switch for the stripes (<code>sta $8001</code>, with <code>$8000</code> set earlier) adds 4. It fits, but only in cycle-counted code.</li>
+  <li>No line interrupt: the NES has none of its own. The MMC3's scanline counter can raise one, but entering and leaving it on every line would cost more than the writes. As in part 1's <code>RASTER_LINE</code> macro, the 80 ground lines become one timed loop: 80 &times; 113&#8532; &asymp; 9,100 of the frame's 29,780 CPU cycles. Each line still has some 70 spare cycles in that loop, enough for fixed-cost work such as finishing one line of the next frame's line records.</li>
+  <li>The line record grows to four bytes: nametable bits, row, X, and a CHR bank. The bank number can do two jobs:
     <ul>
-      <li>It uses ordinary background layers, so the others stay free for sky, status bar, parallax or a second road.</li>
-      <li>It needs no mid-screen mode switch.</li>
-      <li>The same data and code shape work on machines that only have per-line scroll.</li>
+      <li>pick the recoloured copy of the tiles for this line's stripes (part 1's replacement for the palette);</li>
+      <li>pick the band of rows, since the ground picture has about 340 different tiles and an NES pattern table holds 256.</li>
     </ul>
   </li>
-  <li class="reuse"><strong>To reuse:</strong> anywhere a DMA engine can feed scroll registers per line (SNES HDMA, or the GBA's HBlank DMA), the line interrupt's cost vanishes, and what is left is the chain walk and finalize, a few thousand cycles a frame.</li>
+  <li>Sky and status bar: the NES has no window layer. Both are the same four-write split with another nametable number: once at the horizon, once at the status bar.</li>
+  <li>CPU budget: after the timed loop, the 6502 at 1.79 MHz has about 20,700 cycles a frame for everything else. On the Color the chain walk alone averages 11,200 of 35,112 machine cycles, and 6502 code is not faster cycle for cycle. So an NES version would most likely draw a new road picture every other frame (30 a second), with the timed loop replaying the last line buffer on every frame, as the first F-Sub 2 did.</li>
+  <li>ROM: F-Sub 2's 3.6 MB of pictures is far beyond common NES boards (the MMC3 addresses 512 KB of program ROM, the MMC5 1 MB). Storing a picture every 32 units instead of 16, and every 7.5 degrees instead of 3.75, needs a quarter of the data, about 250 KB a track. The run-time steps would then cover 0-31.5 units forward and &plusmn;3.75 degrees of turn, at some cost in accuracy that has not been measured.</li>
+  <li>Sprites: 64 sprites, at most 8 on a line. A 16-pixel rival is two sprites wide, so four cars side by side fill a line. Like other NES games, it would rotate which ones show (flicker).</li>
+  <li>The look is easy: the NES palette has four greys (<code>$0F</code>, <code>$00</code>, <code>$10</code>, <code>$30</code>), which is F-Sub 2 with COLOUR off.</li>
+  <li class="reuse"><strong>To reuse:</strong> on a machine without a line interrupt, the line buffer becomes the data for one cycle-timed loop. Do every write that only touches a temporary register early in the line, and keep HBlank for the few writes that take effect at once.</li>
 </ul>
 </section>
 
@@ -1133,7 +1185,7 @@ StatISR:
       <li>Optionally, palette changes per line for the sense of speed.</li>
       <li>ROM for the pictures (about 1 MB a track at these settings), or a CPU fast enough to work out fewer of them.</li>
     </ul>
-    The Game Boy Color, SNES, GBA and PC Engine qualify. The original Game Boy can write SCY per line too, but at half the speed the line interrupt alone would take about half the CPU. On the Mega Drive, vertical scroll per line means writing vertical scroll memory from the horizontal interrupt. <!-- EDIT: double-check the Mega Drive and PC Engine claims before publishing. -->
+    The Game Boy Color, GBA and PC Engine qualify, and so does the SNES (its HDMA can feed the scroll registers every line with no CPU at all). The NES does with cycle-timed code and a mapper (see above). The original Game Boy can write SCY per line too, but at half the speed the line interrupt alone would take about half the CPU. On the Mega Drive, vertical scroll per line means writing vertical scroll memory from the horizontal interrupt. <!-- EDIT: double-check the Mega Drive and PC Engine claims before publishing. -->
   </li>
   <li>The steps:</li>
 </ul>

@@ -865,7 +865,7 @@ def fig_spacetime():
 
 # ----------------------------------------------------------------------------------------
 # Side by side: the first F-Sub 2 (30 a second) and F-Sub 2 now (60), same track, same driver
-VERSUS = ('old2', 'weave120', 0, 980)           # captures (old, new), frames: both from the grid
+VERSUS = ('old2', 'weave120', 0, 1280)          # captures (old, new), frames: from the grid through the second bend
 
 
 class OldRun:
@@ -928,7 +928,177 @@ def fig_versus():
     print('f2-versus.mp4', W, Hh, '%d KB' % (os.path.getsize(out) // 1024), '%.1f s' % ((b - a) / 60))
 
 
-FIGS = {'scan': fig_scan, 'ground': fig_ground, 'blinds': fig_blinds, 'whatif': fig_whatif, 'pipeline': fig_pipeline, 'bytes': fig_bytes, 'frametime': fig_frametime, 'clip': fig_clip, 'library': fig_library, 'spacetime': fig_spacetime, 'versus': fig_versus}
+# ----------------------------------------------------------------------------------------
+# Diagrams for the maths: the camera, and the car's state
+SS = 2                                           # drawn at twice the size, then halved (smooth lines)
+
+
+class Pen:
+    def __init__(self, w, h):
+        self.im = Image.new('RGB', (w * SS, h * SS), BG)
+        self.dr = ImageDraw.Draw(self.im)
+
+    def line(self, pts, col=INK, w=2, dash=0):
+        pts = [(x * SS, y * SS) for x, y in pts]
+        if not dash:
+            self.dr.line(pts, fill=col, width=w * SS)
+            return
+        for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+            n = max(1, int(math.hypot(x1 - x0, y1 - y0) / (dash * SS)))
+            for k in range(0, n, 2):
+                a, b = k / n, min(1, (k + 1) / n)
+                self.dr.line((x0 + (x1 - x0) * a, y0 + (y1 - y0) * a, x0 + (x1 - x0) * b, y0 + (y1 - y0) * b), fill=col, width=w * SS)
+
+    def arrow(self, a, b, col=INK, w=2, head=9):
+        self.line([a, b], col, w)
+        ang = math.atan2(b[1] - a[1], b[0] - a[0])
+        for da in (2.6, -2.6):
+            self.line([b, (b[0] + head * math.cos(ang + da), b[1] + head * math.sin(ang + da))], col, w)
+
+    def dot(self, p, col=INK, r=5):
+        self.dr.ellipse(((p[0] - r) * SS, (p[1] - r) * SS, (p[0] + r) * SS, (p[1] + r) * SS), fill=col)
+
+    def text(self, xy, t, size=17, col=INK, bold=False, mono=False, anchor='la'):
+        self.dr.text((xy[0] * SS, xy[1] * SS), t, font=font(size * SS, bold, mono), fill=col, anchor=anchor)
+
+    def done(self, path):
+        im = self.im.resize((self.im.width // SS, self.im.height // SS), Image.LANCZOS)
+        im.save(path)
+        print(os.path.basename(path), im.size)
+
+
+def fig_camera():
+    """The pinhole camera behind every number: from the side (lines) and from above (x).
+    Both views are drawn to scale, so the rays cross the screen where the formulas say."""
+    P = Pen(1200, 480)
+    P.text((0, 4), 'The camera that every picture is taken with', 22, INK, True)
+    # --- from the side, at 0.8 px a unit: camera 104 up, screen 160 out, points at z = 208, 520
+    k = 0.8
+    P.text((0, 44), 'From the side', 17, QUIET, True)
+    ox, oy = 90, 120
+    gy = oy + 104 * k
+    P.line([(60, gy), (620, gy)], QUIET, 2)
+    P.text((620, gy + 8), 'ground', 14, QUIET, anchor='ra')
+    P.line([(ox, oy), (620, oy)], FAINT, 1, dash=4)
+    P.text((620, oy - 22), 'horizon: screen line 48', 14, QUIET, anchor='ra')
+    P.line([(ox, oy), (ox, gy)], FAINT, 1, dash=4)
+    P.text((ox + 6, (oy + gy) / 2 - 9), '104', 15, INK)
+    fx = ox + 160 * k
+    P.line([(fx, oy - 16), (fx, gy + 4)], CYAN, 3)
+    P.text((fx - 4, oy - 36), 'screen', 14, CYAN, anchor='ma')
+    P.text(((ox + fx) / 2, oy - 22), '160', 15, INK, anchor='ma')
+    for z, col, name in ((208, ORANGE, 'z = 208: the car'), (520, PINK, 'z = 520')):
+        gx = ox + z * k
+        d = 16640 / z
+        P.line([(ox, oy), (gx, gy)], col, 2)
+        P.dot((gx, gy), col, 5)
+        P.dot((fx, oy + d * k), col, 4)
+        P.text((gx, gy + 10), name, 14, col, anchor='ma')
+        P.text((fx + 8, oy + d * k - 9), 'd = %d' % round(d), 14, col)
+    P.dot((ox, oy), ORANGE, 6)
+    P.text((ox - 12, oy - 9), 'camera', 15, ORANGE, anchor='ra')
+    y = gy + 56
+    for t, col in (('A ground point z units ahead is seen d lines below the horizon:', INK),
+                   ('    d = 160 × 104 / z = 16,640 / z      (similar triangles)', INK),
+                   ('The car, 208 units ahead, is on ground line 80 (screen line 128).', ORANGE),
+                   ('The furthest ground line shown, d = 8, is 2,080 units ahead.', QUIET)):
+        P.text((20, y), t, 16, col, mono=t.startswith('    '))
+        y += 26
+    # --- from above, at 0.5 px a unit: the screen 160 out, a point at u = 66, z = 240
+    k2 = 0.6
+    X0 = 680
+    P.text((X0, 44), 'From above', 17, QUIET, True)
+    cx, cy = X0 + 110, 450
+    zf = 600
+    P.line([(cx, cy), (cx - zf * k2 / 2, cy - zf * k2)], FAINT, 1)
+    P.line([(cx, cy), (cx + zf * k2 / 2, cy - zf * k2)], FAINT, 1)
+    P.line([(cx, cy), (cx, cy - zf * k2 - 6)], FAINT, 1, dash=4)
+    sy = cy - 160 * k2
+    P.line([(cx - 80 * k2, sy), (cx + 80 * k2, sy)], CYAN, 3)
+    P.text((cx - 80 * k2 - 6, sy - 9), 'x = 0', 14, CYAN, anchor='ra')
+    P.text((cx + 80 * k2 + 6, sy - 9), '160', 14, CYAN)
+    pu, pz = 120, 520
+    pt = (cx + pu * k2, cy - pz * k2)
+    P.line([(cx, cy), pt], PINK, 2)
+    P.dot(pt, PINK, 5)
+    P.line([(cx, pt[1]), pt], PINK, 1, dash=3)
+    P.text((cx + pu * k2 / 2, pt[1] - 22), 'u', 16, PINK, anchor='ma')
+    P.text((cx - 8, cy - pz * k2 / 2 - 10), 'z', 16, PINK, anchor='ra')
+    P.dot((cx + 80 * k2 * pu / (pz / 2), sy), PINK, 4)
+    P.dot((cx, cy), ORANGE, 6)
+    P.text((cx + 10, cy - 10), 'camera', 15, ORANGE)
+    T = X0 + 250
+    y = 90
+    for t, col, mono in (('x = 80 + 160 × u / z', PINK, True), ('  = 80 + u × d / 104', PINK, True), ('', INK, False),
+                         ('The screen is 160 px wide and 160', QUIET, False), ('px from the camera, so a point at', QUIET, False),
+                         ('u = z/2 lands on its edge: the', QUIET, False), ('view is 2 atan(1/2) = 53° wide.', QUIET, False), ('', INK, False),
+                         ('On ground line d, one unit', QUIET, False), ('sideways is d / 104 pixels.', QUIET, False)):
+        P.text((T, y), t, 18 if mono else 15, col, mono=mono)
+        y += 28 if mono else 22
+    P.done(OUT + 'f2-camera.png')
+
+
+def fig_state():
+    """The car's state in the picture's own terms: s, a, theta, and why a is a pure slide."""
+    P = Pen(1100, 500)
+    P.text((0, 4), 'The car\'s state: s, a and θ', 22, INK, True)
+    th = math.radians(28)
+    # a straight piece of road, running up the page
+    rx = 300
+    for x, col in ((rx - 120, QUIET), (rx + 120, QUIET)):
+        P.line([(x, 470), (x, 60)], col, 2)
+    P.line([(rx, 470), (rx, 60)], FAINT, 1, dash=6)
+    P.text((rx + 6, 60), 'centre line', 14, QUIET)
+    S = (rx, 300)                                 # where the car's across-line meets the centre line
+    a = 95
+    right = (math.cos(th), math.sin(th))          # the car's right axis (screen y grows down)
+    fwd = (math.sin(th), -math.cos(th))
+    Pc = (S[0] + a * right[0], S[1] + a * right[1])
+    P.line([(S[0] - 140 * right[0], S[1] - 140 * right[1]), (S[0] + 190 * right[0], S[1] + 190 * right[1])], CYAN, 2, dash=5)
+    P.dot(S, CYAN, 6)
+    P.text((S[0] - 16, S[1] - 8), 's', 20, CYAN, True, anchor='ra')
+    P.dot(Pc, INK, 7)
+    P.arrow(Pc, (Pc[0] + 80 * fwd[0], Pc[1] + 80 * fwd[1]), INK, 3)
+    P.text((Pc[0] + 80 * fwd[0] + 6, Pc[1] + 80 * fwd[1] - 20), 'car', 16, INK)
+    mid = ((S[0] + Pc[0]) / 2, (S[1] + Pc[1]) / 2)
+    P.text((mid[0] + 4, mid[1] + 8), 'a', 20, CYAN, True)
+    # theta between the road's direction and the car's heading
+    P.line([(Pc[0], Pc[1]), (Pc[0], Pc[1] - 70)], FAINT, 1, dash=4)
+    for k in range(12):
+        a0, a1 = -math.pi / 2 + th * k / 12, -math.pi / 2 + th * (k + 1) / 12
+        P.line([(Pc[0] + 50 * math.cos(a0), Pc[1] + 50 * math.sin(a0)), (Pc[0] + 50 * math.cos(a1), Pc[1] + 50 * math.sin(a1))], ORANGE, 2)
+    P.text((Pc[0] + 14, Pc[1] - 76), 'θ', 20, ORANGE, True)
+    # the two cameras, 208 behind along the same heading
+    C0 = (S[0] - 120 * fwd[0], S[1] - 120 * fwd[1])
+    C1 = (Pc[0] - 120 * fwd[0], Pc[1] - 120 * fwd[1])
+    P.line([C0, S], PINK, 1, dash=3)
+    P.line([C1, Pc], PINK, 1, dash=3)
+    P.dot(C0, PINK, 5)
+    P.dot(C1, PINK, 5)
+    P.arrow(C0, C1, PINK, 2)
+    P.text((C0[0] - 10, C0[1] + 2), 'picture\'s camera', 14, PINK, anchor='ra')
+    P.text((C1[0] + 10, C1[1] + 2), 'car\'s camera', 14, PINK)
+    # the words
+    X = 560
+    lines_ = [('s', CYAN, 'where the line through the car, square to its heading,'), ('', CYAN, 'meets the centre line (units along the lap)'),
+              ('a', CYAN, 'how far along that line the car is (+ = right)'),
+              ('θ', ORANGE, 'the car\'s heading against the road at s'),
+              ('', INK, ''),
+              ('', PINK, 'Both cameras sit 208 units behind their point, looking'), ('', PINK, 'the same way. So the car\'s camera is the stored picture\'s'),
+              ('', PINK, 'camera slid sideways by exactly a: a shear, which is exact.'),
+              ('', INK, ''),
+              ('', INK, 'Driving u units forward:   s grows by u / cos θ'), ('', INK, '                           a grows by u tan θ'),
+              ('', INK, 'and in a bend, θ turns by the bend\'s curvature times the'), ('', INK, 'growth of s. Exact on straights and arcs.')]
+    y = 70
+    for sym_, col, t in lines_:
+        if sym_:
+            P.text((X, y), sym_, 19, col, True)
+        P.text((X + 30, y + 1), t, 15, col if col != INK else INK)
+        y += 27
+    P.done(OUT + 'f2-state.png')
+
+
+FIGS = {'scan': fig_scan, 'ground': fig_ground, 'blinds': fig_blinds, 'whatif': fig_whatif, 'pipeline': fig_pipeline, 'bytes': fig_bytes, 'frametime': fig_frametime, 'clip': fig_clip, 'library': fig_library, 'spacetime': fig_spacetime, 'versus': fig_versus, 'camera': fig_camera, 'state': fig_state}
 
 if __name__ == '__main__':
     names = sys.argv[1:] or list(FIGS)
