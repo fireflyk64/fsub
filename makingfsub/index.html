@@ -129,6 +129,9 @@
   nav.toc li { margin: .2em 0; break-inside: avoid; }
   nav.toc summary { cursor: pointer; font-weight: 600; }
   nav.toc .toc-part { margin: 14px 0 0; font-weight: 600; }
+  aside.box { background: var(--card); border: 1px solid var(--rule); border-radius: 10px; padding: 14px 18px 6px; margin: 28px 0; }
+  aside.box h3 { margin: 0 0 6px; font-size: 19px; }
+  aside.box ul { margin: 0; }
   section > .kicker { margin: 72px 0 -40px; }
   footer { border-top: 1px solid var(--rule); margin-top: 64px; padding-top: 16px; color: var(--muted); font-size: 14px; }
   .map-key {
@@ -734,6 +737,30 @@ The line number is the low byte of the address, and <code>inc h</code> adds one 
     </ul>
   </li>
 </ul>
+<aside class="box" aria-labelledby="f2-rom-box">
+<!-- EDIT: Added because it is the first question a reader asks ("why does the 60 Hz fix need all
+     that ROM, and is it holding SCX/SCY?"). Keep it short; the sections below have the details. -->
+<h3 id="f2-rom-box">What is in the 8 MB ROM?</h3>
+<ul>
+  <li><strong>Not SCX and SCY.</strong> The ROM holds the road's outline: for each spot on the lap (every 16 units) and each heading (every 3.75 degrees), where the road's left and right edges fall on the screen. Each outline is two short chains of (line, x) points, about 30 bytes. That is 29,696 outlines and about 1 MB per track.</li>
+  <li><strong>SCX and SCY are the cheap part.</strong> Turning "the road on line 80 runs from off the left edge to x = 66" into SCY = 245 and SCX = 119 is a table lookup by the road's width. All 80 lines, with their palettes, take about 4,500 cycles a frame.</li>
+  <li><strong>The edges are the hard part.</strong> Knowing where the edges fall means walking the winding course ahead of the car, projecting it onto the screen and clipping it. The first F-Sub 2 did that while it ran, at about 30,000 cycles a picture, so it managed 30 a second. Now it is done once, offline, for every spot and heading.</li>
+  <li><strong>Every frame:</strong>
+    <ul>
+      <li>pick the nearest stored outline;</li>
+      <li>nudge its 10-15 points for how far past that spot the car is, the heading left over and the car's place across the road (all by table);</li>
+      <li>join the points into a left and right edge on all 80 lines;</li>
+      <li>look up SCY and SCX for each line.</li>
+    </ul>
+  </li>
+  <li><strong>Why not store SCX and SCY?</strong>
+    <ul>
+      <li>Size: 80 lines &times; 2 bytes is 160 bytes a picture instead of about 30, about 19 MB for four tracks, which is over MBC5's 8 MB.</li>
+      <li>Finished per-line numbers can't be nudged. Driving forward moves each edge onto different lines and turning bends it, so every unit of distance, fraction of a degree and place across the road would need its own picture. A dozen points can be moved; 160 finished numbers can't.</li>
+    </ul>
+  </li>
+</ul>
+</aside>
 </section>
 
 <section id="f2-scy">
