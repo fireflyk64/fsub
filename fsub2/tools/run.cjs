@@ -118,8 +118,8 @@ function parseScript(text) {
     if (process.env.NOSE && rb(sym.wAir)) held[process.env.NOSE] = true;          // NOSE=D|U: held while in the air
     for (const k of Object.keys(setters)) setters[k](e, held[k] ? 1 : 0);
     for (const pk of (process.env.POKE || '').split(',').filter(Boolean)) {     // POKE=wLap=3@2000,...
-      const mm = /^(\w+)=(\d+)@(\d+)$/.exec(pk);
-      if (mm && +mm[3] === f) m.HEAPU8[wram + sym[mm[1]] - 0xC000] = +mm[2];
+      const mm = /^(\w+)(?:\+(\d+))?=(\d+)@(\d+)$/.exec(pk);
+      if (mm && +mm[4] === f) m.HEAPU8[wram + sym[mm[1]] + +(mm[2] || 0) - 0xC000] = +mm[3];
     }
     if (!process.env.MORTAL && sym.wHealth) m.HEAPU8[wram + sym.wHealth - 0xC000] = 64;   // (the test drivers lean on rails: keep them in the race)
     for (;;) {

@@ -710,6 +710,9 @@ Grip:
 ; of a tight bend the car was a whole road's width out before it counted as there.)
 ; In wA's units R = 4815 / curve3, X = RAIL_AT.
 RailTest:
+    ld a, [wBoom]                           ; a wreck stays where it blew up: out past the rail,
+    or a                                    ; if that is where it came down
+    ret nz
     ; in the air there is no rail: the car may fly out over it, and if it comes down off the
     ; road it is gone (.hit, on the frame after it lands)
     ld a, [wAir]

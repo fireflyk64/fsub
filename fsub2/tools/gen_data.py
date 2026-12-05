@@ -437,17 +437,19 @@ def patch_tiles():
         return out
 
     out += five_sizes(full)
-    # the wreck: three frames of a burst, 16 x 16 (two sprites each), then nothing
-    yy, xx = np.mgrid[0:16, 0:16]
-    r = np.hypot(xx - 7.5, yy - 7.5)
-    ang = np.arctan2(yy - 7.5, xx - 7.5)
-    for k, (r0, r1) in enumerate(((0, 4.5), (2.5, 6.5), (5, 8.2))):
-        spikes = r1 + 1.5 * np.cos(ang * 6 + k)
-        burst = np.where((r >= r0) & (r <= spikes), np.where((xx + yy + k) % 3 == 0, 2, 1), 0)
-        burst = np.where((burst > 0) & ((r > spikes - 1.2) | (r < r0 + 1.0)), 3, burst)   # a black rim
-        for tx in (0, 1):
-            out += tile_bytes(burst, tx, 0) + tile_bytes(burst, tx, 1)
-    out += bytes(64)                                  # (gone)
+    # the wreck: noise, as fsub's (an 8-bit shift register's): four 8 x 16 pieces of it dense,
+    # then four thinned out.  The game picks two of them at random, flipped at random, every
+    # few frames (rivals.asm, .wrecked): smoke that churns, with no tile written.
+    reg = 0xA5
+    def noise():
+        nonlocal reg
+        reg = (reg >> 1) ^ (0xB8 if reg & 1 else 0)
+        return reg
+    for thin in (False, True):
+        for _ in range(4):
+            for _ in range(32):
+                v = noise()
+                out.append(v & ((v >> 1) | ((v & 1) << 7)) if thin else v)
     mk = np.zeros((16, 8), dtype=int)                 # the player's mark on the course map
     for y, xs in enumerate(((1,), (0, 1, 2), (0, 2))):
         for x in xs:

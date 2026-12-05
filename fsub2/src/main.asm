@@ -2960,6 +2960,7 @@ wSceneBank: ds 1                            ; the bank of the scenery pages (Sta
 wFadeLeft: ds 1                             ; frames of that turning left
 wLanded:   ds 1                             ; the car came down this frame
 wBoom:     ds 1                             ; frames since the car blew up (0: it has not)
+wBoomPick: ds 2                             ; which noise each half of the wreck is, and its flips
 wMapTurn:  ds 1                             ; whose turn on the course map, and which half of it
 wMapBefore: ds 1
 wMapAt:    ds 8                             ; the step each car's dot is at

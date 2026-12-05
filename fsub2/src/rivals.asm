@@ -1176,31 +1176,9 @@ ENDC
 .player
     ld a, 1
     ldh [hRflag], a
-    ; wrecked: the car is a burst, three frames of it, and then is not there
-    ld hl, wBoom
-    ld a, [hl]
+    ld a, [wBoom]
     or a
-    jr z, .whole
-    cp 3 * BOOM_FRAMES + 1
-    jr nc, .burst
-    inc [hl]
-.burst
-    dec a
-    ld c, BOOM_TILE - 4
-.frame
-    inc c
-    inc c
-    inc c
-    inc c
-    sub BOOM_FRAMES
-    jr nc, .frame
-    ld a, c
-    cp BOOM_TILE + 16
-    jr c, .whole + 1
-    ld a, BOOM_TILE + 12
-    jr .whole + 1
-.whole
-    xor a
+    jr nz, .wrecked
     ldh [hHeroTile], a
     ld a, [wWall]                           ; scraping the rail: the car rattles, a pixel
     or a                                    ; side to side
@@ -1268,6 +1246,70 @@ ENDC
     ld [de], a
     inc e
     xor a
+    ld [de], a
+    inc e
+    ret
+
+; wrecked: the car is noise where it stood (fsub's wreck), dense and then thinner, a new pick
+; of the pieces and their flips every BOOM_STEP pictures, and then is not there
+.wrecked
+    ld hl, wBoom
+    ld b, 0                                 ; (gone: both sprites off the screen)
+    cp BOOM_END
+    jr nc, .wreckY
+    inc [hl]
+    dec a
+    ld c, a
+    and BOOM_STEP - 1
+    jr nz, .picked
+    inc hl
+    ld a, [hl]
+    ld b, a
+    add a
+    add a
+    add b
+    add 61
+    ld [hl+], a
+    ld a, [hl]
+    ld b, a
+    add a
+    add a
+    add b
+    add 199
+    ld [hl], a
+.picked
+    ld a, [wZ + 1]
+    cpl
+    add HORIZON_Y + CAR_LINE - 8 + 16 + 1
+    ld b, a
+.wreckY
+    ld a, [wBoom]
+    cp BOOM_THIN + 1
+    ld c, BOOM_TILE
+    jr c, .dense
+    ld c, BOOM_TILE + 8
+.dense
+    ld hl, wBoomPick
+    ld a, 72 + 8
+    call .half
+    ld a, 80 + 8
+.half                                       ; a = x, b = y, c = the tiles, hl = the pick
+    push af
+    ld a, b
+    ld [de], a
+    inc e
+    pop af
+    ld [de], a
+    inc e
+    ld a, [hl]
+    rrca
+    rrca
+    and 6
+    add c
+    ld [de], a
+    inc e
+    ld a, [hl+]
+    and OAMF_XFLIP | OAMF_YFLIP
     ld [de], a
     inc e
     ret
