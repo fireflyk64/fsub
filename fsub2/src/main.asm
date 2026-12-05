@@ -358,21 +358,37 @@ Start:                                      ; (again from here for another track
     call Copy
     xor a
     ldh [rVBK], a
-    ld a, BCPSF_AUTOINC
-    ldh [rBCPS], a
-    ld de, PalData                          ; the ground's palettes: grey, or the track's tint
-    ld hl, TRK + TRK_BGPAL
+    ld a, BCPSF_AUTOINC                     ; the background's palettes: grey, or with COLOUR
+    ldh [rBCPS], a                          ; ON the colour scheme the track has for these
+    ld hl, TRK + TRK_BGPAL                  ; rivals (SchemeOf: NEO CITY's goes by RIVALS)
     ld a, [wColour]
     or a
     jr z, .palGrey
-    ld de, TRK + TRK_PALDATA_C
-    ld hl, TRK + TRK_BGPAL_C
+    ld a, [wTrack]
+    ld b, a
+    add a
+    add b
+    add a                                   ; x 6
+    ld b, a
+    ld a, [wLevel]
+    add b
+    add LOW(SchemeOf)
+    ld l, a
+    adc HIGH(SchemeOf)
+    sub l
+    ld h, a
+    ld a, BANK_SCENE
+    BANK_A
+    ld a, [hl]
+    ld [wScheme], a
+    ld l, a
+    ld h, 0
+    REPT 6
+        add hl, hl
+    ENDR
+    ld de, SchemePals
+    add hl, de
 .palGrey
-    push hl
-    ld hl, wPalData
-    ld bc, 256
-    call Copy
-    pop hl
     ld b, 64
 .bgPal
     ld a, [hl+]
@@ -2076,20 +2092,20 @@ RamCodeSrcEnd:
 ; whole picture in about four seconds.  (In bank 0: it reads another bank's palettes.)
 SECTION "scenery", ROM0
 ScenePage:                                  ; a = scenery -> a = the page of its palettes
-    ld c, a
-    ld a, [wColour]
-    ld b, a
-    add a
-    add b
-    add c
-    ld c, a
+    ld c, a                                 ; (in BANK_SCENE): the track's, in grey, or its
+    ld a, [wColour]                         ; colour scheme's
+    or a
     ld a, [wTrack]
+    ld b, HIGH(SceneryGrey)
+    jr z, .three
+    ld a, [wScheme]
+    ld b, HIGH(SchemePages)
+.three
+    ld e, a
     add a
-    ld b, a
-    add a
-    add b                                   ; x 6
+    add e
     add c
-    add $40
+    add b
     ret
 SceneStep:
     ld a, [wFadeLeft]
@@ -2145,7 +2161,14 @@ FadeOrder:
     INCBIN "build/fade_order.bin"
 
 SECTION "scenery palettes", ROMX[$4000], BANK[BANK_SCENE]
+SceneryGrey:                                ; three pages a track (its sceneries), in grey
     INCBIN "build/scenery.bin"
+SchemePages:                                ; three a colour scheme (tools/gen_data.py SCHEMES)
+    INCBIN "build/schemes.bin", 0, NUM_SCHEMES * 3 * 256
+SchemePals:                                 ; the background's 8 palettes, by scheme
+    INCBIN "build/schemes.bin", NUM_SCHEMES * 3 * 256, NUM_SCHEMES * 64
+SchemeOf:                                   ; by track and RIVALS: its scheme
+    INCBIN "build/schemes.bin", NUM_SCHEMES * (3 * 256 + 64), 4 * 6
 
 SECTION "sky record", ROM0
 SkyRec:
@@ -2433,6 +2456,7 @@ wLastChunk: ds 1
 wLapDebt:  ds 1
 wSceneNow: ds 1                             ; the scenery the ground is, or is turning into
 wScenePage: ds 1
+wScheme:   ds 1                             ; COLOUR ON: the colour scheme (Start)
 wFadeLeft: ds 1                             ; frames of that turning left
 wLanded:   ds 1                             ; the car came down this frame
 wBoom:     ds 1                             ; frames since the car blew up (0: it has not)

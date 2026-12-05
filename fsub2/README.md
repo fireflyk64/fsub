@@ -61,6 +61,9 @@ tick each when it is in and measured.
       EXPERT), mode (RACE, PRACTICE, LINK, LEARN: fsub's numbers), engine note, and
       COLOUR: OFF (the default) is all grey, as fsub and fsub2 were; ON tints each track's city
       and sky and gives the rivals liveries, the patches and the energy cells their colours.
+      ON goes by colour scheme (tools/gen_data.py SCHEMES, SCHEME_OF; bank 3): NEO CITY's goes
+      by RIVALS (NONE..EASY blue, NORMAL muted with yellow stripes, HARD violet, EXPERT amber),
+      OLD PORT is amber, BLUE DEEP and GOLD WIND keep their tints.
       In a race Select toggles the engine note, Select+Start is the menu
 - [x] Course map (fsub2's own generator, its 24-line layout): the lap at the top of the
       screen, rivals as pixels on it, the player a small mark (a sprite; not yet an arrow that
