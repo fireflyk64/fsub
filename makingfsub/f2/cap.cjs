@@ -1,13 +1,13 @@
-// Captures of fsub2 (fsub2fresh) for the write-up's figures: every frame's screen, the car's
+// Captures of fsub2 (then called fsub2fresh) for the write-up's figures: every frame's screen, the car's
 // state, the line buffer the screen was drawn from, and the ground's palettes.
 // usage: [TRACK=n LEVEL=n CAR=n] node cap.cjs OUTDIR FRAMES DRIVER [ROM]
-//   DRIVER: racer | auto | weave | none           ROM: default ../../fsub2fresh/build/fsub2.gb
+//   DRIVER: racer | auto | weave | none           ROM: default ../../fsub2/build/fsub2.gb
 //   PROF=a-b (with a ROM built with -D PROF): sample the program counter, LY and the main
 //   loop's phase every 19 ticks during frames a..b, into OUTDIR/prof.json
 // writes OUTDIR/frames.rgba (160x144 RGBA, every frame) and OUTDIR/states.json
 const fs = require('fs');
 const path = require('path');
-const FRESH = path.join(__dirname, '../../fsub2fresh');
+const FRESH = path.join(__dirname, '../../fsub2');
 const BINJGB = process.env.BINJGB || path.join(__dirname, '../../../binjgb/out/Wasm');
 const Binjgb = require(path.join(BINJGB, 'binjgb.js'));
 
@@ -38,7 +38,7 @@ const Binjgb = require(path.join(BINJGB, 'binjgb.js'));
   const at = sym.wTrack - 0xC000;
   [['TRACK', 0], ['CAR', 0], ['LEVEL', 1], ['MODE', 0], ['ENGINE', 0], ['COLOUR', 0]].forEach(([k, d], i) => { m.HEAPU8[wram + at + i] = +(process.env[k] || d); });
   m._set_joyp_start(e, 1); frame1(); frame1(); frame1(); m._set_joyp_start(e, 0);
-  const track = JSON.parse(fs.readFileSync(path.join(FRESH, '../fsub2/design/data/tracks.json'))).tracks[+(process.env.TRACK || 0)];
+  const track = JSON.parse(fs.readFileSync(path.join(FRESH, 'design/data/tracks.json'))).tracks[+(process.env.TRACK || 0)];
   const pm = /^(\d+)-(\d+)$/.exec(process.env.PROF || ''), pa = pm ? +pm[1] : -1, pb = pm ? +pm[2] : -1;
   const video = fs.openSync(path.join(outDir, 'frames.rgba'), 'w');
   const states = [], prof = [];

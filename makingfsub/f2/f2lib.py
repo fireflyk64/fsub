@@ -6,7 +6,7 @@ import sys
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-TOOLS = os.path.join(HERE, '..', '..', 'fsub2fresh', 'tools')
+TOOLS = os.path.join(HERE, '..', '..', 'fsub2', 'tools')
 sys.path.insert(0, TOOLS)
 import common            # noqa: E402
 import gen_data          # noqa: E402

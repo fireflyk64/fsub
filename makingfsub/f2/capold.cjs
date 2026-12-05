@@ -1,11 +1,12 @@
-// Captures of the first F-Sub 2 (fsub2/, the 30 Hz build the page plays as ?build=old), driven
+// Captures of the first F-Sub 2 (the 30 Hz build the page plays as ?build=old; its source is the
+// git tag fsub2-30hz, which make.sh builds into ../cap2/fsub2-30hz/fsub2), driven
 // like cap.cjs's weave3: S-curves about the middle of the road, around what lies on it.
 // usage: [TRACK=n LEVEL=n PERIOD=frames] node capold.cjs OUTDIR FRAMES [ROM]
-//   ROM: default ../../fsub2/fzero.gb (its .sym beside it)
+//   ROM: default ../cap2/fsub2-30hz/fsub2/fzero.gb (its .sym beside it)
 // writes OUTDIR/frames.rgba (160x144 RGBA, every frame) and OUTDIR/states.json
 const fs = require('fs');
 const path = require('path');
-const OLD = path.join(__dirname, '../../fsub2');
+const OLD = path.join(__dirname, '../cap2/fsub2-30hz/fsub2');
 const BINJGB = process.env.BINJGB || path.join(__dirname, '../../../binjgb/out/Wasm');
 const Binjgb = require(path.join(BINJGB, 'binjgb.js'));
 
