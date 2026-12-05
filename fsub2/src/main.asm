@@ -545,6 +545,10 @@ Boot:
     jr nz, .kept
     ld a, 3                                 ; rivals: NORMAL
     ld [wLevel], a
+IF !DEF(DMG)
+    ld a, 1                                 ; colour: MORNING
+    ld [wColour], a
+ENDC
     ld a, BANK_GFX
     BANK_A
     jp Menu
