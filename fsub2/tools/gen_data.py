@@ -257,7 +257,7 @@ TRK_SIZE = 9984 + 1280 + 64 + 64 + 256 + 64
 SCENERY_SETS = {0: ("city", "underpass", "water"), 1: ("fields", "underpass", "city")}
 
 
-def scenery_colours(pal, kind, tint):
+def scenery_colours(pal, kind, tint, look=None):
     """A ground palette's two city colours as another scenery: the same pattern of shades,
     seen as an underpass (dark), water (dark and flat, blue in colour) or fields (pale; wheat
     in colour).  tint: the track's, with COLOUR ON; None for grey."""
@@ -266,9 +266,9 @@ def scenery_colours(pal, kind, tint):
         c = pal[i] | (pal[i + 1] << 8)
         v = c & 31                                    # (the base is grey)
         if kind == "city":
-            ch = [v * t for t in (tint or (1, 1, 1))]
+            ch = city_rgb(v, look, tint) if tint else (v, v, v)
         elif kind == "underpass":
-            ch = [v * 0.35 * t for t in (tint or (1, 1, 1))]
+            ch = [x * 0.35 for x in (city_rgb(v, look, tint) if tint else (v, v, v))]
         elif kind == "water":
             ch = (v * 0.2, v * 0.5 + 3, v * 0.8 + 8) if tint else (4 + v * 0.3,) * 3
         else:                                         # fields
@@ -277,6 +277,37 @@ def scenery_colours(pal, kind, tint):
     return out
 TINTS = {"future": (0.72, 0.85, 1.0), "ocean": (0.5, 0.9, 1.0), "plains": (1.0, 0.86, 0.45),
          "oldtown": (1.0, 0.72, 0.55)}
+
+# COLOUR ON, a track's own colours rather than its tint over the greys: the city's four shades
+# (the grey's 31, 21, 10, 0: lit roofs, the second set's roofs and seams, walls, streets) and
+# the sky's palettes 2..4 (night sky / far buildings / lights, the glow under the skyline, the
+# far city band), each colour 0..3 as in the grey.
+# make LOOK=blue (the default), violet or amber: Neo City's scheme (the others keep their tints).
+VARIANT = os.environ.get("LOOK", "blue")
+LOOKS = {
+    "blue": {"future": {
+        "city": ((26, 30, 31), (8, 22, 31), (4, 9, 27), (1, 1, 8)),
+        "sky": (((3, 2, 11), (0, 0, 3), (7, 10, 26), (31, 29, 14)),
+                ((14, 24, 31), (0, 0, 3), (6, 10, 24), (31, 31, 31)),
+                ((22, 26, 31), (9, 14, 30), (4, 6, 20), (1, 1, 7)))}},
+    "violet": {"future": {
+        "city": ((31, 27, 12), (27, 9, 25), (9, 5, 24), (2, 1, 8)),
+        "sky": (((5, 2, 12), (1, 0, 4), (12, 6, 24), (31, 28, 12)),
+                ((31, 12, 20), (1, 0, 4), (14, 5, 18), (31, 31, 31)),
+                ((31, 18, 22), (18, 8, 26), (8, 4, 18), (2, 1, 7)))}},
+    "amber": {"future": {
+        "city": ((31, 30, 24), (31, 19, 3), (5, 9, 25), (1, 2, 9)),
+        "sky": (((2, 3, 12), (0, 0, 4), (6, 9, 22), (31, 27, 8)),
+                ((31, 20, 8), (0, 0, 4), (8, 8, 20), (31, 31, 31)),
+                ((25, 26, 31), (31, 19, 6), (5, 8, 22), (1, 1, 7)))}},
+}[VARIANT]
+
+
+def city_rgb(v, track_look, tint):
+    """A city grey (0..31) in colour: the track's own shade for it, else the grey tinted."""
+    if track_look:
+        return track_look["city"][SHADE.index(v)] if v in SHADE else (v, v, v)
+    return tuple(v * t for t in tint)
 
 
 def tinted(pal, tint):
@@ -547,10 +578,15 @@ def build():
         # COLOUR ON (the menu): the city's shades and the sky's take the track's tint; the road
         # itself stays grey
         tint = TINTS[track["skyline"]]
-        blob += bytes(bgpal[:16]) + tinted(bgpal[16:40], tint) + bytes(bgpal[40:])
+        look = LOOKS.get(track["skyline"])
+        if look:
+            sky = b"".join(rgb(*c) for pal in look["sky"] for c in pal)
+        else:
+            sky = tinted(bgpal[16:40], tint)
+        blob += bytes(bgpal[:16]) + sky + bytes(bgpal[40:])
         pd = bytearray(paldata)
         for i in range(0, 256, 8):
-            pd[i + 4:i + 8] = tinted(pd[i + 4:i + 8], tint)
+            pd[i + 4:i + 8] = scenery_colours(pd[i + 4:i + 8], "city", tint, look)
         blob += bytes(pd)
         blob += bytes(track["scenery_per_chunk"])
         # the ground's palettes for each of the track's three sceneries, grey and in colour
@@ -558,7 +594,7 @@ def build():
             for kind in SCENERY_SETS[track["palette_set"]]:
                 sp = bytearray(paldata)
                 for i in range(0, 256, 8):
-                    sp[i + 4:i + 8] = scenery_colours(sp[i + 4:i + 8], kind, tint if colour else None)
+                    sp[i + 4:i + 8] = scenery_colours(sp[i + 4:i + 8], kind, tint if colour else None, look)
                 scenery += sp
         assert len(blob) == TRK_SIZE, len(blob)
         put(f"track{t}.bin", blob)

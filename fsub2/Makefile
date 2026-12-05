@@ -16,6 +16,9 @@ BANK_port = 9
 #                lighter; edges are within 1 px of true 95.3% of the time, not 97.6%.
 PIC_MAX ?= 40
 export PIC_MAX
+#   LOOK=violet / amber   Neo City's colours with COLOUR ON (the menu); blue is the default.
+LOOK ?= blue
+export LOOK
 
 all: build/fsub2.gb
 
@@ -32,7 +35,11 @@ build/road%.bin: tools/gen_road.py tools/roadgen.py tools/common.py build/option
 build/minimap.bin: tools/minimap/gen_minimap.py tools/minimap/gen_gfx.py tools/minimap/gen_tracks.py tools/minimap/gen_physics.py
 	BORDER=2 $(PY) tools/minimap/gen_minimap.py $@
 
-build/data.inc: tools/gen_data.py tools/road.py tools/common.py build/minimap.bin
+build/look: FORCE
+	@mkdir -p build
+	@echo "LOOK=$(LOOK)" | cmp -s - $@ || echo "LOOK=$(LOOK)" > $@
+
+build/data.inc: tools/gen_data.py tools/road.py tools/common.py build/minimap.bin build/look
 	$(PY) tools/gen_data.py
 
 SONGS = race ocean wind port
