@@ -37,7 +37,7 @@ MenuTitle:
 MenuStart:
     db "PRESS START", 0
 MenuBuild:                                  ; which build this is: the next letter with every ROM
-    db "BUILD S", 0                         ; handed over (so a stale copy can be told)
+    db "BUILD T", 0                         ; handed over (so a stale copy can be told)
 
 Menu:
     di

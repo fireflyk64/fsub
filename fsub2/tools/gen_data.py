@@ -304,12 +304,21 @@ AMBER = {"city": ((31, 30, 24), (31, 19, 3), (5, 9, 25), (1, 2, 9)),
          "sky": (((2, 3, 12), (0, 0, 4), (6, 9, 22), (31, 27, 8)),
                  ((31, 20, 8), (0, 0, 4), (8, 8, 20), (31, 31, 31)),
                  ((25, 26, 31), (31, 19, 6), (5, 8, 22), (1, 1, 7)))}
+EMERALD = {"city": ((24, 31, 26), (6, 28, 18), (2, 13, 14), (0, 3, 5)),
+           "sky": (((1, 6, 8), (0, 2, 2), (3, 14, 13), (28, 31, 14)),
+                   ((10, 30, 22), (0, 2, 2), (2, 12, 11), (31, 31, 31)),
+                   ((20, 30, 26), (8, 24, 18), (3, 12, 11), (0, 3, 4)))}
+CRIMSON = {"city": ((31, 27, 20), (31, 10, 9), (15, 3, 10), (4, 0, 4)),
+           "sky": (((8, 1, 7), (2, 0, 2), (18, 4, 12), (31, 26, 14)),
+                   ((31, 16, 8), (2, 0, 2), (16, 4, 10), (31, 31, 31)),
+                   ((31, 22, 18), (26, 8, 10), (12, 2, 8), (4, 0, 3)))}
 # (track, look): the track's palette set and tint, and its look if it has one
-SCHEMES = [(0, muted_yellow()), (0, BLUE), (0, VIOLET), (0, AMBER),   # 0..3 NEO CITY
-           (1, None), (2, None),                                     # 4 BLUE DEEP, 5 GOLD WIND
-           (3, AMBER)]                                               # 6 OLD PORT
+SCHEMES = [(0, muted_yellow()), (0, BLUE), (0, VIOLET),             # 0..2 NEO CITY
+           (1, None), (2, None),                                     # 3 BLUE DEEP, 4 GOLD WIND
+           (3, AMBER),                                               # 5 OLD PORT
+           (0, EMERALD), (0, CRIMSON)]                               # 6, 7 NEO CITY
 # by track, the scheme for RIVALS NONE, ROOKIE, EASY, NORMAL, HARD, EXPERT
-SCHEME_OF = [(1, 1, 1, 0, 2, 3), (4,) * 6, (5,) * 6, (6,) * 6]
+SCHEME_OF = [(1, 6, 7, 0, 2, 1), (3,) * 6, (4,) * 6, (5,) * 6]
 
 
 def city_rgb(v, track_look, tint):
