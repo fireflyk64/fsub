@@ -38,7 +38,11 @@ DEF DASH_TIME   EQU 45                      ; ... and one from a boost pad
 DEF PATCH_TILE  EQU 10                      ; per kind six tiles: the 8, 12 and 16 line pieces
 DEF SHADOW_TILE EQU 34
 DEF PATCH_PAL   EQU 7                       ; dirt and jump pads: brown, light, black
+IF DEF(DMG)
+DEF HEAL_PAL    EQU 4 | OAMF_PAL1           ; a recharge patch borrows the rivals' palette
+ELSE
 DEF HEAL_PAL    EQU 4                       ; a recharge patch borrows a rival's green
+ENDC
 DEF DIRT_TIME   EQU 30                      ; frames a patch drags for once driven into
 DEF DIRT_DRAG   EQU $30                     ; speed lost a frame, down to DIRT_SPEED
 DEF DIRT_SPEED  EQU 3

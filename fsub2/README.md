@@ -86,7 +86,11 @@ tick each when it is in and measured.
 
 ## Build and run
 
-    make                 # build/fsub2.gb  (needs rgbds 1.0, python3 with numpy + Pillow)
+    make                 # both ROMs (needs rgbds 1.0, python3 with numpy + Pillow):
+                         #   build/fsub2.gb      Game Boy Color, 60 pictures a second
+                         #   build/dmg/fsub2.gb  the original Game Boy, 30 (see the last section)
+                         #   build/rom/fsub2.gbc, build/rom/fsub2.gb: the two named for what they run on
+    make gbc             # or make dmg: one of them
     make road            # only when tools/roadgen.py changes: regenerates the road data (minutes)
     make PIC_MAX=40      # no road picture over 40 bytes of vertices: see the Makefile
 
@@ -377,3 +381,68 @@ from the main menu" (an old game they remember where the sun set as you played).
   and `ScenePage` the page.  The rivals' liveries are as they were (sprite palettes are
   their own); COLOUR OFF is byte for byte as before.
 
+## The original Game Boy's build (`make dmg`)
+
+The same game from the same source for the original Game Boy: `src/main.asm` assembled with
+`-D DMG`, everything that differs under `IF DEF(DMG)`.  All four tracks (the cartridge is the
+same 8 MB MBC5, which the original Game Boy runs), the four cars, seven rivals, the course
+map, link play.  No COLOUR line in the menu.  A new picture every second frame: 30 a second.
+
+What the machine does not have, and what was done about each:
+
+| Game Boy Color | The original Game Boy | Here |
+|---|---|---|
+| double speed: 35,112 cycles a frame | 17,556 | a picture takes two frames; the car, the rivals and the race are stepped once for each frame gone by, so the game runs at the same speed |
+| 512 background tiles (two banks) + 128 sprite | 384 in all | the ground's 338 tiles merged down to what is left (183 to 204 by track): `ground_merges` in `tools/gen_data.py` merges the two most alike, never changing a pixel of the road or its kerb; the sky and the course map take the 46 tiles after the sprites' at $8000 (LCDC bit 4 is set above the ground and clear on it) |
+| 8 palettes, two colours of one reloaded on a line | one BGP | the same stripes: a line's palette is one byte of BGP, looked up from the same flag tables (`BuildPal`) |
+| attribute maps | none | the sky's tiles are drawn in the shades their palettes had; the night sky dark grey |
+| 8 sprite palettes | two | OBP0 the player, the patches, barriers and ramps (their tiles' colours 1 and 2 changed over), OBP1 every rival |
+
+**The frame.**  `VBlankISR` counts frames (`hTicks`) and puts a finished picture up at the
+first vertical blank two frames after the last went up; the main loop starts the next picture
+then with `hSteps` = frames gone by (two; three after a late picture).  `Drive`, `RaceRules`,
+`UpdateObjects` and `DriveSound` run once a step; the rivals are moved once a picture by as
+many frames' pace as it had (`RIVAL_LOOP`, `wDsAcc`).  The song is played from the vertical
+blank's interrupt (`PlaySong`: the ROM bank in is noted by `BANK_A` and put back), except at
+the blank the main loop was waiting for, where it has video memory to write first.  Things
+timed in frames read `hGameFrame` (the frames driven here, the pictures on the Color).
+
+**The line interrupt was a quarter of the machine.**  A record is SCY, SCX, BGP, about 54
+cycles with the interrupt's own, 80 lines, both frames of a picture.  So the ground's lines
+from `D_SPLIT` down are set two at a time: the second line of a pair keeps the first's scroll,
+which shows it the next row of the ground's picture, and the next row is the next wider road:
+right for a road seen straight on, and out by the edge's slant otherwise.  Near the car that
+is under a pixel (the edges are all but straight lines there); at the horizon a bend moves
+the road several pixels a line, so the eight furthest lines keep an interrupt each
+(`make DMG_SPLIT=16`, the default; `8` pairs every line, `32` keeps 24 single).
+
+A pair wants an interrupt every second line, which the screen cannot give; the timer can:
+57 ticks of 4 cycles is two lines exactly.  It is started at the last sky line's interrupt
+(LY=LYC comes at the top of a line, whatever the sprites on it), aimed at the HBlank two
+lines on (`TIMER_FIRST`), and its interrupt is let through when the pairs begin; the picture
+is the same for every `TIMER_FIRST` from 193 to 205 (binjgb), and 197 is used.  Every
+interrupt runs the same few instructions (`LineBody`); records end at the end of a page, so
+"the last record of this part" costs the interrupt nothing to find (`inc l` is zero), and what
+comes next is there (`.special`: the sky, the ground, the pairs, the status bar's shades, the
+timer off).  A buffer is the ends of two pages (`wLineA` and `wPairA`).
+
+The scroll tables go with it (`finalize_tables`, DMG): no line is given the last row of the
+road, the last road-less row, or the row that is all road, because the row after is not what
+a pair's second line should show.
+
+Link play: the master timed the gap between bytes with the timer; here it reads DIV
+(`hLinkDiv`).  `node tools/netlink-test.mjs build/dmg/fsub2.gb` passes as the Color's does.
+
+Measured (binjgb as an original Game Boy; four tracks, drivers racer, weave, wall, rand, 2,400
+frames each): every picture two frames in all 16 runs; the heaviest ends at 86 to 99% of its
+two frames; spans and scroll records are the reference's, 0 differ
+(`DMG=1 node tools/run.cjs ...`, `DMG=1 python3 tools/ref.py ...`).  An average picture is
+26.8k cycles of work in 35.1k: road chains 11.3k, the interrupts 4.1k, driving (two steps)
+3.2k, spans to scroll 1.9k, placing rivals 1.9k, moving them 1.4k
+(`make ASFLAGS="-D PROF" dmg`, `node tools/phases-dmg.cjs 1500 wall`, `tools/prof-dmg.cjs`).
+With `DMG_SPLIT=32`, 9% of pictures were late in the heaviest runs, and a late picture makes
+the next one heavier (three steps), so they come in runs.
+
+Not done: checked on the machine itself (the timer's aim and the sprite-heavy lines are
+measured in an emulator); the ground's merged tiles are a little blotchier far off than the
+Color's picture.

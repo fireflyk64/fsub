@@ -42,6 +42,7 @@ InitRace:
     ld hl, HUD
     ld bc, HudRow.end - HudRow
     call Copy
+IF !DEF(DMG)
     ld a, 1                                 ; the energy cells have a palette of their own
     ldh [rVBK], a
     ld hl, HUD_ENERGY
@@ -52,6 +53,7 @@ InitRace:
     ld [hl], a
     xor a
     ldh [rVBK], a
+ENDC
     ld a, STATE_COUNT
     ld [wState], a
     ld a, COUNT_FRAMES
@@ -88,6 +90,9 @@ UpdateHud:
     rrca
     and 15
     ld c, a
+IF DEF(DMG)
+    jr .cells
+ENDC
     ld a, [wColour]                         ; (COLOUR OFF: the cells stay grey)
     or a
     ld a, c
@@ -356,7 +361,7 @@ RaceRules:
     ; --- the place: one more than the rivals ahead (until the race is over)
     or a
     jr nz, .placed
-    ldh a, [hFrame]
+    ldh a, [hGameFrame]
     and 3
     jr nz, .placed
     ld hl, wRivals + R_LO
@@ -413,7 +418,7 @@ RaceRules:
     ld a, [wHealth]
     cp LOW_HEALTH
     jr nc, .noAlarm
-    ldh a, [hFrame]
+    ldh a, [hGameFrame]
     and 31
     jr nz, .noAlarm
     ld a, SFX_ALARM

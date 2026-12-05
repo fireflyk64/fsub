@@ -174,7 +174,8 @@ const keyMap={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',
     // a player in a race what to do next.  Without it the page only says less.
     // (?build=NAME plays another build of the game, fsub2-NAME.gbc, when one was published.)
     const build=(/^[a-z0-9]{1,16}$/.exec(new URLSearchParams(location.search).get('build')||'')||[''])[0], base='fsub2'+(build?'-'+build:'');
-    for(const id of ['rom','rom2']){const a=document.getElementById(id); if(a){a.href=base+'.gbc'; if(a.download) a.download=base+'.gbc';}}
+    // (?build=gb is the original Game Boy's ROM: its download is saved as fsub2.gb)
+    for(const id of ['rom','rom2']){const a=document.getElementById(id); if(a){a.href=base+'.gbc'; if(a.download) a.download=build==='gb'?'fsub2.gb':base+'.gbc';}}
     const symP=fetch(base+'.sym').then(r=>r.ok?r.text():'').catch(()=>'');
     const m=await Binjgb();
     const romR=await fetch(base+'.gbc'); if(!romR.ok) throw new Error('no such build: '+base);

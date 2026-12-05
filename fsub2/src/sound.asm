@@ -247,7 +247,7 @@ DriveSound:
     jr z, .revPositive
     dec d
 .revPositive
-    ldh a, [hFrame]
+    ldh a, [hGameFrame]
     and 2
     jr z, .smooth
     ld a, e
@@ -294,7 +294,7 @@ DriveSound:
     ld a, h
     cp 2
     ret c
-    ldh a, [hFrame]
+    ldh a, [hGameFrame]
     and 7
     ret nz
     ld a, [wSfxPtr + 1]                     ; (a sound effect has the noise channel)

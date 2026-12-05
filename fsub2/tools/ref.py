@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check a run (tools/run.cjs) against the reference renderer, bit for bit.
 
-usage: ref.py OUTDIR [TRACK]
+usage: ref.py OUTDIR [TRACK]        (DMG=1 for a run of the original Game Boy's ROM)
 For every frame whose line buffer was finished, recompute from the car's state alone:
 heading cell and sub-rotation, the slide K, both span arrays, and SCY/SCX of all 80 lines.
 """
@@ -50,12 +50,19 @@ def main():
             if gl[i] != left[d] or gr[i] != right[d]:
                 errs.append(f"span line {d}: got {gl[i]},{gr[i]} want {left[d]},{right[d]}")
                 break
-        for d in range(D_TOP, D_END):
-            i = d - D_TOP
-            got = (st["buf"][1 + 3 * i + 1], st["buf"][1 + 3 * i + 2])
-            if got != lines[i]:
-                errs.append(f"scroll line {d}: got {got} want {lines[i]}")
-                break
+        if gen_data.DMG:                              # (records of SCY, SCX, BGP: tools/run.cjs)
+            for i, want in enumerate(lines):
+                got = (st["buf"][3 * i], st["buf"][3 * i + 1])
+                if got != want:
+                    errs.append(f"scroll record {i}: got {got} want {want}")
+                    break
+        else:
+            for d in range(D_TOP, D_END):
+                i = d - D_TOP
+                got = (st["buf"][1 + 3 * i + 1], st["buf"][1 + 3 * i + 2])
+                if got != lines[i]:
+                    errs.append(f"scroll line {d}: got {got} want {lines[i]}")
+                    break
         if errs:
             bad += 1
             if bad <= 8:

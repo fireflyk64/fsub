@@ -1,4 +1,8 @@
-# fsub2: make            -> build/fsub2.gb
+# fsub2: make            -> both ROMs: build/fsub2.gb (Game Boy Color, 60 pictures a second)
+#                           and build/dmg/fsub2.gb (the original Game Boy, 30), from the same
+#                           source (src/main.asm's -D DMG); copies named for what they run
+#                           on in build/rom: fsub2.gbc, fsub2.gb
+#        make gbc, make dmg -> one of them
 #        make road       -> regenerate the road pictures (slow: minutes)
 RGBASM  ?= rgbasm
 RGBLINK ?= rgblink
@@ -16,13 +20,32 @@ BANK_port = 9
 #                lighter; edges are within 1 px of true 95.3% of the time, not 97.6%.
 PIC_MAX ?= 40
 export PIC_MAX
+#   DMG_SPLIT=16 the original Game Boy's build: the ground's lines from this depth down (8 is
+#                the horizon's side, 88 the bottom; even) are scrolled two at a time, by a
+#                timer interrupt every second line: fewer interrupts, so more time for the
+#                picture.  8: all of them (every picture on time in every test run); 16: the
+#                eight furthest lines singly, where bends move the road most (3 pictures in
+#                10,000 late); 32: 9% late in the heaviest runs.
+DMG_SPLIT ?= 16
+export DMG_SPLIT
 
-all: build/fsub2.gb
+all: gbc dmg
+gbc: build/fsub2.gb build/rom/fsub2.gbc
+dmg: build/dmg/fsub2.gb build/rom/fsub2.gb
+build/rom/fsub2.gbc: build/fsub2.gb
+	@mkdir -p build/rom
+	cp $< $@
+build/rom/fsub2.gb: build/dmg/fsub2.gb
+	@mkdir -p build/rom
+	cp $< $@
 
 build/options: FORCE
 	@mkdir -p build
 	@echo "PIC_MAX=$(PIC_MAX)" | cmp -s - $@ || echo "PIC_MAX=$(PIC_MAX)" > $@
 FORCE:
+build/dmg/options: FORCE
+	@mkdir -p build/dmg
+	@echo "DMG_SPLIT=$(DMG_SPLIT) $(ASFLAGS)" | cmp -s - $@ || echo "DMG_SPLIT=$(DMG_SPLIT) $(ASFLAGS)" > $@
 
 ROADS = build/road0.bin build/road1.bin build/road2.bin build/road3.bin
 build/road%.bin: tools/gen_road.py tools/roadgen.py tools/common.py build/options
@@ -35,11 +58,22 @@ build/minimap.bin: tools/minimap/gen_minimap.py tools/minimap/gen_gfx.py tools/m
 build/data.inc: tools/gen_data.py tools/road.py tools/common.py build/minimap.bin
 	$(PY) tools/gen_data.py
 
+# the original Game Boy's data: its own tiles, maps and palette tables (the roads are shared)
+build/dmg/data.inc: tools/gen_data.py tools/road.py tools/common.py build/minimap.bin build/dmg/options
+	@mkdir -p build/dmg
+	DMG=1 $(PY) tools/gen_data.py
+
 SONGS = race ocean wind port
 OBJS = build/main.o build/hUGEDriver.o $(SONGS:%=build/%.o)
+DMG_OBJS = build/dmg/main.o build/hUGEDriver.o $(SONGS:%=build/%.o)
+SRC = src/main.asm src/rivals.asm src/sound.asm src/objects.asm src/drive.asm src/hud.asm src/menu.asm src/link.asm src/link.inc
+ASFLAGS ?=
 
-build/main.o: src/main.asm src/rivals.asm src/sound.asm src/objects.asm src/drive.asm src/hud.asm src/menu.asm build/data.inc $(ROADS)
-	$(RGBASM) -I . -I include -o $@ src/main.asm
+build/main.o: $(SRC) build/data.inc $(ROADS)
+	$(RGBASM) $(ASFLAGS) -I . -I include -o $@ src/main.asm
+
+build/dmg/main.o: $(SRC) build/dmg/data.inc $(ROADS) build/dmg/options
+	$(RGBASM) $(ASFLAGS) -D DMG -D GEN=build/dmg -I . -I include -o $@ src/main.asm
 
 build/hUGEDriver.o: src/hUGEDriver.asm
 	$(RGBASM) -I . -I include -o $@ $<
@@ -55,6 +89,10 @@ build/fsub2.gb: $(OBJS)
 	$(RGBLINK) -o build/fsub2.gb -n build/fsub2.sym -m build/fsub2.map $(OBJS)
 	$(RGBFIX) -v -C -m MBC5 -p 0xFF -t FSUB2 build/fsub2.gb
 
+build/dmg/fsub2.gb: $(DMG_OBJS)
+	$(RGBLINK) -o $@ -n build/dmg/fsub2.sym -m build/dmg/fsub2.map $(DMG_OBJS)
+	$(RGBFIX) -v -m MBC5 -p 0xFF -t FSUB2 $@
+
 road: $(ROADS)
 
-.PHONY: all road FORCE
+.PHONY: all gbc dmg road FORCE

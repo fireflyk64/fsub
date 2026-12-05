@@ -14,6 +14,15 @@ from common import (A_SCALE, BUILD, CELLS, D_END, D_TOP, DESIGN, H, HORIZON_Y, S
                     SUBS, THETA_MAX, load_tracks, chunk_levels)
 import road
 
+# DMG=1: the original Game Boy's build (build/dmg): 384 tiles in all, one background palette
+# register, two sprite palettes.  Its ground is the same picture with like tiles merged.
+DMG = bool(os.environ.get("DMG"))
+if DMG:
+    BUILD = os.path.join(BUILD, "dmg")
+# DMG: the ground's lines from this depth down are set two at a time (src/main.asm D_SPLIT):
+# the second of a pair has the first's scroll, and so shows the next row of the picture
+DMG_SPLIT = int(os.environ.get("DMG_SPLIT", "16"))
+
 GROUND_ROWS = 104
 ADJ_PAGE = 0x40 - (road.C_RANGE + 1)  # the turn tables fill the top of bank 0
 ROT_PAGE = ADJ_PAGE - SUBS - SUBS // 2
@@ -42,10 +51,13 @@ ROW_W = [256 - 2 * row_left(m) for m in range(GROUND_ROWS)]
 
 def finalize_tables():
     row_n, row_c, la, ra = [], [], [], []
+    # (DMG: a pair's second line shows the row after its first's, so no line is given the
+    # last row of the road, the last of the road-less rows, or the row that is all road)
+    last = GROUND_ROWS - 2 if DMG else GROUND_ROWS - 1
     for w in range(256):
-        m = min(range(GROUND_ROWS), key=lambda i: (abs(ROW_W[i] - w), i))
+        m = min(range(last + 1), key=lambda i: (abs(ROW_W[i] - w), i))
         row_n.append((m - HORIZON_Y) & 255)
-        c = next((i for i in range(GROUND_ROWS) if ROW_W[i] >= w), GROUND_ROWS - 1)
+        c = next((i for i in range(last + 1) if ROW_W[i] >= w), last)
         row_c.append((c - HORIZON_Y) & 255)
         la.append((row_left(c) + 48) & 255)
         ra.append((256 - row_left(c) + 48) & 255)
@@ -61,10 +73,13 @@ def finalize_tables():
             none_r.append((row_left(m) - gap - 160) & 255)        # road off the right edge
         else:
             k = min(range(len(NONE_DEPTHS)), key=lambda i: abs(NONE_DEPTHS[i] - d))
+            if DMG:
+                k = min(k, len(NONE_DEPTHS) - 2)
             none_scy.append((NONE_Y0 + k - HORIZON_Y - d) & 255)
             none_l.append(NONE_SCX)
             none_r.append(NONE_SCX)
-        full_scy.append((FULL_Y - HORIZON_Y - d) & 255)
+        # (DMG: the widest row of the road, centred, fills the screen; all road comes after it)
+        full_scy.append(((GROUND_ROWS - 1 if DMG else FULL_Y) - HORIZON_Y - d) & 255)
     return row_n, row_c, la, ra, none_scy, none_l, none_r, full_scy
 
 
@@ -75,6 +90,8 @@ def finalize(left, right):
     """Span bytes -> (SCY, SCX) for lines 8..87.  The assembly's Finalize, integer for integer."""
     out = []
     for d in range(D_TOP, D_END):
+        if DMG and d > DMG_SPLIT and (d - DMG_SPLIT) % 2:
+            continue                                  # (the second line of a pair has no record)
         l, r = left[d], right[d]
         if l <= 48:
             kind = "full" if r >= 208 else ("none_l" if r <= 48 else "right")
@@ -90,7 +107,7 @@ def finalize(left, right):
         elif kind == "none_r":
             out.append((NONE_SCY[d], NONE_R[d]))
         elif kind == "full":
-            out.append((FULL_SCY[d], 0))
+            out.append((FULL_SCY[d], 48 if DMG else 0))
         elif kind == "right":
             out.append(((ROW_C[w] - d) & 255, (RA[w] - r) & 255))
         elif kind == "left":
@@ -245,7 +262,8 @@ def flag_tables(tables):
                 name, coarse = band[d]
                 z = int(H / d + 0.5)
                 pid = tables[name][(((z >> 4) if coarse else z) + pos) & 255]
-                row.append((pid | 4) if pid != prev else 0)   # (| 4: its colours 2 and 3)
+                # (| 4: its colours 2 and 3.  DMG: every line loads its palette, one byte)
+                row.append((pid | 4) if (pid != prev or DMG) else 0)
                 prev = pid
             out += row.ljust(width, b"\0")
         return bytes(out)
@@ -520,6 +538,208 @@ def grey(*shades):
 MAP_COLS, MAP_ROWS, MAP_PAL = 20, 3, 5
 
 
+# ----------------------------------------------------------------------------------------
+# The original Game Boy (DMG=1)
+# ----------------------------------------------------------------------------------------
+SPR_TILES = 82                # sprite tiles at $8000 (car.bin); the rest of that block is the sky's
+DMG_BGP = 0x1B                # colour numbers 0..3 -> black, dark, light, white (map, sky, bar)
+
+
+def shade_of(c):
+    """A 15-bit colour as one of the four shades (0 white .. 3 black)."""
+    lum = ((c & 31) * 2 + ((c >> 5) & 31) * 5 + ((c >> 10) & 31)) / 8.0
+    return int(round((31 - lum) * 3 / 31.0))
+
+
+def bgp_of(pal8):
+    """Eight palette bytes (four colours) as a BGP value."""
+    return sum(shade_of(pal8[2 * i] | (pal8[2 * i + 1] << 8)) << (2 * i) for i in range(4))
+
+
+def lut_page(paldata):
+    """A page of ground palettes (8 bytes each) as BGP values: the byte at a palette's flag
+    (its address + 4) is its BGP."""
+    out = bytearray(256)
+    for i in range(0, 256, 8):
+        out[i + 4] = bgp_of(paldata[i:i + 8])
+    return bytes(out)
+
+
+def ground_tiles_dmg(budget):
+    """The ground's map (14 x 32 cells) as indices into a list of at most `budget` tiles: like
+    tiles merged, the least seen first, never changing a pixel of the road or its kerb.  How
+    alike two tiles are is judged on their colours a little blurred, so that an edge a pixel
+    over counts for less than a blot; then every cell takes the nearest tile kept, and each
+    group the member that suits the whole group best, a few times over."""
+    gp = ground_pixels()
+    road_zone = np.zeros(gp.shape, bool)
+    for y in range(GROUND_ROWS):
+        lo = max(0, row_left(y) - max(1, (y + 1) // 8) - 3)
+        road_zone[y, lo:256 - lo] = True
+    road_zone[FULL_Y] = True
+    tiles, index, cells = [], {}, np.zeros((14, 32), int)
+    for ty in range(14):
+        for tx in range(32):
+            t = gp[ty * 8:ty * 8 + 8, tx * 8:tx * 8 + 8]
+            k = t.tobytes()
+            if k not in index:
+                index[k] = len(tiles)
+                tiles.append(t.copy())
+            cells[ty, tx] = index[k]
+    n = len(tiles)
+    counts = np.array([int((cells == i).sum()) for i in range(n)], float)
+    P = np.zeros((n, 64), bool)
+    for ty in range(14):
+        for tx in range(32):
+            P[cells[ty, tx]] |= road_zone[ty * 8:ty * 8 + 8, tx * 8:tx * 8 + 8].reshape(64)
+    T = np.array(tiles)
+    oh = (T[..., None] == np.arange(4)).astype(float)
+    pad = np.pad(oh, ((0, 0), (1, 1), (1, 1), (0, 0)), mode="edge")
+    blur = sum(pad[:, dy:dy + 8, dx:dx + 8] for dy in range(3) for dx in range(3)) / 9.0
+    F = (0.5 * oh + 0.5 * blur).reshape(n, -1)
+    D = ((F[:, None, :] - F[None, :, :]) ** 2).sum(axis=2)
+    T = T.reshape(n, 64)
+    ok = ~((T[:, None, :] != T[None, :, :]) & P[:, None, :]).any(axis=2)   # may j stand for i?
+    INF = 1e12
+    alive, cnt, to, both = np.ones(n, bool), counts.copy(), np.arange(n), ok & ok.T
+    while alive.sum() > budget:
+        cost = D * np.minimum(cnt[:, None], cnt[None, :])
+        cost[~both] = INF
+        cost[~alive, :] = INF
+        cost[:, ~alive] = INF
+        np.fill_diagonal(cost, INF)
+        a, b = np.unravel_index(np.argmin(cost), cost.shape)
+        assert cost[a, b] < INF, "the ground will not fit"
+        if cnt[a] < cnt[b]:
+            a, b = b, a
+        to[to == b] = a
+        cnt[a] += cnt[b]
+        alive[b] = False
+        both[a, :] = ok[np.where(to == a)[0]].all(axis=0) & ok[:, a]
+        both[:, a] = both[a, :]
+    kept = np.where(alive)[0]
+    for _ in range(6):
+        c = D[:, kept].copy()
+        c[~ok[:, kept]] = INF
+        assign = kept[np.argmin(c, axis=1)]
+        new = []
+        for k in kept:
+            mem = np.where(assign == k)[0]
+            if len(mem):
+                cand = [j for j in mem if ok[mem, j].all()]
+                new.append(min(cand, key=lambda j: ((D[mem, j] * counts[mem]).sum(), j)))
+        kept = np.array(sorted(set(new)))
+    c = D[:, kept].copy()
+    c[~ok[:, kept]] = INF
+    assign = kept[np.argmin(c, axis=1)]
+    assert len(kept) <= budget
+    renum = {int(v): i for i, v in enumerate(kept)}
+    return [tiles[v] for v in kept], np.vectorize(lambda v: renum[int(assign[v])])(cells)
+
+
+def tile_of(px8):
+    return tile_bytes(px8, 0, 0)
+
+
+def track_pictures_dmg(track, t, bgpal):
+    """The same blob as track_pictures for the original Game Boy.  Tile numbers:
+      sky, course map (LCDC.4 = 1):  SPR_TILES..127 at $8000 after the sprites, then 128.. at $8800
+      ground, status bar (LCDC.4 = 0): 0..127 at $9000 (the bar's first), 128..255 at $8800
+    so the $8800 block is shared: the sky's overflow from 128 up, the ground's after it.
+    In the blob the attribute maps are unused, "tiles 0" is $8800-$97FF and "tiles 1" what
+    goes at $8000 + 16 * SPR_TILES."""
+    global HUD_IDS
+    hud = np.array([0, 1, 3, 2])[colour_numbers(os.path.join(DESIGN, "art", "hud_tiles.png"))[::4, ::4]]
+    z = [bytes(16)]                                   # $9000 block: blank, the status bar ...
+    HUD_IDS = {}
+    for i, name in enumerate(HUD_ORDER):
+        d = tile_bytes(hud, i % 16, i // 16)
+        if d not in z:
+            z.append(d)
+        HUD_IDS[name] = z.index(d)
+    n_hud = len(z)
+    # --- the sky's side: blank (black), the course map, the skyline
+    sk = [bytes(16)]
+    mm = open(os.path.join(os.path.dirname(BUILD), "minimap.bin"), "rb").read()[t * 2048:(t + 1) * 2048]
+    live = set()                                      # cells a car's pixel can be in: their own tile
+    for i in range(256):
+        a = mm[i] | (mm[256 + i] << 8)
+        live.add((a - 0x8000) // 16 - 196)
+    map_cell = []
+    for i in range(MAP_COLS * MAP_ROWS):
+        d = mm[768 + 16 * i:784 + 16 * i]
+        if i in live:
+            sk.append(d)
+            map_cell.append(len(sk) - 1)
+        else:
+            if d not in sk:
+                sk.append(d)
+            map_cell.append(sk.index(d))
+    sky = colour_numbers(os.path.join(DESIGN, "art", f"sky_{track['skyline']}.png"))
+    SKY_PAL = (1, 1, 2, 2, 3, 4)
+    # the shades of the sky's palettes here (0 white .. 3 black): the night sky dark grey, so
+    # that the black buildings stand against it; the glow at their feet light, not white
+    SKY_SHADES = {1: (3, 3, 3, 3), 2: (2, 3, 1, 0), 3: (1, 3, 2, 0)}
+    sky_cell = {}
+    for ty in range(6):
+        pal = bgpal[8 * SKY_PAL[ty]:8 * SKY_PAL[ty] + 8]
+        shades = SKY_SHADES.get(SKY_PAL[ty]) or [shade_of(pal[2 * i] | (pal[2 * i + 1] << 8)) for i in range(4)]
+        # colour number -> the number that DMG_BGP shows as that shade
+        remap = np.array([3 - v for v in shades])
+        for tx in range(32):
+            d = tile_of(remap[sky[ty * 8:ty * 8 + 8, tx * 8:tx * 8 + 8]])
+            if d not in sk:
+                sk.append(d)
+            sky_cell[ty, tx] = sk.index(d)
+    x_room = 128 - SPR_TILES
+    y_sky = max(0, len(sk) - x_room)
+
+    def sky_no(i):
+        return SPR_TILES + i if i < x_room else 128 + (i - x_room)
+
+    pages = [bytearray(256) for _ in range(5)]
+    for i in range(256):
+        a = mm[i] | (mm[256 + i] << 8)
+        tile, row = (a - 0x8000) // 16 - 196, (a & 15) // 2
+        new = 0x8000 + sky_no(map_cell[tile]) * 16 + row * 2
+        bit = mm[512 + i]
+        pages[0][i], pages[1][i], pages[2][i] = new & 255, new >> 8, bit
+        pages[3][i] = (tile % MAP_COLS) * 8 + (7 - bit.bit_length() + 1)
+        pages[4][i] = (tile // MAP_COLS) * 8 + row
+    sky_map = bytearray(32 * 32)
+    for tx in range(32):
+        sky_map[tx] = 0                               # the status bar's row: its blank
+        sky_map[32 + tx] = sky_no(0)
+    for ty in range(6):
+        for tx in range(32):
+            sky_map[(2 + ty) * 32 + tx] = sky_no(sky_cell[ty, tx])
+    for ty in range(MAP_ROWS):
+        for tx in range(MAP_COLS):
+            sky_map[(1 + ty) * 32 + tx] = sky_no(map_cell[ty * MAP_COLS + tx])
+    # --- the ground: what is left of the two blocks it can see
+    budget = (128 - n_hud) + (128 - y_sky)
+    gt, cells = ground_tiles_dmg(budget)
+
+    def ground_no(i):
+        return n_hud + i if i < 128 - n_hud else 128 + y_sky + (i - (128 - n_hud))
+
+    gmap = bytearray(32 * 32)
+    for ty in range(14):
+        for tx in range(32):
+            gmap[ty * 32 + tx] = ground_no(int(cells[ty, tx]))
+    zblock = z + [tile_of(g) for g in gt[:128 - n_hud]]
+    yblock = sk[x_room:] + [tile_of(g) for g in gt[128 - n_hud:]]
+    zblock += [bytes(16)] * (128 - len(zblock))
+    yblock += [bytes(16)] * (128 - len(yblock))
+    assert len(zblock) == 128 and len(yblock) == 128
+    xblock = b"".join(sk[:x_room]).ljust(4096, b"\0")
+    print(f"gen_data (DMG): {len(sk)} sky and map tiles, {n_hud} bar, {len(gt)} ground "
+          f"(of {budget} free), {SPR_TILES} sprite")
+    return (bytes(sky_map[:256]) + bytes(256) + bytes(gmap[:448]).ljust(512, b"\0") + bytes(512)
+            + b"".join(yblock) + b"".join(zblock) + xblock
+            + b"".join(bytes(p) for p in pages))
+
+
 def track_pictures(track, t):
     """A track's background: sky map and attributes (256 each), ground map and attributes
     (512 each), the tiles of both VRAM banks (4096 each), then the course map's five pages:
@@ -592,8 +812,18 @@ def build():
         with open(os.path.join(BUILD, name), "wb") as f:
             f.write(bytes(data))
 
-    put("car.bin", sprite_tiles("car_arrow.png") + sprite_tiles("rival_12px.png", 1)
-        + sprite_tiles("rival_8px.png", 1) + sprite_tiles("rival_4px.png", 1) + patch_tiles())
+    car = (sprite_tiles("car_arrow.png") + sprite_tiles("rival_12px.png", 1)
+           + sprite_tiles("rival_8px.png", 1) + sprite_tiles("rival_4px.png", 1) + patch_tiles())
+    assert len(car) == 16 * SPR_TILES
+    if DMG:
+        # two sprite palettes: OBP0 (white, dark, black) is the player's and, with colours 1
+        # and 2 changed over, the patches', barriers' and ramps'; OBP1 the rivals'
+        car = bytearray(car)
+        for tile in list(range(10, 16)) + list(range(22, 34)) + list(range(36, 50)) + list(range(68, 82)):
+            for k in range(tile * 16, tile * 16 + 16, 2):
+                lo, hi = car[k], car[k + 1]
+                car[k], car[k + 1] = hi, lo
+    put("car.bin", car)
 
     # --- palettes
     tables, paldata = palette_tables()
@@ -616,7 +846,8 @@ def build():
         blob = bytes((3 * v) & 255 for v in chunk_levels(track))
         blob += bytes(track["pace_per_chunk"]) + bytes(thing_table(track))
         blob += bytes(v & 255 for v in track["wind_per_chunk"])
-        blob = blob.ljust(256, b"\0") + track_pictures(track, t) + bytes(bgpal)
+        blob = blob.ljust(256, b"\0") + (track_pictures_dmg(track, t, bgpal) if DMG
+                                          else track_pictures(track, t)) + bytes(bgpal)
         # COLOUR ON (the menu): the city's shades and the sky's take the track's tint; the road
         # itself stays grey
         tint = TINTS[track["skyline"]]
@@ -631,7 +862,7 @@ def build():
             sp = bytearray(paldata)
             for i in range(0, 256, 8):
                 sp[i + 4:i + 8] = scenery_colours(sp[i + 4:i + 8], kind, None)
-            scenery += sp
+            scenery += lut_page(sp) if DMG else sp
         assert len(blob) == TRK_SIZE, len(blob)
         put(f"track{t}.bin", blob)
     put("scenery.bin", scenery)
@@ -736,6 +967,8 @@ def build():
         for name, i in HUD_IDS.items():
             f.write(f"DEF HUDT_{name} EQU {i}\n")
         f.write(f"DEF FAR_LINES EQU {len(FAR_LINES)}\nDEF NEAR_LINES EQU {len(NEAR_LINES)}\n")
+        if DMG:
+            f.write(f"DEF D_SPLIT EQU {DMG_SPLIT}\n")
 
 
 

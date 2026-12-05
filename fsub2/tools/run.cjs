@@ -34,8 +34,9 @@ function parseScript(text) {
   const outDir = process.argv[4] || path.join(root, 'build/run');
   const shotEvery = +(process.argv[5] || 0);
   fs.mkdirSync(outDir, { recursive: true });
-  const sym = symbols(path.join(root, 'build/fsub2.sym'));
-  const rom = fs.readFileSync(path.join(root, 'build/fsub2.gb'));
+  const B = process.env.DMG ? 'build/dmg' : 'build';       // DMG=1: the original Game Boy's ROM
+  const sym = symbols(path.join(root, B, 'fsub2.sym'));
+  const rom = fs.readFileSync(path.join(root, B, 'fsub2.gb'));
   const wasm = fs.readFileSync(path.join(BINJGB, 'binjgb.wasm'));
   const m = await Binjgb({
     instantiateWasm: (info, done) => { WebAssembly.instantiate(wasm, info).then((r) => done(r.instance)); return {}; },
@@ -56,6 +57,11 @@ function parseScript(text) {
   const fbPtr = m._get_frame_buffer_ptr(e);
   const video = process.env.VIDEO ? fs.openSync(process.env.VIDEO, 'w') : 0;   // raw RGBA, every frame
   const states = [];
+  let dmgL1 = 0, dmgL2 = 0;
+  if (process.env.DMG) {
+    const split = +/DEF D_SPLIT EQU (\d+)/.exec(fs.readFileSync(path.join(root, B, 'data.inc'), 'utf8'))[1];
+    dmgL1 = split - 8 + 1; dmgL2 = (88 - split) / 2 - 1;
+  }
   let rng = 12345, mood = 0;
   const frame1 = () => { for (;;) { const ev = m._emulator_run_until_f64(e, m._emulator_get_ticks_f64(e) + 70224 * 4); if (ev & 1) break; } };
   // the menu comes up first: set its lines (TRACK, CAR, LEVEL, MODE, ENGINE), then Start
@@ -131,7 +137,8 @@ function parseScript(text) {
       riv: [0, 1, 2, 3, 4, 5, 6].map((i) => [rb(sym.wRivals + 16 * i + 9), rb(sym.wRivals + 16 * i + 14)]),   // ground line, lean
       air: rb(sym.wAir), z: rb(sym.wZ + 1), dirt: rb(sym.wDirt), health: rb(sym.wHealth),
       k: rw(sym.hKeep), load: rb(sym.hLoad), loadMax: rb(sym.hLoadMax), frame: rb(sym.hFrame),
-      buf: ready ? page(ready) : null,
+      // (DMG: a buffer is the ends of two pages, records of SCY, SCX, BGP: here one after the other)
+      buf: !ready ? null : process.env.DMG ? page(ready).slice(256 - 3 * dmgL1).concat(page(ready + 0x18).slice(256 - 3 * dmgL2)) : page(ready),
       spanL: page(sym.wSpanL >> 8).slice(8, 88), spanR: page(sym.wSpanR >> 8).slice(8, 88),
     });
     if (video) fs.writeSync(video, m.HEAPU8.subarray(fbPtr, fbPtr + 160 * 144 * 4));
@@ -147,4 +154,15 @@ function parseScript(text) {
   console.log(`ran ${frames} frames; game frames ${last.frame}; s=${(last.s / 256).toFixed(1)} a=${((last.a << 16 >> 16) / 256).toFixed(2)} ` +
               `theta=${((last.theta << 8 >> 8) / 65536).toFixed(2)} speed=${(last.speed / 256).toFixed(2)}; ` +
               `state ${rb(sym.wState)} lap ${rb(sym.wLap)} place ${rb(sym.wPlace)}; late ${sym.wLateCount ? rw(sym.wLateCount) : '-'}; work ends on line (of 154 from VBlank): avg ${(loads.reduce((x, y) => x + y, 0) / loads.length).toFixed(1)} max ${Math.max(...loads)}; loadMax=${last.loadMax}`);
+  if (process.env.DMG) {
+    // a picture is meant to stay two frames: how long each did (frames between pictures)
+    const held = {}; let since = 0, prev = states[0].frame, n = 0;
+    for (const st of states.slice(1)) {
+      since++;
+      if (st.frame !== prev) { held[since] = (held[since] || 0) + 1; n++; since = 0; prev = st.frame; }
+    }
+    console.log('pictures: ' + n + ' (' + (n * 59.73 / frames).toFixed(1) + ' a second); frames each stayed: ' +
+                Object.keys(held).sort().map((k) => k + ': ' + held[k]).join(', ') +
+                '; heaviest ' + (last.loadMax / 77 * 100).toFixed(0) + '% of a frame... ' + (last.loadMax / 154 * 100).toFixed(0) + '% of two');
+  }
 })().catch((err) => { console.error(err); process.exit(1); });

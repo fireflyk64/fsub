@@ -520,7 +520,7 @@ Handle:
     add hl, hl
     add hl, hl
     add hl, de                              ; x 10: 1/16 px a frame in wA's 8.8
-    ldh a, [hFrame]
+    ldh a, [hGameFrame]
     bit 6, a
     jr z, .steady
     ld d, h

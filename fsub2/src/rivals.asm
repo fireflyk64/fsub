@@ -19,6 +19,11 @@ DEF R_STUN       EQU 4                      ; frames left at half pace
 DEF R_A          EQU 5                      ; across the road
 DEF R_AIM        EQU 6                      ; ... and where it is heading across
 DEF R_PAL        EQU 7                      ; sprite palette
+IF DEF(DMG)
+DEF RIVAL_OBP    EQU OAMF_PAL1              ; (on the original Game Boy all the rivals have OBP1)
+ELSE
+DEF RIVAL_OBP    EQU 0
+ENDC
 DEF R_PACE       EQU 8                      ; its pace now, 1/16 unit a frame (worked out for one
                                             ; rival a frame, in turn: it changes by the chunk)
 DEF R_D          EQU 9                      ; where it was last placed: ground line (0 = out of
@@ -56,6 +61,8 @@ DEF LANE_MAX     EQU 33
 DEF KNOCK_COST   EQU 3                      ; energy a bump costs
 DEF RAIL_COST    EQU 3                      ; ... and the rail
 DEF LATE_LY      EQU 85                     ; PlaceRivals starting on this line or later is late
+DEF DMG_LATE_LY  EQU 50                     ; (the original Game Boy: of a picture's second frame)
+DEF DMG_LEAN_LY  EQU 40
 
 ; a * e -> hl, unsigned (quarter squares).  Destroys a, bc, d.
 MulU8:
@@ -199,9 +206,9 @@ LinkGrid:
 .noneOfOurs
     ld a, RF_REMOTE | RF_PARKED
     ld [wRivals + R_SIZE + R_FLAG], a
-    ld a, 3                                 ; (the same livery as on its own screen)
+    ld a, 3 | RIVAL_OBP                     ; (the same livery as on its own screen)
     ld [wRivals + R_SIZE + R_PAL], a
-    ld a, 6                                 ; the other player's livery
+    ld a, 6 | RIVAL_OBP                     ; the other player's livery
     ld [wRivals + 2 * R_SIZE + R_PAL], a
     ld hl, wRivals + 2 * R_SIZE             ; the other player, on the grid beside us
     xor a
@@ -234,7 +241,7 @@ LevelPace:                                  ; added to every rival's pace (1/16 
 MACRO RIVAL                                 ; units ahead, skill, across, palette, backmarker
     db 0
     dw \1
-    db \2, 0, \3, \3, \4
+    db \2, 0, \3, \3, \4 | RIVAL_OBP
     db 0, 0, 0, 0, \5, 0, 0, 0
 ENDM
 ; The grid: everyone ahead of the player, best in front.  The two nearest are backmarkers:
@@ -274,6 +281,52 @@ ELSE
     ld l, a
     ld h, HIGH(wRivals)
 ENDC
+IF DEF(DMG)
+    ; (a picture's frames at once: hStepsN of them)
+    ld a, [hl]
+    or a
+    jr z, .steady\@
+    ld b, a
+    ldh a, [hStepsN]
+    ld c, a
+    ld a, b
+    sub c
+    jr nc, .stunSet\@
+    xor a
+.stunSet\@
+    ld [hl], a
+.steady\@
+    inc l
+    ld a, [hl+]                             ; across the road: ease toward where it is heading
+    sub [hl]
+    jr z, .inLane\@
+    dec l
+    bit 7, a
+    jr z, .goLeft\@
+    cpl
+    inc a
+    ld b, a                                 ; how far it has to go: that, or a step a frame
+    ldh a, [hStepsN]
+    cp b
+    jr c, .rightBy\@
+    ld a, b
+.rightBy\@
+    add [hl]
+    ld [hl+], a
+    jr .inLane\@
+.goLeft\@
+    ld b, a
+    ldh a, [hStepsN]
+    cp b
+    jr c, .leftBy\@
+    ld a, b
+.leftBy\@
+    ld b, a
+    ld a, [hl]
+    sub b
+    ld [hl+], a
+.inLane\@
+ELSE
     ld a, [hl]
     or a
     jr z, .steady\@
@@ -293,6 +346,7 @@ ENDC
     dec [hl]
     inc l
 .inLane\@
+ENDC
     inc l
     inc l
 IF \1
@@ -314,10 +368,27 @@ ENDC
     add hl, hl
     add hl, hl
     add hl, hl                              ; 1/16 unit -> 8.8 units a frame
+IF DEF(DMG)
+    ldh a, [hStepsN]                        ; (for each of the picture's frames, against how
+    dec a                                   ; far we went in them)
+    jr z, .oneStep\@
+    ld d, h
+    ld e, l
+.perStep\@
+    add hl, de
+    dec a
+    jr nz, .perStep\@
+.oneStep\@
+    ld a, [wDsUse]
+    ld e, a
+    ld a, [wDsUse + 1]
+    ld d, a
+ELSE
     ld a, [wDs]
     ld e, a
     ld a, [wDs + 1]
     ld d, a
+ENDC
     ld a, l
     sub e
     ld e, a
@@ -573,6 +644,11 @@ MoveRivals:
 .noShove
     ; --- one rival's pace a frame, in turn: the track's for its chunk, plus its skill,
     ;     more when it is behind us, halved while it reels
+IF DEF(DMG)
+    ldh a, [hSteps]                         ; (one a picture: at its last frame's step)
+    dec a
+    jp nz, .paceDone
+ENDC
     ldh a, [hFrame]
     and 7
     cp NUM_RIVALS
@@ -697,6 +773,28 @@ MoveRivals:
     ld l, a
     ld [hl], HOP_TIME
 .paceDone
+IF DEF(DMG)
+    ; the cars themselves are moved once a picture, at its last frame's step, by as many
+    ; frames' pace as it has, against how far we went in all of them
+    ld hl, wDsAcc
+    ld a, [wDs]
+    add [hl]
+    ld [hl+], a
+    ld e, a
+    ld a, [wDs + 1]
+    adc [hl]
+    ld [hl], a
+    ld d, a
+    ldh a, [hSteps]
+    dec a
+    ret nz
+    ld [hl-], a
+    ld [hl], a
+    ld hl, wDsUse
+    ld a, e
+    ld [hl+], a
+    ld [hl], d
+ENDC
     ld a, [wMode]
     cp MODE_LINK
     jp z, .linkLoop
@@ -729,11 +827,28 @@ PlaceRivals:
     ;     late picture everybody can
     xor a
     ldh [hRlate], a
+IF DEF(DMG)
+    ldh a, [hStepsN]                        ; (the last picture was late, and this one has a
+    cp PIC_FRAMES + 1                       ; frame more of the game to step for it: it is
+    jr nc, .isLate                          ; late from the start)
+    ldh a, [hTicks]                         ; (a picture has two frames: late is this far
+    or a                                    ; into the second)
+    jr z, .onTime
+    dec a
+    jr nz, .isLate
+    ldh a, [rLY]
+    cp DMG_LATE_LY
+    jr c, .onTime
+    cp 144
+    jr nc, .onTime
+.isLate
+ELSE
     ldh a, [rLY]
     cp LATE_LY
     jr c, .onTime
     cp 144
     jr nc, .onTime
+ENDC
     ld a, 1
     ldh [hRlate], a
     ld hl, wLateCount
@@ -1092,7 +1207,9 @@ PlaceRivals:
     jr z, .steady
     ldh a, [hFrame]
     rra
+IF !DEF(DMG)                                ; (a picture there is two frames)
     rra
+ENDC
     sbc a
     or 1                                    ; -1 or 1, two frames each
 .steady
@@ -1199,9 +1316,21 @@ Project:
     ; pixel lower): toward the lane one is moving over to; else by how it is turned against
     ; the view (its chunk's heading at the start, and the chunk's curve for as far as it is
     ; into it) and half its chunk's curve more, for the bend it is steering round.
+IF DEF(DMG)
+    ldh a, [hTicks]                         ; (not in a picture that is running heavy)
+    or a
+    jr z, .leanTime
+    dec a
+    jr nz, .noLean
+    ldh a, [rLY]
+    cp DMG_LEAN_LY
+    jr nc, .noLean
+.leanTime
+ELSE
     ldh a, [rLY]                            ; (not in a frame that is running heavy)
     cp LEAN_LY
     jr nc, .noLean
+ENDC
     xor a
     ldh [hRturn], a
     ldh a, [hShown]

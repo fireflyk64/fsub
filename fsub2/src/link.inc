@@ -13,6 +13,7 @@ DEF LINK_N        EQU 9                     ; bytes in a packet: sync, 4 player,
 DEF LINK_TIMA     EQU 256 - 8               ; the master leaves 8 timer ticks (1 ms at double
                                             ; speed) between bytes, for the other side to notice
                                             ; one and load the next
+DEF LINK_DIV_GAP  EQU 16                    ; (the original Game Boy: the same 1 ms, by DIV)
 DEF LINK_TIMEOUT  EQU 180                   ; frames without a good packet before giving up
 
 ; A safe place to look at the cable: a and the flags are free.

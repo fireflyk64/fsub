@@ -100,12 +100,17 @@ LinkResume:
     call BuildPacket
     ld a, [wLinkTx]
     ldh [rSB], a
+IF DEF(DMG)
+    ldh a, [rDIV]                           ; (the timer is the screen's here: the gap between
+    ldh [hLinkDiv], a                       ; bytes is measured by DIV, 16384 Hz)
+ELSE
     xor a                                   ; timer: 8192 Hz (double speed), reloading from 0,
     ldh [rTMA], a                           ; its interrupt not enabled
     ld a, LINK_TIMA
     ldh [rTIMA], a
     ld a, TACF_START | TACF_4KHZ
     ldh [rTAC], a
+ENDC
     ld a, [wLinked]
     cp LINK_SLAVE
     ret nz
@@ -126,9 +131,19 @@ LinkPump:
     ldh a, [hLinkBusy]                      ; master
     or a
     jr nz, .onWire
+IF DEF(DMG)
+    push hl                                 ; the gap: 16 ticks of DIV (1 ms) since the last
+    ld hl, hLinkDiv                         ; byte finished
+    ldh a, [rDIV]
+    sub [hl]
+    pop hl
+    cp LINK_DIV_GAP
+    ret c
+ELSE
     ldh a, [rTIMA]                          ; the timer (no interrupt, just read) measures the
     cp LINK_TIMA                            ; gap: set to LINK_TIMA when a byte finishes, it
     ret nc                                  ; has wrapped round to a small number once it is over
+ENDC
     ld a, $81
     ldh [rSC], a                            ; clock the next byte out
     ld a, 1
@@ -147,8 +162,13 @@ LinkPump:
     pop bc
     pop de
     pop hl
+IF DEF(DMG)
+    ldh a, [rDIV]
+    ldh [hLinkDiv], a
+ELSE
     ld a, LINK_TIMA
     ldh [rTIMA], a
+ENDC
     ret
 .slave
     ldh a, [rSC]

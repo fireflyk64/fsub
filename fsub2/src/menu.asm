@@ -1,7 +1,11 @@
 ; ---------------------------------------------------------------------------------------
 ; The menu: track, car, rivals, mode, engine note.  Up and Down pick a line, Left and Right
 ; change it, Start races.  Drawn on the sky's map ($9C00) with the screen's interrupts off.
+IF DEF(DMG)
+DEF MENU_ROWS   EQU 5                       ; (no COLOUR line)
+ELSE
 DEF MENU_ROWS   EQU 6
+ENDC
 DEF MENU_FONT   EQU 128                     ; the letters' first tile
 
 NEWCHARMAP menu
@@ -12,7 +16,7 @@ ENDR
 
 SECTION "menu", ROMX, BANK[BANK_GFX]
 MenuFont:
-    INCBIN "build/menu_font.bin"
+    INCBIN "{GEN}/menu_font.bin"
 .end
 MenuLabels:
     db "TRACK   ", "CAR     ", "RIVALS  ", "MODE    ", "ENGINE  ", "COLOUR  "
@@ -63,8 +67,13 @@ Menu:
     ldh [rAUDENA], a
     ld a, BANK_GFX
     BANK_A
+IF DEF(DMG)
+    ld a, DMG_BGP
+    ldh [rBGP], a
+ELSE
     xor a
     ldh [rVBK], a
+ENDC
     ld de, MenuFont
     ld hl, $8800
     ld bc, MenuFont.end - MenuFont
@@ -78,6 +87,7 @@ Menu:
     ld a, b
     or c
     jr nz, .clear
+IF !DEF(DMG)
     ld a, 1
     ldh [rVBK], a
     ld hl, $9C00
@@ -100,6 +110,7 @@ Menu:
     ldh [rBCPD], a
     dec b
     jr nz, .pal
+ENDC
     ld hl, $9C00 + 2 * 32 + 6
     ld de, MenuTitle
     call .print

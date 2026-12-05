@@ -19,8 +19,18 @@
 ; Driving forward by u moves wS by u/cos(theta) and wA by u*tan(theta); a bend turns theta
 ; by its curvature times the change in wS.  That is exact on straights and arcs alike.
 
+; Two builds from this source (the Makefile): the Game Boy Color's, at double speed, a picture
+; every frame; and with -D DMG the original Game Boy's, a picture every second frame.  What
+; differs is under IF DEF(DMG): no second bank of tiles or attribute maps (the ground's tiles
+; merged to fit, tools/gen_data.py), the ground's palette of a line one byte for BGP, the
+; frame's work spread over two frames (the car and the rivals stepped once for each), the
+; song played from the vertical blank's interrupt.
+
 INCLUDE "hardware.inc"
-INCLUDE "build/data.inc"
+IF !DEF(GEN)
+    DEF GEN EQUS "build"
+ENDC
+INCLUDE "{GEN}/data.inc"
 INCLUDE "src/link.inc"
 FOR T, 4
     INCLUDE "build/road{d:T}.inc"
@@ -42,7 +52,32 @@ DEF ROADBASE2   EQU ROADBASE1 + ROAD1_BANKS
 DEF ROADBASE3   EQU ROADBASE2 + ROAD2_BANKS
 DEF TRK         EQU $5000                   ; a track's blob in its bank, after the directory
 
+IF DEF(DMG)
+; (the sky and the course map take their tiles from $8000, after the sprites': LCDC.4)
+DEF LCDC_SKY    EQU LCDCF_ON | LCDCF_WIN9C00 | LCDCF_WINON | LCDCF_OBJ16 | LCDCF_OBJON | LCDCF_BGON | LCDCF_BG9C00 | LCDCF_BG8000
+DEF SPR_TILES   EQU 82                      ; sprite tiles at $8000 (tools/gen_data.py)
+DEF DMG_BGP     EQU $1B                     ; colour numbers 0..3: black, dark, light, white
+DEF DMG_OBP0    EQU $E0                     ; the player's car, patches: white, dark, black
+DEF DMG_OBP1    EQU $E4                     ; the rivals: light, dark, black
+DEF PIC_FRAMES  EQU 2                       ; frames a picture is on the screen
+; The ground's lines from D_SPLIT down are set two at a time: the second of a pair has the
+; first's scroll, which shows it the next row of the ground's picture (the next wider road).
+; That near the edges are all but straight, and the second line is under a pixel out.
+; (D_SPLIT is in the generated data.inc: make DMG_SPLIT=n; the scroll tables go with it)
+ASSERT (D_END - D_SPLIT) % 2 == 0 && (D_SPLIT - D_TOP) % 2 == 0
+DEF LINES_1     EQU D_SPLIT - D_TOP + 1     ; records in a buffer's first page: the single
+                                            ; lines, and the first pair
+DEF LINES_2     EQU (D_END - D_SPLIT) / 2 - 1   ; ... and in its second: the other pairs
+DEF BUF_1       EQU 256 - 3 * LINES_1       ; (each ends at its page's end: the interrupt
+DEF BUF_2       EQU 256 - 3 * LINES_2       ; finds that out for nothing)
+DEF PAIR_PAGE   EQU $D8 - $C0               ; a buffer's second page from its first (wPairA)
+DEF TIMER_2     EQU 256 - 57                ; 57 ticks of 4 cycles: two lines
+IF !DEF(TIMER_FIRST)
+DEF TIMER_FIRST EQU 197                     ; the first, from the last sky line's interrupt: in
+ENDC                                        ; the HBlank two lines on
+ELSE
 DEF LCDC_SKY    EQU LCDCF_ON | LCDCF_WIN9C00 | LCDCF_WINON | LCDCF_OBJ16 | LCDCF_OBJON | LCDCF_BGON | LCDCF_BG9C00
+ENDC
 DEF LCDC_GROUND EQU LCDCF_ON | LCDCF_WIN9C00 | LCDCF_WINON | LCDCF_OBJ16 | LCDCF_OBJON | LCDCF_BGON
 DEF FIRST_LINE  EQU HORIZON_Y + D_TOP       ; first ground line on screen (56)
 DEF HUD_LINE    EQU HORIZON_Y + D_END       ; status bar (136)
@@ -58,6 +93,14 @@ DEF RAIL_AT     EQU 42                      ; the rail, from the centre line (wA
 DEF CAR_HALF    EQU 8                       ; px either side of screen x 80 the car needs
 DEF SPEED_MAX   EQU $0800
 
+; Things timed in frames of the game read hGameFrame: the count of pictures on the Game Boy
+; Color, where each is a frame; on the original Game Boy the count of frames driven.
+IF DEF(DMG)
+    DEF hGameFrame EQUS "hDriven"
+ELSE
+    DEF hGameFrame EQUS "hFrame"
+ENDC
+
 MACRO PHASE                                 ; (make PROF=1: which part of the frame is running,
 IF DEF(PROF)                                ; for tools/phases.cjs)
     ld a, \1
@@ -66,6 +109,9 @@ ENDC
 ENDM
 
 MACRO BANK_A                                ; switch ROM bank to a (banks below 256)
+IF DEF(DMG)
+    ldh [hBank], a                          ; (noted first: the song's interrupt puts it back)
+ENDC
     ld [rROMB0], a
 ENDM
 
@@ -79,6 +125,113 @@ SECTION "vblank vector", ROM0[$40]
 ;   REC_START     (LY=LYC at the last sky line) wait for HBlank, show the ground map
 ;   REC_END       back to waiting for LYC
 SECTION "stat vector", ROM0[$48]
+IF DEF(DMG)
+; The original Game Boy's.  A record is SCY, SCX, BGP, and every interrupt loads the next
+; one: the line interrupt (LYC, then each line's HBlank) and, for the lines set in pairs,
+; the timer, which is set to come every second line.  Records end at the end of a page, and
+; what happens next is found there (.special, by hLinePhase):
+;   0  the sky's record, at the course map's last line: wait for the last sky line
+;   1  ... at that line: to its HBlank, the ground's map and tiles, an interrupt every HBlank
+;   2  the single lines and the first pair done: the timer from here, the buffer's second page
+;   3  the pairs done: the status bar's record
+;   4  that done: the timer off
+StatISR:
+    push af
+    push hl
+    ldh a, [hLinePtr]
+    ld l, a
+    jr LineRest
+    ds $50 - @, 0
+TimerISR:                                   ; (SECTION "stat vector" runs through $50)
+    push af
+    push hl
+    ldh a, [hLinePtr]
+    ld l, a
+LineRest:
+    ldh a, [hLinePtr + 1]
+    ld h, a
+LineBody:
+    ld a, [hl+]
+    ldh [rSCY], a
+    ld a, [hl+]
+    ldh [rSCX], a
+    ld a, [hl]
+    ldh [rBGP], a
+    inc l
+    jr z, .special
+    ld a, l
+    ldh [hLinePtr], a
+    pop hl
+    pop af
+    reti
+.special
+    ldh a, [hLinePhase]
+    inc a
+    ldh [hLinePhase], a
+    dec a
+    jr z, .sky
+    dec a
+    jr z, .start
+    dec a
+    jr z, .pairs
+    dec a
+    jr z, .bar
+    xor a                                   ; 4: the timer off
+    ldh [rTAC], a
+    ld a, IEF_VBLANK | IEF_STAT
+    ldh [rIE], a
+    jr .out
+.sky
+    ld a, FIRST_LINE - 1
+    ldh [rLYC], a
+    ld a, LOW(wSkyRec)
+    ldh [hLinePtr], a
+.out
+    pop hl
+    pop af
+    reti
+.start
+    ld a, TIMER_FIRST                       ; the timer from here, where the line is known
+    ldh [rTIMA], a                          ; (LYC comes at a line's top): it comes round in
+    ld a, TACF_START | TACF_262KHZ          ; the HBlank of every second line from now on,
+    ldh [rTAC], a                           ; and is let interrupt when the pairs begin
+.hblank
+    ldh a, [rSTAT]
+    and STATF_LCD
+    jr nz, .hblank
+    ld a, LCDC_GROUND
+    ldh [rLCDC], a
+    ld a, STATF_MODE00
+    ldh [rSTAT], a
+    ldh a, [rIF]                            ; (writing STAT asks for an interrupt on this machine)
+    res 1, a
+    ldh [rIF], a
+    ldh a, [hFrontHi]
+    ldh [hLinePtr + 1], a
+    ld h, a
+    ld l, BUF_1
+    jr LineBody
+.pairs
+    ld a, STATF_LYC                         ; no more HBlank interrupts (LYC is behind us)
+    ldh [rSTAT], a
+    ldh a, [hFrontHi]
+    add PAIR_PAGE
+    ldh [hLinePtr + 1], a
+    ld a, BUF_2
+    ldh [hLinePtr], a
+    ldh a, [rIF]
+    and ~(IEF_STAT | IEF_TIMER) & $1F
+    ldh [rIF], a
+    ld a, IEF_VBLANK | IEF_TIMER | IEF_STAT ; the timer's turn
+    ldh [rIE], a
+    jr .out
+.bar
+    ld a, HIGH(wBarRec)
+    ldh [hLinePtr + 1], a
+    ld a, LOW(wBarRec)
+    ldh [hLinePtr], a
+    jr .out
+ELSE
 StatISR:
     push af
     push hl
@@ -158,6 +311,7 @@ StatISR:
     ld a, STATF_LYC
     ldh [rSTAT], a
     jr .out
+ENDC
 
 SECTION "header", ROM0[$100]
     nop
@@ -167,6 +321,92 @@ SECTION "header", ROM0[$100]
 ; ---------------------------------------------------------------------------------------
 SECTION "main", ROM0
 
+IF DEF(DMG)
+; A picture stays PIC_FRAMES frames: a finished buffer goes up at the first vertical blank
+; that many frames after the last one did (hTicks counts them; the main loop starts its next
+; picture then, and steps the game once for each).  The song is played from here, except
+; when the main loop is waiting: it wakes now and has video memory to write first.
+VBlankISR:
+    push af
+    ldh a, [hTicks]
+    inc a
+    ldh [hTicks], a
+    cp PIC_FRAMES
+    jr c, .keep
+    ldh a, [hReady]
+    or a
+    jr z, .keep
+    ldh [hFrontHi], a
+    xor a
+    ldh [hReady], a
+    ldh a, [hSkyNext]
+    ldh [hSkyX], a
+    call hDma
+.keep
+    ld a, LOW(wSkyRec)
+    ldh [hLinePtr], a
+    ld a, HIGH(wSkyRec)
+    ldh [hLinePtr + 1], a
+    ldh a, [hSkyX]
+    ld [wSkyRec + 1], a
+    xor a
+    ldh [hLinePhase], a
+    ldh [rTAC], a
+    ldh [rSCX], a
+    ld a, IEF_VBLANK | IEF_STAT
+    ldh [rIE], a
+    ld a, MAP_LINE
+    ldh [rLYC], a
+    ld a, LCDC_SKY
+    ldh [rLCDC], a
+    ld a, DMG_BGP
+    ldh [rBGP], a
+    ld a, 8
+    ldh [rSCY], a
+    ld a, STATF_LYC
+    ldh [rSTAT], a
+    ldh a, [rIF]                            ; (writing STAT asks for an interrupt on this machine)
+    and ~(IEF_STAT | IEF_TIMER) & $1F
+    ldh [rIF], a
+    ld a, 1
+    ldh [hVBlank], a
+    ldh a, [hIdle]
+    or a
+    jr nz, .out
+    push bc
+    push de
+    push hl
+    call PlaySong
+    pop hl
+    pop de
+    pop bc
+.out
+    pop af
+    reti
+
+; A tick of the song, whatever bank is in, which is put back.
+PlaySong:
+IF DEF(PROF)
+    ldh a, [hPhase]
+    push af
+    ld a, 12
+    ldh [hPhase], a
+ENDC
+    xor a
+    ld [rROMB1], a
+    ldh a, [hSongBank]
+    ld [rROMB0], a
+    call hUGE_dosound
+IF DEF(PROF)
+    pop af
+    ldh [hPhase], a
+ENDC
+    ldh a, [hBankHi]
+    ld [rROMB1], a
+    ldh a, [hBank]
+    ld [rROMB0], a
+    ret
+ELSE
 VBlankISR:
     push af
     ldh a, [hReady]                         ; a finished buffer?  it becomes the picture
@@ -197,6 +437,7 @@ VBlankISR:
     ldh [hVBlank], a
     pop af
     reti
+ENDC
 
 Boot:
     xor a
@@ -221,6 +462,7 @@ Start:                                      ; (again from here for another track
     xor a
     ldh [rLCDC], a
 
+IF !DEF(DMG)
     ; double speed
     ldh a, [rKEY1]
     bit 7, a
@@ -231,6 +473,7 @@ Start:                                      ; (again from here for another track
     ldh [rP1], a
     stop
 .fast
+ENDC
 
     ; clear work RAM page 0 area and HRAM
     ld hl, $C000
@@ -260,8 +503,10 @@ Start:                                      ; (again from here for another track
     ld hl, RamCode
     ld bc, RamCodeSrcEnd - RamCodeSrc
     call Copy
+IF !DEF(DMG)
     xor a
     ldh [rVBK], a
+ENDC
     ld de, CarTiles
     ld hl, $8000
     ld bc, CarTiles.end - CarTiles
@@ -281,6 +526,14 @@ Start:                                      ; (again from here for another track
     ld hl, $8000
     ld bc, 64
     call Copy
+IF DEF(DMG)
+    ld a, DMG_OBP0
+    ldh [rOBP0], a
+    ld a, DMG_OBP1
+    ldh [rOBP1], a
+    ld a, DMG_BGP
+    ldh [rBGP], a
+ELSE
     ld a, BCPSF_AUTOINC
     ldh [rOCPS], a
     ld hl, ObjPal                           ; the liveries, or greys with COLOUR OFF
@@ -295,6 +548,7 @@ Start:                                      ; (again from here for another track
     ldh [rOCPD], a
     dec b
     jr nz, .objPal
+ENDC
 
     ; --- the track: its bank, where its road pictures start, its tables and pictures
     ld a, [wTrack]
@@ -342,6 +596,16 @@ Start:                                      ; (again from here for another track
     ld hl, $9C00
     ld bc, 8 * 32
     call Copy
+IF DEF(DMG)
+    ld de, TRK + TRK_TILES1                 ; (here: the sky's tiles that go after the sprites')
+    ld hl, $8000 + 16 * SPR_TILES
+    ld bc, 16 * (128 - SPR_TILES)
+    call Copy
+    xor a
+    ld [wColour], a
+    ld a, BANK_SCENE
+    ld [wSceneBank], a
+ELSE
     ld a, 1
     ldh [rVBK], a
     ld de, TRK + TRK_TILES1
@@ -382,6 +646,7 @@ Start:                                      ; (again from here for another track
     ldh [rBCPD], a
     dec b
     jr nz, .bgPal
+ENDC
 
     ; --- the ground as the scenery on the line has it
     ld a, [wScenery]
@@ -425,6 +690,25 @@ Start:                                      ; (again from here for another track
     call InitLines
     ld h, HIGH(wLineB)
     call InitLines
+IF DEF(DMG)
+    ld h, HIGH(wPairA)
+    call InitLines
+    ld h, HIGH(wPairB)
+    call InitLines
+    ld hl, wSkyRec                          ; the sky's record (its SCX set every frame) ...
+    ld a, 8
+    ld [hl+], a
+    xor a
+    ld [hl+], a
+    ld [hl], DMG_BGP
+    ld hl, wBarRec                          ; ... and the status bar's
+    ld [hl+], a
+    ld [hl+], a
+    ld [hl], DMG_BGP
+    ldh [rTAC], a
+    ld a, TIMER_2
+    ldh [rTMA], a
+ENDC
     ld a, HIGH(wLineA)
     ldh [hFrontHi], a
     ld hl, wSpanL                           ; spans: road everywhere, so no wall yet
@@ -478,10 +762,17 @@ Start:                                      ; (again from here for another track
     call LinkResume
     ld a, HEALTH_MAX
     ld [wHealth], a
+IF DEF(DMG)
+    ld a, LOW(wSkyRec)
+    ldh [hLinePtr], a
+    ld a, HIGH(wSkyRec)
+    ldh [hLinePtr + 1], a
+ELSE
     ld a, LOW(SkyRec)
     ldh [hLinePtr], a
     ld a, HIGH(SkyRec)
     ldh [hLinePtr + 1], a
+ENDC
     ld a, MAP_LINE
     ldh [rLYC], a
     ld a, HUD_LINE
@@ -499,6 +790,31 @@ Start:                                      ; (again from here for another track
     ei
 
 MainLoop:
+IF DEF(DMG)
+    xor a                                   ; wait for the vertical blank PIC_FRAMES frames after
+    ldh [hVBlank], a                        ; the last picture began (if this one took longer,
+    inc a                                   ; the next), and play the song at the ones between
+    ldh [hIdle], a
+.wait
+    halt
+    nop
+    LINK_PUMP
+    ldh a, [hVBlank]
+    or a
+    jr z, .wait
+    xor a
+    ldh [hVBlank], a
+    ldh a, [hTicks]
+    cp PIC_FRAMES
+    jr nc, .go
+    call PlaySong
+    jr .wait
+.go
+    ldh [hStepsN], a
+    ldh [hSteps], a                         ; the game is stepped once for every frame gone by
+    xor a
+    ldh [hTicks], a
+ELSE
     xor a
     ldh [hVBlank], a
 .wait
@@ -508,6 +824,7 @@ MainLoop:
     ldh a, [hVBlank]
     or a
     jr z, .wait
+ENDC
 
     ldh a, [hFrame]                         ; (first: the screen is between pictures) the
     rra                                     ; status bar and the course map, a frame each
@@ -519,6 +836,11 @@ MainLoop:
     PHASE 1
     call UpdateMap
 .barDone
+IF DEF(DMG)
+    call PlaySong                           ; (after what had to be written in the blank)
+    xor a
+    ldh [hIdle], a
+ENDC
     ldh a, [hFrontHi]                       ; draw into the buffer that is not on screen
     xor HIGH(wLineA) ^ HIGH(wLineB)
     ldh [hBackHi], a
@@ -560,6 +882,7 @@ MainLoop:
     call EngineApply
 .engineSet
     call LinkIdle
+.step
     PHASE 3
     call Drive
     ld hl, hDriven                          ; (frames driven: the link's packets carry it)
@@ -574,6 +897,15 @@ MainLoop:
     PHASE 6
     call UpdateObjects
     LINK_PUMP
+IF DEF(DMG)
+    PHASE 11
+    call DriveSound
+    xor a                                   ; (a press counts once)
+    ldh [hNewKeys], a
+    ld hl, hSteps
+    dec [hl]
+    jp nz, .step
+ENDC
     PHASE 7
     call RenderRoad
     LINK_PUMP
@@ -586,6 +918,7 @@ MainLoop:
     PHASE 10
     call BuildPal
     call SceneStep
+IF !DEF(DMG)
     PHASE 11
     call DriveSound
 
@@ -597,6 +930,9 @@ MainLoop:
     PHASE 0
     ld a, BANK_TAB
     BANK_A
+ELSE
+    PHASE 0
+ENDC
 
     ld a, [wSky + 1]
     ldh [hSkyNext], a
@@ -611,6 +947,20 @@ MainLoop:
     jr c, .gotLines
     add 154
 .gotLines
+IF DEF(DMG)
+    srl a                                   ; (half lines, and 77 for each frame gone by since
+    ld b, a                                 ; the picture was begun: 154 = two frames full)
+    ldh a, [hTicks]
+    ld c, a
+    ld a, b
+    inc c
+.frames
+    dec c
+    jr z, .meter
+    add 77
+    jr .frames
+.meter
+ENDC
     ld hl, hLoadMax
     cp [hl]
     jp c, MainLoop
@@ -619,6 +969,20 @@ MainLoop:
 
 ; h = buffer page
 InitLines:
+IF DEF(DMG)
+    ld l, 256 - 3 * 28                      ; (a page's records are at its end)
+.line
+    ld a, LOW(104 - FIRST_LINE)
+    ld [hl+], a
+    ld a, 48
+    ld [hl+], a
+    ld a, $E7
+    ld [hl+], a
+    ld a, l
+    or a
+    jr nz, .line
+    ret
+ELSE
     ld l, 0
     ld a, REC_START
     ld [hl+], a
@@ -636,6 +1000,7 @@ InitLines:
     jr nz, .line
     ld [hl], REC_END
     ret
+ENDC
 
 ; de = source, hl = destination, bc = length
 Copy:
@@ -1284,12 +1649,27 @@ RenderRoad:
     ld a, [hl+]
     ld h, [hl]
     ld l, a
+IF DEF(DMG)
+    ldh a, [hRoadHi]                        ; (noted before they are switched: PlaySong)
+    ld c, a
+    ldh a, [hRoadLo]
+    add b
+    ldh [hBank], a
+    ld b, a
+    ld a, c
+    adc 0
+    ldh [hBankHi], a
+    ld [rROMB1], a
+    ld a, b
+    ld [rROMB0], a
+ELSE
     ldh a, [hRoadLo]
     add b
     ld [rROMB0], a
     ldh a, [hRoadHi]                        ; the ROM has more than 256 banks: the ninth bit
     adc 0
     ld [rROMB1], a
+ENDC
     ldh a, [hCell]
     add a
     add l
@@ -1314,6 +1694,9 @@ RenderRoad:
     dec b
     jr nz, .copy
     xor a                                   ; every other bank is below 256
+IF DEF(DMG)
+    ldh [hBankHi], a
+ENDC
     ld [rROMB1], a
 
     ; --- walk both chains, with the tables for this frame's forward move and turn
@@ -1351,13 +1734,81 @@ Finalize:
     BANK_A
     ldh a, [hBackHi]
     ld b, a
+IF DEF(DMG)
+    ld c, BUF_1
+ELSE
     ld c, BUF_FIRST + 1
+ENDC
     ld hl, wSpanL + D_TOP
     jp FinalizeLines
 
 ; Which palette each ground line loads.  A line's depth plus the distance driven picks the
 ; city's stripes; all of that is worked out in advance (tools/gen_data.py flag_tables), so
 ; this only copies one row of flags per band into the back buffer.
+IF DEF(DMG)
+; The original Game Boy's: a line's flag is where its palette's BGP is (wPalData); the lines
+; set in pairs have their first line's.
+MACRO PAL_LINE
+    ld a, [hl+]
+    ld c, a
+    ld a, [bc]
+    ld [de], a
+    inc e
+    inc e
+    inc e
+ENDM
+; \1..\2 - 1: the ground lines whose flags hl is at (a row of a table)
+MACRO PAL_LINES
+    FOR LN, \1, \2
+        IF LN <= D_SPLIT || (LN - D_SPLIT) % 2 == 0
+            PAL_LINE
+        ELSE
+            inc hl
+        ENDC
+        IF LN == D_SPLIT                    ; (the other pairs in the buffer's second page)
+            ld a, d
+            add PAIR_PAGE
+            ld d, a
+            ld e, BUF_2 + 2
+        ENDC
+    ENDR
+ENDM
+BuildPal:
+    ld a, BANK_PALF
+    BANK_A
+    ldh a, [hBackHi]
+    ld d, a
+    ld e, BUF_1 + 2
+    ld a, [wS + 1]
+    ld l, a
+    ld a, [wS + 2]
+    ld h, a
+    REPT 4
+        srl h
+        rr l
+    ENDR
+    ld h, 0                                 ; distance / 16, low byte
+    REPT 5
+        add hl, hl
+    ENDR
+    ld bc, PalFlagsFar
+    add hl, bc
+    ld b, HIGH(wPalData)
+    PAL_LINES D_TOP, D_TOP + FAR_LINES
+    ld a, BANK_PALN
+    BANK_A
+    ld a, [wS + 1]
+    ld l, a
+    ld h, 0
+    REPT 6
+        add hl, hl
+    ENDR
+    set 6, h
+    PAL_LINES D_TOP + FAR_LINES, D_END
+    ld a, BANK_TAB
+    BANK_A
+    ret
+ELSE
 BuildPal:
     ld a, BANK_PALF
     BANK_A
@@ -1404,6 +1855,7 @@ BuildPal:
     ld a, BANK_TAB
     BANK_A
     ret
+ENDC
 
 ; ---------------------------------------------------------------------------------------
 ; Code that runs from RAM because it patches its own operands.
@@ -2115,18 +2567,27 @@ SceneStep:
     ld [hl], a
     call ScenePage
     ld [wScenePage], a
+IF DEF(DMG)
+    ld a, 62 * 2
+ELSE
     ld a, 62 * 4
+ENDC
     ld [wFadeLeft], a
     ret
 .fading
     dec a
     ld [wFadeLeft], a
     ld e, a
+IF DEF(DMG)
+    rra                                     ; (a picture is two frames: every second one)
+    ret c
+ELSE
     and 3
     ret nz
     ld a, e
     rrca
     rrca
+ENDC
     and 63
     ld e, a
     ld d, 0
@@ -2139,6 +2600,23 @@ SceneStep:
     ld d, a
     ld a, [wSceneBank]
     BANK_A
+IF DEF(DMG)
+    ld b, $30                               ; the palette's BGP is at its flag: colour 2's two
+    bit 1, l                                ; bits of it, or colour 3's
+    jr z, .bits
+    ld b, $C0
+.bits
+    ld a, l
+    and $F8
+    or 4
+    ld l, a
+    ld e, a
+    ld a, [de]
+    xor [hl]
+    and b
+    xor [hl]
+    ld [hl], a
+ELSE
     ld a, [de]
     ld b, a
     inc e
@@ -2148,24 +2626,27 @@ SceneStep:
     inc l
     ld [hl], a
     ei
+ENDC
     ld a, BANK_TAB
     BANK_A
     ret
 FadeOrder:
-    INCBIN "build/fade_order.bin"
+    INCBIN "{GEN}/fade_order.bin"
 
 SECTION "scenery palettes", ROMX[$4000], BANK[BANK_SCENE]
 SceneryGrey:                                ; three pages a track (its sceneries), in grey
-    INCBIN "build/scenery.bin"
+    INCBIN "{GEN}/scenery.bin"
 
 ; COLOUR's hours, a track's in its song's bank (tools/gen_data.py SCHEMES): three scenery
 ; pages an hour, then each hour's 8 background palettes
 DEF COLOUR_PAGES EQU $6000
 DEF COLOUR_PALS  EQU COLOUR_PAGES + 4 * 3 * 256
+IF !DEF(DMG)
 FOR T, 4
 SECTION "colours {d:T}", ROMX[COLOUR_PAGES], BANK[BANK_SONG + T]
-    INCBIN "build/colours{d:T}.bin"
+    INCBIN "{GEN}/colours{d:T}.bin"
 ENDR
+ENDC
 ASSERT BANK(race_song) == BANK_SONG && BANK(ocean_song) == BANK_SONG + 1, "COLOUR: a track's hours go in its song's bank"
 ASSERT BANK(wind_song) == BANK_SONG + 2 && BANK(port_song) == BANK_SONG + 3, "COLOUR: a track's hours go in its song's bank"
 
@@ -2175,11 +2656,11 @@ SkyRec:
 
 SECTION "PalData", ROM0, ALIGN[8]
 PalData:
-    INCBIN "build/paldata.bin"
+    INCBIN "{GEN}/paldata.bin"
 
 SECTION "turn tables", ROM0[ROT_PAGE << 8]
 RotD:
-    INCBIN "build/rot.bin"
+    INCBIN "{GEN}/rot.bin"
 
 ; Page-aligned tables for Finalize (in its bank).
 MACRO PAGE
@@ -2187,14 +2668,14 @@ SECTION "\1", ROMX, BANK[BANK_FIN], ALIGN[8]
 \1:
     INCBIN \2
 ENDM
-    PAGE RowN,       "build/row_n.bin"
-    PAGE RowC,       "build/row_c.bin"
-    PAGE LeftAlign,  "build/la.bin"
-    PAGE RightAlign, "build/ra.bin"
-    PAGE NoneScy,    "build/none_scy.bin"
-    PAGE NoneLeft,   "build/none_l.bin"
-    PAGE NoneRight,  "build/none_r.bin"
-    PAGE FullScy,    "build/full_scy.bin"
+    PAGE RowN,       "{GEN}/row_n.bin"
+    PAGE RowC,       "{GEN}/row_c.bin"
+    PAGE LeftAlign,  "{GEN}/la.bin"
+    PAGE RightAlign, "{GEN}/ra.bin"
+    PAGE NoneScy,    "{GEN}/none_scy.bin"
+    PAGE NoneLeft,   "{GEN}/none_l.bin"
+    PAGE NoneRight,  "{GEN}/none_r.bin"
+    PAGE FullScy,    "{GEN}/full_scy.bin"
 
 
 ; One copy of this per ground line (the loop's bookkeeping was a sixth of its time).
@@ -2287,7 +2768,11 @@ MACRO FIN_LINE
     ld a, [de]
     ld [bc], a
     inc c
+IF DEF(DMG)
+    ld a, 48                                ; (the widest row of the road, centred)
+ELSE
     xor a
+ENDC
 .store\@
     ld [bc], a
     inc c
@@ -2297,9 +2782,25 @@ ENDM
 
 SECTION "finalize lines", ROMX, BANK[BANK_FIN]
 FinalizeLines:
+IF DEF(DMG)
+    REPT D_SPLIT - D_TOP                    ; the single lines
+        FIN_LINE
+    ENDR
+    FIN_LINE                                ; the first pair, by its first line
+    inc l
+    ld a, b                                 ; the others in the buffer's second page
+    add PAIR_PAGE
+    ld b, a
+    ld c, BUF_2
+    REPT LINES_2
+        FIN_LINE
+        inc l
+    ENDR
+ELSE
     REPT D_END - D_TOP
         FIN_LINE
     ENDR
+ENDC
     ret
 
 SECTION "rival code", ROMX, BANK[BANK_TAB]
@@ -2312,50 +2813,50 @@ INCLUDE "src/menu.asm"
 INCLUDE "src/link.asm"
 
 SECTION "squares", ROMX, BANK[BANK_TAB], ALIGN[8]
-SqrTab:   INCBIN "build/sqr.bin"            ; n * n / 4 for n = 0..511: low bytes, then high
+SqrTab:   INCBIN "{GEN}/sqr.bin"            ; n * n / 4 for n = 0..511: low bytes, then high
 
 SECTION "rival near", ROMX, BANK[BANK_TAB], ALIGN[8]
-DNear:    INCBIN "build/dnear.bin"
+DNear:    INCBIN "{GEN}/dnear.bin"
 SECTION "rival far", ROMX, BANK[BANK_TAB], ALIGN[8]
-DFar:     INCBIN "build/dfar.bin"
+DFar:     INCBIN "{GEN}/dfar.bin"
 SECTION "rival frac", ROMX, BANK[BANK_TAB], ALIGN[8]
-RFrac:    INCBIN "build/rfrac.bin"
+RFrac:    INCBIN "{GEN}/rfrac.bin"
 SECTION "rival width", ROMX, BANK[BANK_TAB], ALIGN[8]
-RWidth:   INCBIN "build/rwidth.bin"
+RWidth:   INCBIN "{GEN}/rwidth.bin"
 SECTION "rival sin", ROMX, BANK[BANK_TAB], ALIGN[8]
-RSinTab:  INCBIN "build/rsin.bin"
+RSinTab:  INCBIN "{GEN}/rsin.bin"
 
 SECTION "small tables", ROMX, BANK[BANK_TAB]
-SecTab:   INCBIN "build/sec.bin"
-TanTab:   INCBIN "build/tan.bin"
-AccelTab: INCBIN "build/accel.bin"
-BrakeTab: INCBIN "build/brake.bin"
-TurnFTab: INCBIN "build/turnf.bin"
-CosTab:   INCBIN "build/cos.bin"
-SinATab:  INCBIN "build/sina.bin"
+SecTab:   INCBIN "{GEN}/sec.bin"
+TanTab:   INCBIN "{GEN}/tan.bin"
+AccelTab: INCBIN "{GEN}/accel.bin"
+BrakeTab: INCBIN "{GEN}/brake.bin"
+TurnFTab: INCBIN "{GEN}/turnf.bin"
+CosTab:   INCBIN "{GEN}/cos.bin"
+SinATab:  INCBIN "{GEN}/sina.bin"
 
 SECTION "palette flags far", ROMX, BANK[BANK_PALF]
 PalFlagsFar:
-    INCBIN "build/palflags_far.bin"
+    INCBIN "{GEN}/palflags_far.bin"
 
 SECTION "palette flags near", ROMX[$4000], BANK[BANK_PALN]
-    INCBIN "build/palflags_near.bin"
+    INCBIN "{GEN}/palflags_near.bin"
 
 SECTION "forward tables", ROMX[$4000], BANK[BANK_FWD]
 FwdTables:
-    INCBIN "build/fwd.bin"
+    INCBIN "{GEN}/fwd.bin"
 
 SECTION "graphics", ROMX, BANK[BANK_GFX]
-HeroTiles:  INCBIN "build/cars.bin"
-CarTiles:   INCBIN "build/car.bin"
+HeroTiles:  INCBIN "{GEN}/cars.bin"
+CarTiles:   INCBIN "{GEN}/car.bin"
 .end
-ObjPal:     INCBIN "build/objpal.bin"
-ObjPalGrey: INCBIN "build/objpal_grey.bin"
+ObjPal:     INCBIN "{GEN}/objpal.bin"
+ObjPalGrey: INCBIN "{GEN}/objpal_grey.bin"
 
 FOR T, 4
 SECTION "track {d:T}", ROMX[$4000], BANK[BANK_TRK + T]
     INCBIN "build/road{d:T}_dir.bin"
-    INCBIN "build/track{d:T}.bin"
+    INCBIN "{GEN}/track{d:T}.bin"
 FOR N, ROAD{d:T}_BANKS
 SECTION "road {d:T} {d:N}", ROMX[$4000], BANK[ROADBASE{d:T} + N]
     INCBIN "build/road{d:T}.bin", N * $4000, $4000
@@ -2487,6 +2988,10 @@ wThetaOld: ds 2
 wBend:     ds 2
 wCurve:    ds 1
 wARender:  ds 2                             ; wA of the picture last drawn
+IF DEF(DMG)
+wDsAcc:    ds 2                             ; how far we went in this picture's frames so far
+wDsUse:    ds 2                             ; ... in all of them (MoveRivals)
+ENDC
 wLinkTx:   ds LINK_N                        ; the packet going out (src/link.asm)
 wLinkRx:   ds LINK_N                        ; ... and the one coming in
 wRemote:   ds LINK_N - 1                    ; the newest good one in
@@ -2579,6 +3084,16 @@ hSk:       ds 1
 hSc:       ds 1
 hPhi:      ds 2
 hZ:        ds 2
+IF DEF(DMG)
+hLinePhase: ds 1                            ; which of the screen's interrupts comes next (StatISR)
+hTicks:    ds 1                             ; vertical blanks since this picture was begun
+hSteps:    ds 1                             ; steps of the game still to make for it
+hStepsN:   ds 1                             ; ... and how many it has in all
+hIdle:     ds 1                             ; the main loop waits: the blank's song is its to play
+hLinkDiv:  ds 1                             ; (master) DIV when the last byte finished
+hBank:     ds 1                             ; the ROM bank in (BANK_A)
+hBankHi:   ds 1
+ENDC
 hDriven:   ds 1                             ; frames driven, counted round (src/link.asm)
 hRmove:    ds 1                             ; MoveRivals: the rival's RF_* flags
 hLinkTry:  ds 1                             ; we called and wait for the answer
@@ -2587,6 +3102,16 @@ hLinkBusy: ds 1                             ; (master) a byte is on the wire
 hLinkFresh: ds 1                            ; a good packet came in since LinkApply
 hLinkStale: ds 1                            ; frames since one did
 
+IF DEF(DMG)
+SECTION "sky record ram", WRAMX[$D7FD]          ; (records end at a page's end)
+wSkyRec:   ds 3
+SECTION "pair buffers", WRAMX[$D800]
+wPairA:    ds 256                           ; the second page of wLineA: the lines set in pairs
+wPairB:    ds 256
+SECTION "bar record", WRAMX[$DAFD]
+wBarRec:   ds 3
+ASSERT HIGH(wPairB) - HIGH(wLineB) == PAIR_PAGE && HIGH(wPairA) - HIGH(wLineA) == PAIR_PAGE
+ENDC
 SECTION "kept", WRAMX[$DFF0]
 wTrack:    ds 1                             ; not cleared when a race is set up: the menu's
 wCar:      ds 1                             ; five lines, in its order
