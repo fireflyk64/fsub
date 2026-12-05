@@ -273,29 +273,38 @@ def scenery_colours(pal, kind, tint, look=None):
             ch = (v * 0.2, v * 0.5 + 3, v * 0.8 + 8) if tint else (4 + v * 0.3,) * 3
         else:                                         # fields
             ch = (v * 0.7 + 9, v * 0.6 + 7, v * 0.2 + 1) if tint else (12 + v * 0.6,) * 3
+        if tint and look and kind in ("water", "fields"):
+            ch = [x * l for x, l in zip(ch, look["light"])]
         out += rgb(*[min(31, int(round(x))) for x in ch])
     return out
 TINTS = {"future": (0.72, 0.85, 1.0), "ocean": (0.5, 0.9, 1.0), "plains": (1.0, 0.86, 0.45),
          "oldtown": (1.0, 0.72, 0.55)}
 
-# COLOUR ON (the menu): a colour scheme, chosen when a race starts by the track and how many
-# and how quick the rivals are (SCHEME_OF).  A scheme with a "look" has its own colours for
-# the city's four shades (the grey's 31, 21, 10, 0: lit roofs, the second set's roofs and
-# seams, walls, streets) and for the sky's palettes 2..4 (night sky / far buildings / lights,
-# the glow under the skyline, the far city band); one without is the track's tint over the
-# greys.
-def muted_yellow():
-    """NEO CITY's tint over the greys, but its lit roofs yellow: stripes along the road."""
-    t = TINTS["future"]
-    city = [tuple(min(31, round(v * x)) for x in t) for v in SHADE]
-    city[0] = (31, 27, 12)
-    return {"city": tuple(city), "sky": None, "lights": (31, 28, 12)}
-
-
-BLUE = {"city": ((26, 30, 31), (8, 22, 31), (4, 9, 27), (1, 1, 8)),
-        "sky": (((3, 2, 11), (0, 0, 3), (7, 10, 26), (31, 29, 14)),
+# COLOUR (the menu): OFF, or a time of day: MORNING, AFTERNOON, SUNSET, EVENING.  Starting
+# a race again moves it on (the sun goes down as you play); the menu sets it back.  Each
+# track has a scheme for each: its own colours for the city's four shades (the grey's 31,
+# 21, 10, 0: lit roofs, the second set's roofs and seams, walls, streets) and the sky's
+# palettes 2..4 (sky / silhouettes / buildings / stars and lights, the glow under the
+# skyline, the far city band).  Water and fields take the hour's light.
+TIMES = ("morning", "afternoon", "sunset", "evening")
+LIGHT = {"morning": (0.95, 0.95, 1.0), "afternoon": (1.0, 1.0, 1.0), "sunset": (1.0, 0.72, 0.62),
+         "evening": (0.5, 0.55, 0.85)}
+SKIES = {   # the hour's sky, unless the track's scheme has its own
+    "morning": (((20, 25, 31), (6, 8, 14), (13, 15, 22), (23, 27, 31)),
+                ((31, 26, 20), (6, 8, 14), (14, 14, 20), (31, 31, 31)),
+                ((26, 26, 28), (18, 19, 24), (10, 11, 17), (3, 4, 9))),
+    "afternoon": (((12, 20, 31), (3, 4, 9), (10, 12, 19), (16, 23, 31)),
+                  ((24, 29, 31), (3, 4, 9), (11, 13, 19), (31, 31, 31)),
+                  ((28, 29, 30), (20, 22, 26), (11, 13, 18), (3, 4, 8))),
+    "sunset": (((14, 6, 16), (3, 1, 5), (11, 5, 14), (31, 26, 12)),
+               ((31, 16, 6), (3, 1, 5), (13, 6, 12), (31, 31, 31)),
+               ((31, 22, 14), (22, 10, 12), (10, 4, 10), (3, 1, 4))),
+    "evening": (((3, 2, 11), (0, 0, 3), (7, 10, 26), (31, 29, 14)),
                 ((14, 24, 31), (0, 0, 3), (6, 10, 24), (31, 31, 31)),
-                ((22, 26, 31), (9, 14, 30), (4, 6, 20), (1, 1, 7)))}
+                ((22, 26, 31), (9, 14, 30), (4, 6, 20), (1, 1, 7))),
+}
+MUTED_YELLOW = {"city": ((31, 27, 12), (15, 18, 21), (7, 8, 10), (0, 0, 0))}   # NEO CITY's old tint, its lit roofs yellow
+BLUE = {"city": ((26, 30, 31), (8, 22, 31), (4, 9, 27), (1, 1, 8))}
 VIOLET = {"city": ((31, 27, 12), (27, 9, 25), (9, 5, 24), (2, 1, 8)),
           "sky": (((5, 2, 12), (1, 0, 4), (12, 6, 24), (31, 28, 12)),
                   ((31, 12, 20), (1, 0, 4), (14, 5, 18), (31, 31, 31)),
@@ -304,21 +313,26 @@ AMBER = {"city": ((31, 30, 24), (31, 19, 3), (5, 9, 25), (1, 2, 9)),
          "sky": (((2, 3, 12), (0, 0, 4), (6, 9, 22), (31, 27, 8)),
                  ((31, 20, 8), (0, 0, 4), (8, 8, 20), (31, 31, 31)),
                  ((25, 26, 31), (31, 19, 6), (5, 8, 22), (1, 1, 7)))}
-EMERALD = {"city": ((24, 31, 26), (6, 28, 18), (2, 13, 14), (0, 3, 5)),
-           "sky": (((1, 6, 8), (0, 2, 2), (3, 14, 13), (28, 31, 14)),
-                   ((10, 30, 22), (0, 2, 2), (2, 12, 11), (31, 31, 31)),
-                   ((20, 30, 26), (8, 24, 18), (3, 12, 11), (0, 3, 4)))}
+EMERALD = {"city": ((28, 31, 29), (12, 27, 21), (4, 14, 15), (1, 5, 7))}
 CRIMSON = {"city": ((31, 27, 20), (31, 10, 9), (15, 3, 10), (4, 0, 4)),
            "sky": (((8, 1, 7), (2, 0, 2), (18, 4, 12), (31, 26, 14)),
                    ((31, 16, 8), (2, 0, 2), (16, 4, 10), (31, 31, 31)),
                    ((31, 22, 18), (26, 8, 10), (12, 2, 8), (4, 0, 3)))}
-# (track, look): the track's palette set and tint, and its look if it has one
-SCHEMES = [(0, muted_yellow()), (0, BLUE), (0, VIOLET),             # 0..2 NEO CITY
-           (1, None), (2, None),                                     # 3 BLUE DEEP, 4 GOLD WIND
-           (3, AMBER),                                               # 5 OLD PORT
-           (0, EMERALD), (0, CRIMSON)]                               # 6, 7 NEO CITY
-# by track, the scheme for RIVALS NONE, ROOKIE, EASY, NORMAL, HARD, EXPERT
-SCHEME_OF = [(1, 6, 7, 0, 2, 1), (3,) * 6, (4,) * 6, (5,) * 6]
+# by track (NEO CITY, BLUE DEEP, GOLD WIND, OLD PORT), a scheme for each hour
+SCHEMES = [
+    (EMERALD, MUTED_YELLOW, CRIMSON, BLUE),
+    ({"city": ((28, 31, 31), (12, 24, 28), (4, 12, 18), (1, 4, 8))},
+     {"city": ((24, 31, 31), (6, 24, 28), (2, 12, 20), (0, 4, 9))},
+     {"city": ((31, 24, 16), (28, 12, 14), (8, 6, 18), (2, 1, 7))},
+     {"city": ((16, 28, 31), (4, 14, 28), (2, 6, 18), (0, 1, 6))}),
+    ({"city": ((31, 30, 24), (26, 22, 12), (14, 11, 6), (4, 3, 2))},
+     {"city": ((31, 31, 20), (30, 24, 6), (16, 12, 3), (5, 3, 1))},
+     {"city": ((31, 24, 14), (30, 12, 4), (14, 5, 4), (4, 1, 2))},
+     {"city": ((24, 24, 31), (14, 10, 24), (6, 4, 14), (1, 1, 5))}),
+    ({"city": ((31, 29, 26), (24, 18, 14), (12, 8, 8), (4, 2, 3))},
+     {"city": ((31, 28, 22), (30, 18, 10), (16, 8, 6), (5, 2, 2))},
+     AMBER, VIOLET),
+]
 
 
 def city_rgb(v, track_look, tint):
@@ -621,20 +635,22 @@ def build():
         assert len(blob) == TRK_SIZE, len(blob)
         put(f"track{t}.bin", blob)
     put("scenery.bin", scenery)
-    # ... and in colour, by scheme: three pages each, then each scheme's background palettes,
-    # then which scheme a track has for each RIVALS
+    # ... and in colour, a file per track (it goes in its song's bank): three pages for each
+    # hour, then the hour's background palettes
     tracks = load_tracks()
-    pages, pals = bytearray(), bytearray()
-    for t, look in SCHEMES:
-        track = tracks[t]
+    for t, track in enumerate(tracks):
         tint = TINTS[track["skyline"]]
-        for kind in SCENERY_SETS[track["palette_set"]]:
-            sp = bytearray(paldata)
-            for i in range(0, 256, 8):
-                sp[i + 4:i + 8] = scenery_colours(sp[i + 4:i + 8], kind, tint, look)
-            pages += sp
-        pals += bytes(bgpal[:16]) + scheme_sky(bgpal, tint, look) + bytes(bgpal[40:])
-    put("schemes.bin", pages + pals + bytes(v for row in SCHEME_OF for v in row))
+        pages, pals = bytearray(), bytearray()
+        for hour, scheme in zip(TIMES, SCHEMES[t]):
+            look = dict(scheme, light=LIGHT[hour], sky=scheme.get("sky") or SKIES[hour])
+            for kind in SCENERY_SETS[track["palette_set"]]:
+                sp = bytearray(paldata)
+                for i in range(0, 256, 8):
+                    sp[i + 4:i + 8] = scenery_colours(sp[i + 4:i + 8], kind, tint, look)
+                pages += sp
+            pals += bytes(bgpal[:16]) + scheme_sky(bgpal, tint, look) + bytes(bgpal[40:])
+        assert len(pages) == 12 * 256 and len(pals) == 4 * 64
+        put(f"colours{t}.bin", pages + pals)
     order = [8 * (1 + (n * 37) % 31) + 4 + 2 * ((n * 37) // 31 % 2) for n in range(62)]
     assert len(set(order)) == 62
     put("fade_order.bin", order)
@@ -720,7 +736,7 @@ def build():
         for name, i in HUD_IDS.items():
             f.write(f"DEF HUDT_{name} EQU {i}\n")
         f.write(f"DEF FAR_LINES EQU {len(FAR_LINES)}\nDEF NEAR_LINES EQU {len(NEAR_LINES)}\n")
-        f.write(f"DEF NUM_SCHEMES EQU {len(SCHEMES)}\n")
+
 
 
 if __name__ == "__main__":

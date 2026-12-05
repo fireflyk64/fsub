@@ -17,7 +17,7 @@ MenuFont:
 MenuLabels:
     db "TRACK   ", "CAR     ", "RIVALS  ", "MODE    ", "ENGINE  ", "COLOUR  "
 MenuCounts:
-    db 4, 4, LEVELS, 4, 2, 2
+    db 4, 4, LEVELS, 4, 2, 5
 MenuValues:
     dw .tracks, .cars, .levels, .modes, .engine, .colour
 .tracks
@@ -31,13 +31,13 @@ MenuValues:
 .engine
     db "ON       ", "OFF      "
 .colour
-    db "OFF      ", "ON       "
+    db "OFF      ", "MORNING  ", "AFTERNOON", "SUNSET   ", "EVENING  "
 MenuTitle:
     db "FSUB II", 0
 MenuStart:
     db "PRESS START", 0
 MenuBuild:                                  ; which build this is: the next letter with every ROM
-    db "BUILD T", 0                         ; handed over (so a stale copy can be told)
+    db "BUILD U", 0                         ; handed over (so a stale copy can be told)
 
 Menu:
     di

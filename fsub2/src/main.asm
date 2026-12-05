@@ -359,35 +359,22 @@ Start:                                      ; (again from here for another track
     xor a
     ldh [rVBK], a
     ld a, BCPSF_AUTOINC                     ; the background's palettes: grey, or with COLOUR
-    ldh [rBCPS], a                          ; ON the colour scheme the track has for these
-    ld hl, TRK + TRK_BGPAL                  ; rivals (SchemeOf: NEO CITY's goes by RIVALS)
+    ldh [rBCPS], a                          ; set the hour's for this track (beside its song)
+    ld hl, TRK + TRK_BGPAL
+    ld a, BANK_SCENE
+    ld [wSceneBank], a
     ld a, [wColour]
     or a
     jr z, .palGrey
-    ld a, [wTrack]
-    ld b, a
-    add a
-    add b
-    add a                                   ; x 6
-    ld b, a
-    ld a, [wLevel]
-    add b
-    add LOW(SchemeOf)
+    dec a
+    rrca
+    rrca                                    ; x 64
+    add LOW(COLOUR_PALS)
     ld l, a
-    adc HIGH(SchemeOf)
-    sub l
-    ld h, a
-    ld a, BANK_SCENE
+    ld h, HIGH(COLOUR_PALS)
+    ldh a, [hSongBank]
+    ld [wSceneBank], a
     BANK_A
-    ld a, [hl]
-    ld [wScheme], a
-    ld l, a
-    ld h, 0
-    REPT 6
-        add hl, hl
-    ENDR
-    ld de, SchemePals
-    add hl, de
 .palGrey
     ld b, 64
 .bgPal
@@ -402,7 +389,7 @@ Start:                                      ; (again from here for another track
     call ScenePage
     ld d, a
     ld e, 0
-    ld a, BANK_SCENE
+    ld a, [wSceneBank]
     BANK_A
     ld hl, wPalData
     ld bc, 256
@@ -556,6 +543,12 @@ MainLoop:
     ld a, [hl]
     xor 1
     ld [hl], a
+    ld a, [wColour]                         ; in colour, the next hour: morning, afternoon,
+    or a                                    ; sunset, evening, morning ...
+    jp z, Start
+    and 3
+    inc a
+    ld [wColour], a
     jp Start
 .noAgain
     ldh a, [hNewKeys]
@@ -2092,14 +2085,15 @@ RamCodeSrcEnd:
 ; whole picture in about four seconds.  (In bank 0: it reads another bank's palettes.)
 SECTION "scenery", ROM0
 ScenePage:                                  ; a = scenery -> a = the page of its palettes
-    ld c, a                                 ; (in BANK_SCENE): the track's, in grey, or its
-    ld a, [wColour]                         ; colour scheme's
+    ld c, a                                 ; (in wSceneBank): the track's in grey, or the
+    ld a, [wColour]                         ; hour's (COLOUR) beside the track's song
     or a
-    ld a, [wTrack]
     ld b, HIGH(SceneryGrey)
+    ld a, [wTrack]
     jr z, .three
-    ld a, [wScheme]
-    ld b, HIGH(SchemePages)
+    ld b, HIGH(COLOUR_PAGES)
+    ld a, [wColour]
+    dec a
 .three
     ld e, a
     add a
@@ -2143,7 +2137,7 @@ SceneStep:
     ld e, l
     ld a, [wScenePage]
     ld d, a
-    ld a, BANK_SCENE
+    ld a, [wSceneBank]
     BANK_A
     ld a, [de]
     ld b, a
@@ -2163,12 +2157,17 @@ FadeOrder:
 SECTION "scenery palettes", ROMX[$4000], BANK[BANK_SCENE]
 SceneryGrey:                                ; three pages a track (its sceneries), in grey
     INCBIN "build/scenery.bin"
-SchemePages:                                ; three a colour scheme (tools/gen_data.py SCHEMES)
-    INCBIN "build/schemes.bin", 0, NUM_SCHEMES * 3 * 256
-SchemePals:                                 ; the background's 8 palettes, by scheme
-    INCBIN "build/schemes.bin", NUM_SCHEMES * 3 * 256, NUM_SCHEMES * 64
-SchemeOf:                                   ; by track and RIVALS: its scheme
-    INCBIN "build/schemes.bin", NUM_SCHEMES * (3 * 256 + 64), 4 * 6
+
+; COLOUR's hours, a track's in its song's bank (tools/gen_data.py SCHEMES): three scenery
+; pages an hour, then each hour's 8 background palettes
+DEF COLOUR_PAGES EQU $6000
+DEF COLOUR_PALS  EQU COLOUR_PAGES + 4 * 3 * 256
+FOR T, 4
+SECTION "colours {d:T}", ROMX[COLOUR_PAGES], BANK[BANK_SONG + T]
+    INCBIN "build/colours{d:T}.bin"
+ENDR
+ASSERT BANK(race_song) == BANK_SONG && BANK(ocean_song) == BANK_SONG + 1, "COLOUR: a track's hours go in its song's bank"
+ASSERT BANK(wind_song) == BANK_SONG + 2 && BANK(port_song) == BANK_SONG + 3, "COLOUR: a track's hours go in its song's bank"
 
 SECTION "sky record", ROM0
 SkyRec:
@@ -2456,7 +2455,7 @@ wLastChunk: ds 1
 wLapDebt:  ds 1
 wSceneNow: ds 1                             ; the scenery the ground is, or is turning into
 wScenePage: ds 1
-wScheme:   ds 1                             ; COLOUR ON: the colour scheme (Start)
+wSceneBank: ds 1                            ; the bank of the scenery pages (Start)
 wFadeLeft: ds 1                             ; frames of that turning left
 wLanded:   ds 1                             ; the car came down this frame
 wBoom:     ds 1                             ; frames since the car blew up (0: it has not)
