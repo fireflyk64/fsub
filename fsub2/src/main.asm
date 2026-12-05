@@ -970,8 +970,15 @@ ENDC
     jp Start
 .noAgain
     ldh a, [hNewKeys]
-    bit PADB_SELECT, a                      ; Select: the engine note on or off
-    jr z, .engineSet
+    bit PADB_SELECT, a                      ; Select: the engine note on or off; once the race
+    jr z, .engineSet                        ; is over, the menu
+    ld a, [wState]
+    cp STATE_DONE
+    jr c, .engine
+    ld a, BANK_GFX
+    BANK_A
+    jp Menu
+.engine
     ld a, [wEngine]
     xor 1
     ld [wEngine], a
