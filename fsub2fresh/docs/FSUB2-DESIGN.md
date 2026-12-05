@@ -1,5 +1,9 @@
 # FSUB2 design: what it is, how it works today, what was learned
 
+> Written 2026-11-30 about the 30 Hz fsub2, before the rewrite that is now `fsub2/`. That game's
+> source (its `render.asm`, `tools/export_design.py`, ...) is at the git tag `fsub2-30hz`; paths
+> below are as they were then.
+
 This is a knowledge dump for someone who will design fsub2 again from scratch (a cleanroom
 rewrite). It says what the game is, how the current build makes its picture, what every part
 costs, what was tried, and where the current method runs out. It contains no code. The art,

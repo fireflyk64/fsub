@@ -1,7 +1,16 @@
-# fsub2 (fresh): true corners at 60 Hz
+# fsub2: true corners at 60 Hz
 
-A from-scratch rewrite of fsub2's road, following `FSUB2-DESIGN.md` and using the assets in
-`design/` (both in `../fsub2/` in this repository). Game Boy Color, double speed. So far: the road renderer, driving on NEO CITY's
+The Game Boy Color sequel to fsub (`../fsub1/`), double speed. It began as a from-scratch
+rewrite ("fsub2fresh") of the first, 30 Hz fsub2, following `docs/FSUB2-DESIGN.md` and the
+assets in `design/`. The 30 Hz game's source was removed when this one replaced it, and is at
+the git tag `fsub2-30hz` (its ROMs are still on the page as `?build=old` and the like).
+
+Layout: `src/` the game, `tools/` its generators and test tools, `tools/minimap/` the course-map
+generator (from the 30 Hz game, unchanged), `design/` art, tracks, physics and songs, `web/`
+the browser player that `./deploy-web.sh` publishes to the fsub2 page, `docs/` the design
+write-up the rewrite started from.
+
+The early history, as first written: so far the road renderer, driving on NEO CITY's
 real course, the rail, the skyline, the city's stripes, the track's song, seven rivals, the
 car's sounds, and three kinds of patch on the road (dirt, recharge, jump pad). Not yet: the
 owner's handling, the four cars, the other three tracks, menu, status bar and laps, boost pads,
@@ -57,7 +66,7 @@ tick each when it is in and measured.
       screen, rivals as pixels on it, the player a small mark (a sprite; not yet an arrow that
       turns).  The sky scrolls under it from line 23 by the line interrupt
 - [ ] Link cable play for two
-- [ ] The web page: `./deploy-web.sh` publishes the ROM as the fsub2 page's `?build=fresh`;
+- [ ] The web page: `./deploy-web.sh` publishes the ROM as the fsub2 page's default (and `?build=fresh`);
       its ghost laps, records and lobby need fsub2's symbols (hMenu, hMode, hState, ...) and
       stay off for this build until it has them
 - [x] The wreck: the car goes up in a three-frame burst and is gone
@@ -111,7 +120,9 @@ curvature times the change in `wS`. The rail is read off the picture itself, on 
 | `tools/check_road.py` | accuracy of the reference against exact geometry on random car states |
 | `tools/pops.py`, `tools/prof.cjs`, `tools/shots.py` | twitch detector, profiler, screenshot sheets |
 | `tools/profmax.cjs` | per-frame profile: the average frame and the heaviest ones, by routine |
-| `src/hUGEDriver.asm`, `tools/uge.py` | the music driver and the song converter, as in `../fsub2` |
+| `src/hUGEDriver.asm`, `tools/uge.py` | the music driver and the song converter, as in the 30 Hz fsub2 |
+| `tools/minimap/` | the course map's generator (`gen_minimap.py`, with the 30 Hz game's `gen_gfx`, `gen_tracks`, `gen_physics` it reads constants and tracks from) |
+| `web/` | the browser player published with the ROM by `./deploy-web.sh` |
 
 ## Testing
 

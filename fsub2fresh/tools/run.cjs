@@ -85,7 +85,7 @@ function parseScript(text) {
       if (th > want + 0.6) held.L = true;
     }
     if (on('racer')) {        // a competent player: takes boost pads, keeps off dirt and barriers, fires its boosts
-      const things = JSON.parse(fs.readFileSync(path.join(root, '../fsub2/design/data/tracks.json'))).tracks[+(process.env.TRACK || 0)].things;
+      const things = JSON.parse(fs.readFileSync(path.join(root, 'design/data/tracks.json'))).tracks[+(process.env.TRACK || 0)].things;
       const sU = rb(sym.wS + 1) | (rb(sym.wS + 2) << 8), chunk = sU >> 8, into = sU & 255;
       const a = (rw(sym.wA) << 16 >> 16) / 256, th = (rw(sym.wTheta + 1) << 16 >> 16) / 256;
       let target = 0;

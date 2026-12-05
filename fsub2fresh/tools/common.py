@@ -12,10 +12,7 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-# the design assets: beside this directory, or in the repository's fsub2/
-DESIGN = next((p for p in (os.path.join(os.path.dirname(ROOT), "design"),
-                           os.path.join(os.path.dirname(ROOT), "fsub2", "design"))
-               if os.path.isdir(p)), None)
+DESIGN = os.path.join(ROOT, "design")     # the design assets: art, tracks, physics, songs
 BUILD = os.path.join(ROOT, "build")
 
 H = 16640.0             # d = H / z

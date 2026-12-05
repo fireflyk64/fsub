@@ -4,7 +4,7 @@ RGBASM  ?= rgbasm
 RGBLINK ?= rgblink
 RGBFIX  ?= rgbfix
 PY      ?= python3
-DESIGN  ?= ../fsub2/design
+DESIGN  ?= design
 BANK_race = 6
 BANK_ocean = 7
 BANK_wind = 8
@@ -29,8 +29,8 @@ build/road%.bin: tools/gen_road.py tools/roadgen.py tools/common.py build/option
 	$(PY) tools/gen_road.py $*
 .PRECIOUS: build/road%.bin
 
-build/minimap.bin: $(DESIGN)/../tools/gen_minimap.py
-	BORDER=2 $(PY) $(DESIGN)/../tools/gen_minimap.py $@
+build/minimap.bin: tools/minimap/gen_minimap.py tools/minimap/gen_gfx.py tools/minimap/gen_tracks.py tools/minimap/gen_physics.py
+	BORDER=2 $(PY) tools/minimap/gen_minimap.py $@
 
 build/data.inc: tools/gen_data.py tools/road.py tools/common.py build/minimap.bin
 	$(PY) tools/gen_data.py

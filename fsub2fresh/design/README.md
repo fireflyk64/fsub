@@ -1,6 +1,6 @@
 # fsub2 design assets
 
-Everything here is generated from the working tree by `tools/export_design.py` (layout `BORDER=2 VANISH=87`). No code: art, data, sound and captures of the game, for a from-scratch rewrite to work from. The written design is `../FSUB2-DESIGN.md`.
+Everything here was generated from the 30 Hz fsub2 by its `tools/export_design.py` (layout `BORDER=2 VANISH=87`; that game and the script are at the git tag `fsub2-30hz`). The current game builds its art, tracks, physics and songs from these files. No code: art, data, sound and captures of the game, for a from-scratch rewrite to work from. The written design is `../docs/FSUB2-DESIGN.md`.
 
 Art is stored as **colour numbers 0-3** (shown here as white / light grey / dark grey / black). The game paints them per scanline (ground) or per palette (sprites, sky): see the design document.
 
