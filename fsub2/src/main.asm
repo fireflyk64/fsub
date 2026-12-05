@@ -543,7 +543,7 @@ Boot:
     ld [hl+], a
     dec b
     jr nz, .kept
-    ld a, 3                                 ; rivals: NORMAL
+    ld a, 2                                 ; rivals: EASY
     ld [wLevel], a
 IF !DEF(DMG)
     ld a, 1                                 ; colour: MORNING

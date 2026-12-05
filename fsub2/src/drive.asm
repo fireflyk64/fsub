@@ -1162,6 +1162,7 @@ IF DEF(DMG)
 ;     line d moves by  g (d - 80) - cA d,  g = 0.072 dT, cA = dA 7/512  (px, + = right)
 ; Made into a table for the vertical blank's interrupt (VBlankISR), which adds it to the
 ; scroll of every line of the picture on the screen and to the sprites on the road.
+DEF MID_LOAD_LINK EQU 124                   ; ... with the link cable in
 IF !DEF(MID_LOAD)
 DEF MID_LOAD EQU 132                        ; of 154 half lines
 ENDC
@@ -1287,8 +1288,14 @@ ENDC
     or h
     ld a, 1
     jp z, .set                              ; (nothing but the sky's scroll)
-    ldh a, [hLoadPic]                       ; (nor when the last picture had no time to spare:
-    cp MID_LOAD                             ; this one must not be late for it)
+    ld e, MID_LOAD                          ; (nor when the last picture had no time to spare:
+    ld a, [wLinked]                         ; this one must not be late for it; the cable's
+    or a                                    ; work wants more room)
+    jr z, .room
+    ld e, MID_LOAD_LINK
+.room
+    ldh a, [hLoadPic]
+    cp e
     ld a, 1
     jp nc, .set
     ld a, c

@@ -444,7 +444,8 @@ its scroll.  So steering is seen at every frame and a frame sooner; the road's c
 the car is still 30 a second.  Against the reference for the state one step on, a road line
 is out by 0.56 px on average in place of 1.12 (the furthest twenty lines: 2.1 in place of
 4.7; `tools/mid-dmg.py`).  It costs about 1,200 cycles, so it is left out when the last
-picture ended past 132 of its 154 half lines (`MID_LOAD`): about a quarter of the frames
+picture ended past 132 of its 154 half lines (`MID_LOAD`; 124 linked, where the cable's work
+made a picture late in `netlink-test`): about a quarter of the frames
 between in the roughest runs.  The wheel also goes over in four steps there, not six
 (`TURN_ACC0`, `TURN_ACC_STEP`).
 

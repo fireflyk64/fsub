@@ -227,8 +227,8 @@ A.wr(sym.wMode, 2); A.wr(sym.wMenuDirty, 1); run(10);
 // Heads-up: back to the menu, A sets RIVALS to NONE; B keeps NORMAL and follows A's.
 toMenu(B);
 run(60);
-tap(A, "down"); tap(A, "down"); for (let i = 0; i < 3; i++) tap(A, "left");   // (from the TRACK line: RIVALS, then down to NONE)
-check("A's menu: RIVALS NONE, B's NORMAL", H(A, "wLevel") === 0 && H(B, "wLevel") === 3, [H(A, "wLevel"), H(B, "wLevel")]);
+tap(A, "down"); tap(A, "down"); for (let i = 0; i < 2; i++) tap(A, "left");   // (from the TRACK line: RIVALS, then down to NONE)
+check("A's menu: RIVALS NONE, B's EASY", H(A, "wLevel") === 0 && H(B, "wLevel") === 2, [H(A, "wLevel"), H(B, "wLevel")]);
 tap(A, "start"); tap(B, "start");
 presses = autoRun(240);
 check("heads-up: linked, and B took A's RIVALS NONE", linked().join() === "1,2" && H(B, "wLevel") === 0, [linked(), H(B, "wLevel"), presses]);
