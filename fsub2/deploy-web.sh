@@ -27,7 +27,13 @@ done
 # saves it as fsub2.gb
 cp "$HERE/build/dmg/fsub2.gb" "$PAGES/fsub2/fsub2-gb.gbc"
 grep -v '\.' "$HERE/build/dmg/fsub2.sym" > "$PAGES/fsub2/fsub2-gb.sym"
+# ... and as a page of its own, https://<pages>/fsub2gb/: the same player, that ROM its default
+mkdir -p "$PAGES/fsub2gb"
+cp "$HERE"/web/* "$PAGES/fsub2gb/"
+cp "$HERE/build/dmg/fsub2.gb" "$PAGES/fsub2gb/fsub2.gbc"
+grep -v '\.' "$HERE/build/dmg/fsub2.sym" > "$PAGES/fsub2gb/fsub2.sym"
 cd "$PAGES"
+git add fsub2gb
 git add fsub2/fsub2.gbc fsub2/fsub2.sym fsub2/fsub2-fresh.gbc fsub2/fsub2-fresh.sym
 git add fsub2/fsub2-gb.gbc fsub2/fsub2-gb.sym
 for f in "$HERE"/web/*; do git add "fsub2/$(basename "$f")"; done
