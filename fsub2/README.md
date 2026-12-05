@@ -413,8 +413,9 @@ from `D_SPLIT` down are set two at a time: the second line of a pair keeps the f
 which shows it the next row of the ground's picture, and the next row is the next wider road:
 right for a road seen straight on, and out by the edge's slant otherwise.  Near the car that
 is under a pixel (the edges are all but straight lines there); at the horizon a bend moves
-the road several pixels a line, so the eight furthest lines keep an interrupt each
-(`make DMG_SPLIT=16`, the default; `8` pairs every line, `32` keeps 24 single).
+the road several pixels a line, which eight single lines there would spare
+(`make DMG_SPLIT=16`; the default, `8`, pairs every line and pays for the frame between,
+below; `32` keeps 24 single).
 
 A pair wants an interrupt every second line, which the screen cannot give; the timer can:
 57 ticks of 4 cycles is two lines exactly.  It is started at the last sky line's interrupt
@@ -430,11 +431,28 @@ The scroll tables go with it (`finalize_tables`, DMG): no line is given the last
 road, the last road-less row, or the row that is all road, because the row after is not what
 a pair's second line should show.
 
+**The frame between two pictures.**  A press was seen two to four frames later (the Color:
+one to two), and the road moved 30 times a second.  The game's two steps are made at a
+picture's start, so by the frame between, where the car is one step on is known: the picture
+on the screen is moved to it (`MidNote` in `src/drive.asm`, applied by `VBlankISR`).  A turn of
+dT steps swings the ground about the car's line, 5.76 px a step at the horizon; a move of dA
+across slides it in proportion to depth, 7/512 px a line a unit (both fitted to the reference
+renderer): line d moves by g (d - 80) - cA d.  The interrupt subtracts that from the scroll of
+every record of the buffer on the screen, adds it to the x of every sprite on the road (in
+OAM itself, by a table of 20 entries; not the player's car or its shadow), and gives the sky
+its scroll.  So steering is seen at every frame and a frame sooner; the road's coming toward
+the car is still 30 a second.  Against the reference for the state one step on, a road line
+is out by 0.56 px on average in place of 1.12 (the furthest twenty lines: 2.1 in place of
+4.7; `tools/mid-dmg.py`).  It costs about 1,200 cycles, so it is left out when the last
+picture ended past 132 of its 154 half lines (`MID_LOAD`): about a quarter of the frames
+between in the roughest runs.  The wheel also goes over in four steps there, not six
+(`TURN_ACC0`, `TURN_ACC_STEP`).
+
 Link play: the master timed the gap between bytes with the timer; here it reads DIV
 (`hLinkDiv`).  `node tools/netlink-test.mjs build/dmg/fsub2.gb` passes as the Color's does.
 
 Measured (binjgb as an original Game Boy; four tracks, drivers racer, weave, wall, rand, 2,400
-frames each): every picture two frames in all 16 runs; the heaviest ends at 86 to 99% of its
+frames each): every picture two frames in all 16 runs; the heaviest ends at 90 to 97% of its
 two frames; spans and scroll records are the reference's, 0 differ
 (`DMG=1 node tools/run.cjs ...`, `DMG=1 python3 tools/ref.py ...`).  An average picture is
 26.8k cycles of work in 35.1k: road chains 11.3k, the interrupts 4.1k, driving (two steps)
