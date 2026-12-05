@@ -138,6 +138,9 @@ function parseScript(text) {
       air: rb(sym.wAir), z: rb(sym.wZ + 1), dirt: rb(sym.wDirt), health: rb(sym.wHealth),
       k: rw(sym.hKeep), load: rb(sym.hLoad), loadMax: rb(sym.hLoadMax), frame: rb(sym.hFrame),
       // (DMG: a buffer is the ends of two pages, records of SCY, SCX, BGP: here one after the other)
+      // (DMG: the buffer on the screen, which the frame between two pictures slides; PROF builds: the state it slid to)
+      ...(sym.wMidState ? { mid: [rb(sym.wMidState) | (rb(sym.wMidState + 1) << 8) | (rb(sym.wMidState + 2) << 16), rw(sym.wMidState + 3), rw(sym.wMidState + 5)] } : {}),
+      ...(process.env.DMG ? { fhi: rb(sym.hFrontHi), loadPic: rb(sym.hLoadPic), front: page(rb(sym.hFrontHi)).slice(256 - 3 * dmgL1).concat(page(rb(sym.hFrontHi) + 0x18).slice(256 - 3 * dmgL2)) } : {}),
       buf: !ready ? null : process.env.DMG ? page(ready).slice(256 - 3 * dmgL1).concat(page(ready + 0x18).slice(256 - 3 * dmgL2)) : page(ready),
       spanL: page(sym.wSpanL >> 8).slice(8, 88), spanR: page(sym.wSpanR >> 8).slice(8, 88),
     });

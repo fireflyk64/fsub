@@ -60,6 +60,7 @@ DEF DMG_BGP     EQU $1B                     ; colour numbers 0..3: black, dark, 
 DEF DMG_OBP0    EQU $E0                     ; the player's car, patches: white, dark, black
 DEF DMG_OBP1    EQU $E4                     ; the rivals: light, dark, black
 DEF PIC_FRAMES  EQU 2                       ; frames a picture is on the screen
+DEF MID_Y0      EQU HORIZON_Y + D_TOP + 1   ; y of a sprite whose last line is the first ground line
 ; The ground's lines from D_SPLIT down are set two at a time: the second of a pair has the
 ; first's scroll, which shows it the next row of the ground's picture (the next wider road).
 ; That near the edges are all but straight, and the second line is under a pixel out.
@@ -341,6 +342,8 @@ VBlankISR:
     ldh [hReady], a
     ldh a, [hSkyNext]
     ldh [hSkyX], a
+    ld a, [wOamUsed]                        ; (how many sprites: the frame between slides them)
+    ldh [hOamShown], a
     call hDma
 .keep
     ld a, LOW(wSkyRec)
@@ -370,6 +373,99 @@ VBlankISR:
     ldh [rIF], a
     ld a, 1
     ldh [hVBlank], a
+    ; --- the frame between two pictures: the one on the screen is slid and turned by what the
+    ; car has done in its first step since (MidNote, src/drive.asm), so the steering is seen
+    ; at every frame, and a frame sooner.  The sprites on the road first (OAM is open only
+    ; in the blank), then the scroll of every ground line; the sky goes with them.
+    ldh a, [hMid]
+    or a
+    jr z, .noMid
+    push bc
+    push de
+    push hl
+    ld b, a
+    xor a
+    ldh [hMid], a
+    ldh a, [hSkyMid]
+    ldh [hSkyX], a
+    ld [wSkyRec + 1], a
+    dec b
+    jr z, .midDone
+    ldh a, [hOamShown]
+    or a
+    jr z, .midLines
+    ld c, a
+    ld hl, _OAMRAM
+    ld d, HIGH(wMidDx)
+.midSprite
+    ld a, [hl+]                             ; (the table has an entry for every four lines)
+    sub MID_Y0
+    cp D_END - D_TOP - 1                    ; (not the car's shadow, at the last line; nor
+    jr nc, .midNext                         ; anything above the ground)
+    rrca
+    rrca
+    and $3F
+    ld e, a
+    inc l
+    ld a, [hl-]
+    cp 4                                    ; (nor the player's car)
+    jr c, .midNext
+    ld a, [de]
+    add [hl]
+    ld [hl], a
+.midNext
+    inc l
+    inc l
+    inc l
+    ld a, l
+    cp c
+    jr c, .midSprite
+.midLines
+    ldh a, [hFrontHi]
+    ld d, a
+    ld e, BUF_1 + 1
+    ld hl, hMidAcc
+    ld a, [hl+]
+    ld c, a
+    ld a, [hl+]
+    ld b, a
+    ld a, [hl+]
+    ld h, [hl]
+    ld l, a                                 ; hl = the slide at the first line, bc = a line's more
+.midLine                                    ; the single lines and the first pair (the
+    ld a, [de]                              ; records end where the page does)
+    sub h
+    ld [de], a
+    inc e
+    inc e
+    jr z, .midPairs
+    inc e
+    add hl, bc
+    jr .midLine
+.midPairs
+    add hl, bc                              ; the pairs: two lines each
+    add hl, bc
+    sla c
+    rl b
+    ld a, d
+    add PAIR_PAGE
+    ld d, a
+    ld e, BUF_2 + 1
+.midPair
+    ld a, [de]
+    sub h
+    ld [de], a
+    inc e
+    inc e
+    jr z, .midDone
+    inc e
+    add hl, bc
+    jr .midPair
+.midDone
+    pop hl
+    pop de
+    pop bc
+.noMid
     ldh a, [hIdle]
     or a
     jr nz, .out
@@ -887,6 +983,13 @@ ENDC
     call Drive
     ld hl, hDriven                          ; (frames driven: the link's packets carry it)
     inc [hl]
+IF DEF(DMG)
+    ldh a, [hSteps]                         ; after the first step of a picture: what the frame
+    ld b, a                                 ; between the two pictures shows of it
+    ldh a, [hStepsN]
+    cp b
+    call z, MidNote
+ENDC
     LINK_PUMP
     PHASE 4
     call RaceRules
@@ -960,6 +1063,7 @@ IF DEF(DMG)
     add 77
     jr .frames
 .meter
+    ldh [hLoadPic], a
 ENDC
     ld hl, hLoadMax
     cp [hl]
@@ -1559,6 +1663,12 @@ RenderRoad:
         sra h
         rr l
     ENDR
+IF DEF(DMG)
+    ld a, [wTheta + 1]
+    ld [wThetaRender], a
+    ld a, [wTheta + 2]
+    ld [wThetaRender + 1], a
+ENDC
     ld a, [wA]
     ld [wARender], a
     sub l
@@ -3088,6 +3198,12 @@ hZ:        ds 2
 IF DEF(DMG)
 hLinePhase: ds 1                            ; which of the screen's interrupts comes next (StatISR)
 hTicks:    ds 1                             ; vertical blanks since this picture was begun
+hMid:      ds 1                             ; the frame between has: 0 nothing, 1 the sky's scroll, 2 the slide too
+hSkyMid:   ds 1
+hLoadPic:  ds 1                             ; the last picture's work, half lines (154: its two frames)
+hMidG:     ds 1
+hMidAcc:   ds 4                             ; the slide's step a line and its start (px 8.8); the interrupt's counts
+hOamShown: ds 1
 hSteps:    ds 1                             ; steps of the game still to make for it
 hStepsN:   ds 1                             ; ... and how many it has in all
 hIdle:     ds 1                             ; the main loop waits: the blank's song is its to play
@@ -3111,6 +3227,12 @@ wPairA:    ds 256                           ; the second page of wLineA: the lin
 wPairB:    ds 256
 SECTION "bar record", WRAMX[$DAFD]
 wBarRec:   ds 3
+wThetaRender: ds 2                          ; wTheta (8.8) of the picture last drawn
+IF DEF(PROF)
+wMidState: ds 7
+ENDC
+SECTION "mid slide", WRAMX, ALIGN[8]
+wMidDx:    ds 32                            ; px the ground slides at the frame between, by four lines
 ASSERT HIGH(wPairB) - HIGH(wLineB) == PAIR_PAGE && HIGH(wPairA) - HIGH(wLineA) == PAIR_PAGE
 ENDC
 SECTION "kept", WRAMX[$DFF0]

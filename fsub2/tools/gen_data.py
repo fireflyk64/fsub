@@ -21,7 +21,7 @@ if DMG:
     BUILD = os.path.join(BUILD, "dmg")
 # DMG: the ground's lines from this depth down are set two at a time (src/main.asm D_SPLIT):
 # the second of a pair has the first's scroll, and so shows the next row of the picture
-DMG_SPLIT = int(os.environ.get("DMG_SPLIT", "16"))
+DMG_SPLIT = int(os.environ.get("DMG_SPLIT", "8"))
 
 GROUND_ROWS = 104
 ADJ_PAGE = 0x40 - (road.C_RANGE + 1)  # the turn tables fill the top of bank 0

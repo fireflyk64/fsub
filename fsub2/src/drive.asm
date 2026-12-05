@@ -11,8 +11,13 @@
 ; bend charges a boost that goes off when the throttle comes back.
 DEF TURN_LIMIT       EQU 3584
 DEF TURN_LIMIT_SKID  EQU 4096
+IF DEF(DMG)                                 ; (a press is seen a frame or two later there: the
+DEF TURN_ACC0        EQU 768                    ; wheel goes over in four steps, not six)
+DEF TURN_ACC_STEP    EQU 96
+ELSE
 DEF TURN_ACC0        EQU 512
 DEF TURN_ACC_STEP    EQU 64
+ENDC
 DEF TURN_ACC_MAX     EQU $2000
 DEF TURN_FADE        EQU 1024
 DEF FACING_MAX       EQU 48
@@ -1148,3 +1153,170 @@ LoadCar:
     dec b
     jr nz, .entry
     ret
+
+IF DEF(DMG)
+; The frame between two pictures.  The picture on the screen was drawn for (wARender,
+; wThetaRender); one step on, the car is dA across and dT round from that.  A turn of dT
+; swings the ground about the car's line, 5.76 px a step at the horizon, and dA slides it
+; in proportion to depth, 7/512 px a line a unit (both fitted to the renderer: tools/ref.py):
+;     line d moves by  g (d - 80) - cA d,  g = 0.072 dT, cA = dA 7/512  (px, + = right)
+; Made into a table for the vertical blank's interrupt (VBlankISR), which adds it to the
+; scroll of every line of the picture on the screen and to the sprites on the road.
+IF !DEF(MID_LOAD)
+DEF MID_LOAD EQU 132                        ; of 154 half lines
+ENDC
+MidNote:
+    xor a
+    ldh [hMid], a
+IF DEF(PROF)                                ; (for the test harness: the state it is made for)
+    ld hl, wS
+    ld de, wMidState
+    ld b, 3
+.note
+    ld a, [hl+]
+    ld [de], a
+    inc de
+    dec b
+    jr nz, .note
+    ld a, [wA]
+    ld [de], a
+    inc de
+    ld a, [wA + 1]
+    ld [de], a
+    inc de
+    ld a, [wTheta + 1]
+    ld [de], a
+    inc de
+    ld a, [wTheta + 2]
+    ld [de], a
+ENDC
+    ld a, [wThetaRender]
+    ld e, a
+    ld a, [wThetaRender + 1]
+    ld d, a
+    ld a, [wTheta + 1]
+    sub e
+    ld e, a
+    ld a, [wTheta + 2]
+    sbc d
+    ld d, a                                 ; de = dT, 8.8 steps
+    add 2                                   ; (two steps or more: a knock, not a turn)
+    cp 4
+    ret nc
+    ld h, d
+    ld l, e
+    add hl, hl
+    add hl, hl
+    ld b, h
+    ld c, l
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, bc
+    add hl, de                              ; x 37
+    ld a, h
+    sra a
+    ldh [hMidG], a                          ; g = dT 37/512, 1/256 px a line
+    ld h, d
+    ld l, e
+    add hl, hl
+    add hl, de
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    ld a, l
+    sub e
+    ld l, a
+    ld a, h
+    sbc d
+    ld h, a                                 ; x 23
+    sra h
+    rr l
+    sra h
+    rr l
+    push hl                                 ; 80 g = dT 5.75, px 8.8
+    ld a, [wARender]
+    ld e, a
+    ld a, [wARender + 1]
+    ld d, a
+    ld a, [wA]
+    sub e
+    ld e, a
+    ld a, [wA + 1]
+    sbc d
+    ld d, a                                 ; de = dA, 8.8 units
+    add 4                                   ; (four units or more: put back by the rail)
+    cp 8
+    jp nc, .none
+    ld h, d
+    ld l, e
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    ld a, l
+    sub e
+    ld a, h
+    sbc d                                   ; x 7, its high byte
+    sra a
+    ld b, a                                 ; cA = dA 7/512
+    ldh a, [hMidG]
+    sub b
+    ld c, a
+    add a
+    sbc a
+    ld b, a                                 ; bc = a line's share, 1/256 px
+    ld h, b
+    ld l, c
+    add hl, hl
+    add hl, hl
+    add hl, hl                              ; at the first ground line, D_TOP = 8 ...
+    ASSERT D_TOP == 8
+    pop de
+    ld a, l
+    sub e
+    ld l, a
+    ld a, h
+    sbc d
+    ld h, a                                 ; ... less the turn's swing there
+    ld de, 128                              ; (to the nearest pixel)
+    add hl, de
+    ld a, [wSky + 1]
+    ldh [hSkyMid], a
+    ld a, b
+    or c
+    or h
+    ld a, 1
+    jp z, .set                              ; (nothing but the sky's scroll)
+    ldh a, [hLoadPic]                       ; (nor when the last picture had no time to spare:
+    cp MID_LOAD                             ; this one must not be late for it)
+    ld a, 1
+    jp nc, .set
+    ld a, c
+    ldh [hMidAcc], a
+    ld a, b
+    ldh [hMidAcc + 1], a
+    ld a, l
+    ldh [hMidAcc + 2], a
+    ld a, h
+    ldh [hMidAcc + 3], a
+    add hl, bc                              ; for the sprites, a table by four lines (each
+    add hl, bc                              ; entry its middle line's)
+    sla c
+    rl b
+    sla c
+    rl b
+    ld de, wMidDx
+    REPT (D_END - D_TOP) / 4
+        ld a, h
+        ld [de], a
+        inc e
+        add hl, bc
+    ENDR
+    ld a, 2
+.set
+    ldh [hMid], a
+    ret
+.none
+    pop hl
+    ret
+ENDC

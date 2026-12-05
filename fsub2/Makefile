@@ -26,7 +26,7 @@ export PIC_MAX
 #                picture.  8: all of them (every picture on time in every test run); 16: the
 #                eight furthest lines singly, where bends move the road most (3 pictures in
 #                10,000 late); 32: 9% late in the heaviest runs.
-DMG_SPLIT ?= 16
+DMG_SPLIT ?= 8
 export DMG_SPLIT
 
 all: gbc dmg
