@@ -81,7 +81,7 @@ tick each when it is in and measured.
       default (and `?build=fresh`).  Lobby and link play work (the page finds wInMenu, wMode,
       wMenuDirty); ghost laps, records, the guide and rumble need the first fsub2's symbols
       (hTrackNo, hState, ...) and stay off for this build until it has them
-- [x] The wreck: the car goes up in a three-frame burst and is gone
+- [x] The wreck: the car goes up in churning noise (fsub's), dense then thin, where it stood, and is gone
 - [ ] The places painted on the road at the finish
 
 ## Build and run
