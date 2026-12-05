@@ -3,9 +3,6 @@
 ; change it, Start races.  Drawn on the sky's map ($9C00) with the screen's interrupts off.
 DEF MENU_ROWS   EQU 6
 DEF MENU_FONT   EQU 128                     ; the letters' first tile
-DEF MODE_RACE     EQU 0
-DEF MODE_PRACTICE EQU 1                     ; no damage, never out
-DEF MODE_LEARN    EQU 2                     ; a race, but never ranked out
 
 NEWCHARMAP menu
 DEF MENU_CHARS EQUS " ABCDEFGHIKLMNOPRSTUVWXY>-"
@@ -20,7 +17,7 @@ MenuFont:
 MenuLabels:
     db "TRACK   ", "CAR     ", "RIVALS  ", "MODE    ", "ENGINE  ", "COLOUR  "
 MenuCounts:
-    db 4, 4, 6, 3, 2, 2
+    db 4, 4, LEVELS, 4, 2, 2
 MenuValues:
     dw .tracks, .cars, .levels, .modes, .engine, .colour
 .tracks
@@ -30,7 +27,7 @@ MenuValues:
 .levels
     db "NONE     ", "ROOKIE   ", "EASY     ", "NORMAL   ", "HARD     ", "EXPERT   "
 .modes
-    db "RACE     ", "PRACTICE ", "LEARN    "
+    db "RACE     ", "PRACTICE ", "LINK     ", "LEARN    "
 .engine
     db "ON       ", "OFF      "
 .colour
@@ -40,11 +37,17 @@ MenuTitle:
 MenuStart:
     db "PRESS START", 0
 MenuBuild:                                  ; which build this is: the next letter with every ROM
-    db "BUILD P", 0                         ; handed over (so a stale copy can be told)
+    db "BUILD Q", 0                         ; handed over (so a stale copy can be told)
 
 Menu:
     di
     ld sp, wStackTop
+    xor a                                   ; coming back here drops any link
+    ldh [rSC], a
+    ld [wLinked], a
+    ld [wMenuDirty], a
+    inc a
+    ld [wInMenu], a                         ; (for the web page: src/link.asm)
     ldh a, [rLCDC]
     add a
     jr nc, .off
@@ -127,6 +130,16 @@ Menu:
     ldh a, [rLY]
     cp 144
     jr nz, .loop
+    ld hl, wMenuDirty                       ; the web page set MODE (to LINK, pairing two
+    ld a, [hl]                              ; players): show it
+    or a
+    jr z, .pageDone
+    ld [hl], 0
+    ld a, 3
+    ldh [hMenuWas], a
+    ld a, 1
+    ldh [hMenuDirty], a
+.pageDone
     ldh a, [hMenuDirty]                     ; (in VBlank: the line that changed, and the one left)
     or a
     jr z, .clean
@@ -147,8 +160,8 @@ Menu:
     inc [hl]
     ldh a, [hNewKeys]
     ld b, a
-    bit PADB_START, b
-    jp nz, Start
+    and PADF_START | PADF_B                 ; Start or the gas: race (fsub's menu takes either,
+    jp nz, Start                            ; and its web page says GAS)
     ld a, [wMenuRow]
     ldh [hMenuWas], a
     ld c, a
@@ -170,11 +183,11 @@ Menu:
     ld [wMenuRow], a
     ld a, 1
     ldh [hMenuDirty], a
-    jr .loop
+    jp .loop
 .notUp
     ld a, b
     and PADF_LEFT | PADF_RIGHT
-    jr z, .loop
+    jp z, .loop
     ld hl, MenuCounts                       ; the line's value, round and round
     ld a, c
     add l

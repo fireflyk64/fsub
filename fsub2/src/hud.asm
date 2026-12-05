@@ -77,7 +77,7 @@ UpdateHud:
     and 3
     jr z, .place
     dec a
-    jr z, .lap
+    jp z, .lap
     dec a
     jp z, .speed
     ; --- energy: 0..8 halves
@@ -126,9 +126,22 @@ UpdateHud:
     jr nz, .cell
     ret
 .place
+    ld a, [wMode]                           ; link mode, nobody linked yet: "2P", waiting
+    cp MODE_LINK
+    jr nz, .placeNumber
+    ld a, [wLinked]
+    or a
+    jr nz, .placeNumber
+    ld a, HUDT_1 + 1
+    ld [HUD], a
+    ld a, HUDT_P
+    ld [HUD_PLACE], a
+    jr .countdown
+.placeNumber
     ld a, [wPlace]
     add HUDT_1 - 1
     ld [HUD_PLACE], a
+.countdown
     ld a, [wState]                          ; the countdown's digit, while it runs
     dec a
     ld a, 0
@@ -216,7 +229,7 @@ UpdateMap:
     ld [hl], a
     rra
     ld c, a                                 ; c = the car (0 the player)
-    jr c, .putBack
+    jp c, .putBack
     or a
     jr nz, .rival
     ld a, [wS + 1]                          ; the player: step = s / 64
@@ -236,15 +249,26 @@ UpdateMap:
     ld [wMapSprite + 1], a
     ret
 .rival
-    ld a, [wLevel]
-    or a
-    ret z
-    ld a, c                                 ; its record: where it is on the lap
+    ld a, c                                 ; its record
     dec a
     swap a
-    add R_LO
+    ld b, a
+    add R_FLAG
     ld l, a
     ld h, HIGH(wRivals)
+    bit 6, [hl]
+    jr z, .onMap
+    ld b, 0                                 ; off the road (RF_PARKED): its dot goes, if it
+    ld hl, wMapAt                           ; had one, and nothing comes back next frame
+    add hl, bc
+    ld a, [hl]
+    ld [wMapBefore], a
+    ld [hl], $FF
+    ret
+.onMap
+    ld a, b                                 ; where it is on the lap
+    add R_LO
+    ld l, a
     ld a, [wS + 1]
     add [hl]
     ld e, a
@@ -442,7 +466,7 @@ RaceRules:
     ld a, [wLap]
     dec a
     ld c, a                                 ; the lap just done: the place it needed (in a
-    ld a, [wMode]                           ; race against rivals: not PRACTICE, not LEARN)
+    ld a, [wMode]                           ; race against rivals: not PRACTICE, LINK or LEARN)
     or a
     ret nz
     ld a, [wLevel]

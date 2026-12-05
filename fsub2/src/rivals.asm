@@ -27,6 +27,11 @@ DEF R_LAPS       EQU 11                     ; laps ahead of the player (signed)
 DEF R_SLOW       EQU 12                     ; a backmarker
 DEF R_HOP        EQU 13                     ; frames left of its flight off a jump pad
 DEF R_TURN       EQU 14                     ; seen turned: 0 no, 1 to the left, 2 to the right
+DEF R_FLAG       EQU 15                     ; RF_*: 0 for a rival of our own racing
+DEF RF_REMOTE    EQU $80                    ; placed by the other console (src/link.asm), not moved here
+DEF RF_PARKED    EQU $40                    ; off the road: not moved, drawn, mapped or counted
+DEF PARK_HI      EQU $90                    ; where one is parked: a lap and three quarters behind
+DEF LEVELS       EQU 6                      ; the menu's RIVALS: NONE .. EXPERT
 DEF LEAN_AT      EQU 4                      ; steps off the view's heading at which a car leans
 DEF LEAN_LY      EQU 76                     ; PlaceRivals starting this late leaves the leans as they were
 DEF LEAN_SHOWN   EQU 2                      ; only the nearest cars' turning is worked out
@@ -89,6 +94,22 @@ InitRivals:
     ld hl, wRivals
     ld bc, R_SIZE * NUM_RIVALS
     call Copy
+    ld a, [wLinked]                         ; two players: our one rival leads the grid, in
+    or a                                    ; the outside lane on our side
+    jr z, .ownDone
+    ld de, LinkRival
+    ld hl, wRivals
+    ld bc, R_SIZE
+    call Copy
+    ld a, [wLinked]
+    dec a
+    ld a, -33
+    jr z, .ownSide
+    ld a, 33
+.ownSide
+    ld [wRivals + R_A], a
+    ld [wRivals + R_AIM], a
+.ownDone
     ; the level: its pace on every rival's skill; with NONE they sit out of the way
     ld a, [wLevel]
     add LOW(LevelPace)
@@ -117,12 +138,18 @@ InitRivals:
     or a
     jr nz, .races
     dec l
-    ld [hl], $90                            ; (a lap and three quarters behind, for good)
-    inc l
+    ld [hl], PARK_HI                        ; (a lap and three quarters behind, for good)
+    ld a, l
+    add R_FLAG - R_HI
+    ld l, a
+    ld [hl], RF_PARKED
+    sub R_FLAG - R_SKILL
+    ld l, a
 .races
     add hl, de
     dec b
     jr nz, .level
+    call LinkGrid
     xor a
     ld [wRivCap], a
     ld hl, wOrder                           ; nearest behind first: on the grid, as they stand
@@ -131,6 +158,72 @@ InitRivals:
     add R_SIZE
     cp R_SIZE * NUM_RIVALS
     jr nz, .order
+    ret
+
+; Link mode: nobody on the road while we wait for the other console; linked, the other
+; player beside us (record 2) and its rival (record 1, off the road until a packet places it),
+; ours (record 0) as InitRivals left it, and the rest parked.
+LinkGrid:
+    ld a, [wMode]
+    cp MODE_LINK
+    ret nz
+    ld a, 1                                 ; the place on the grid: as many as race (InitRace
+    ld [wPlace], a                          ; counted the whole field)
+    ld hl, wRivals + R_HI
+    ld de, R_SIZE
+    ld b, NUM_RIVALS
+.park
+    ld [hl], PARK_HI
+    ld a, l
+    add R_FLAG - R_HI
+    ld l, a
+    ld [hl], RF_PARKED
+    sub R_FLAG - R_HI
+    ld l, a
+    add hl, de
+    dec b
+    jr nz, .park
+    ld a, [wLinked]
+    or a
+    ret z
+    ld a, 2                                 ; two of us ...
+    ld [wPlace], a
+    ld a, [wLevel]                          ; ours races (at any level but NONE)
+    or a
+    jr z, .noneOfOurs
+    ld a, 4                                 ; ... and a rival each
+    ld [wPlace], a
+    xor a
+    ld [wRivals + R_HI], a
+    ld [wRivals + R_FLAG], a
+.noneOfOurs
+    ld a, RF_REMOTE | RF_PARKED
+    ld [wRivals + R_SIZE + R_FLAG], a
+    ld a, 3                                 ; (the same livery as on its own screen)
+    ld [wRivals + R_SIZE + R_PAL], a
+    ld a, 6                                 ; the other player's livery
+    ld [wRivals + 2 * R_SIZE + R_PAL], a
+    ld hl, wRivals + 2 * R_SIZE             ; the other player, on the grid beside us
+    xor a
+    ld [hl+], a
+    ld [hl+], a
+    ld [hl], a
+    ld a, RF_REMOTE
+    ld [wRivals + 2 * R_SIZE + R_FLAG], a
+    xor a
+    ld [wRivals + 2 * R_SIZE + R_SLOW], a
+    ld a, [wLinked]                         ; the caller on the left, the other on the right
+    dec a
+    ld a, 11
+    ld b, -11
+    jr z, .sides
+    ld a, -11
+    ld b, 11
+.sides
+    ld [wRivals + 2 * R_SIZE + R_A], a
+    ld [wRivals + 2 * R_SIZE + R_AIM], a
+    ld a, b
+    ld [wA + 1], a
     ret
 
 HopArc:                                     ; a flight's height by frames left, for a car at the
@@ -156,12 +249,229 @@ RivalStart:
     RIVAL 200, 17, -11, 5, 0
     RIVAL 240, 22, 11, 6, 0
     RIVAL 280, 26, -33, 1, 0
+LinkRival:                                  ; (two players: as the grid's third, a racer)
+    RIVAL 40, 8, -33, 3, 0
+
+; Every rival a frame (MoveRivals): \1 = 1 in link mode, where some are the other console's
+; (RF_REMOTE) or off the road (RF_PARKED); 0 otherwise, where none is, and nothing is checked.
+MACRO RIVAL_LOOP
+    xor a
+.each\@
+    ldh [hRiv], a
+IF \1
+    add R_FLAG
+    ld l, a
+    ld h, HIGH(wRivals)
+    ld a, [hl]
+    ldh [hRmove], a
+    bit 6, a                                ; (RF_PARKED: off the road)
+    jp nz, .next\@
+    ld a, l
+    sub R_FLAG - R_STUN
+    ld l, a
+ELSE
+    add R_STUN
+    ld l, a
+    ld h, HIGH(wRivals)
+ENDC
+    ld a, [hl]
+    or a
+    jr z, .steady\@
+    dec [hl]
+.steady\@
+    inc l
+    ld a, [hl+]                             ; across the road: ease toward where it is heading
+    sub [hl]
+    jr z, .inLane\@
+    dec l
+    bit 7, a
+    jr z, .goLeft\@
+    inc [hl]
+    inc l
+    jr .inLane\@
+.goLeft\@
+    dec [hl]
+    inc l
+.inLane\@
+    inc l
+    inc l
+IF \1
+    ldh a, [hRmove]                         ; (RF_REMOTE: the other console's, at the pace its
+    or a                                    ; packets show, from where the last one put it)
+    ld a, [hl]                              ; its pace, no more than the field has built up to
+    jr nz, .capped\@
+ELSE
+    ld a, [hl]                              ; its pace, no more than the field has built up to
+ENDC
+    ld hl, wRivCap
+    cp [hl]
+    jr c, .capped\@
+    ld a, [hl]
+.capped\@
+    ld l, a
+    ld h, 0
+    add hl, hl
+    add hl, hl
+    add hl, hl
+    add hl, hl                              ; 1/16 unit -> 8.8 units a frame
+    ld a, [wDs]
+    ld e, a
+    ld a, [wDs + 1]
+    ld d, a
+    ld a, l
+    sub e
+    ld e, a
+    ld a, h
+    sbc d
+    ld d, a                                 ; de = its speed - ours
+    add a
+    sbc a
+    ld b, a
+    ldh a, [hRiv]
+    ld l, a
+    ld h, HIGH(wRivals)
+    ld a, [hl]
+    add e
+    ld e, a
+    inc l
+    ld a, [hl]
+    adc d
+    ld d, a
+    inc l
+    ld a, [hl]
+    adc b
+    ld b, a
+    add $20                                 ; kept within half a lap either way: beyond that
+    cp $40                                  ; it is a lap up or down (R_LAPS), and shows where
+    jr c, .inLap\@                            ; it is on the road again: lapping, or lapped
+    push hl
+    ld a, l
+    add R_LAPS - R_HI
+    ld l, a
+    bit 7, b
+    jr z, .lapUp\@
+    dec [hl]
+    ld a, b
+    add $40
+    jr .lapSet\@
+.lapUp\@
+    inc [hl]
+    ld a, b
+    sub $40
+.lapSet\@
+    ld b, a
+    pop hl
+.inLap\@
+    ld [hl], b
+    dec l
+    ld [hl], d
+    dec l
+    ld [hl], e
+    ; --- touching the player?
+    ld a, [wAir]
+    or a
+    jp nz, .next\@
+    ld a, b
+    or a
+    jr z, .justAhead\@
+    inc a
+    jp nz, .next\@
+    ld a, d
+    cp -HIT_LEN
+    jp c, .next\@
+    jr .level\@
+.justAhead\@
+    ld a, d
+    cp HIT_LEN + 1
+    jr nc, .next\@
+.level\@
+    ld a, l
+    add R_A
+    ld l, a
+    ld a, [wA + 1]
+    sub [hl]                                ; ours - its
+    ld d, a
+    add HIT_W - 1
+    cp 2 * HIT_W - 1
+    jr nc, .next\@
+    ld bc, SHOVE                            ; we slide off it ...
+    bit 7, d
+    jr z, .shoveSet\@
+    ld bc, -SHOVE
+.shoveSet\@
+    ld a, c
+    ld [wShove], a
+    ld a, b
+    ld [wShove + 1], a
+    dec l
+    ld a, [hl]
+    or a
+    jr nz, .next\@                            ; (already reeling from the last knock)
+    ld [hl], STUN_TIME                      ; ... it reels, and moves a lane away
+    ld a, SFX_CRUNCH
+    call Sfx
+    ld a, KNOCK_COST
+    call Damage
+IF \1
+    ldh a, [hRmove]                         ; (the other console's: it moves it)
+    or a
+    jr nz, .costs\@
+ENDC
+    inc l
+    inc l
+    ld a, [hl]
+    bit 7, d
+    jr z, .aimLeft\@
+    add LANE_GAP
+    bit 7, a
+    jr nz, .aimSet\@
+    cp LANE_MAX + 1
+    jr c, .aimSet\@
+    ld a, LANE_MAX
+    jr .aimSet\@
+.aimLeft\@
+    sub LANE_GAP
+    bit 7, a
+    jr z, .aimSet\@
+    cp -LANE_MAX
+    jr nc, .aimSet\@
+    ld a, -LANE_MAX
+.aimSet\@
+    ld [hl], a
+.costs\@
+    ld a, [wSpeed]                          ; and it costs us an eighth of our speed
+    ld l, a
+    ld a, [wSpeed + 1]
+    ld h, a
+    ld d, h
+    ld e, l
+    REPT 3
+        srl d
+        rr e
+    ENDR
+    ld a, l
+    sub e
+    ld [wSpeed], a
+    ld a, h
+    sbc d
+    ld [wSpeed + 1], a
+.next\@
+    ldh a, [hRiv]
+    add R_SIZE
+    cp R_SIZE * NUM_RIVALS
+    jp nz, .each\@
+    ret
+ENDM
 
 ; Move every rival a frame, and bump the player off any it touches.
 MoveRivals:
     ld a, [wLevel]
     or a
-    ret z                                   ; (nobody to move)
+    jr nz, .someone
+    ld a, [wLinked]                         ; (nobody to move, nor anybody to touch)
+    or a
+    ret z
+.someone
     ; wOrder is kept nearest-behind to furthest-ahead by comparing one neighbouring pair a
     ; frame: the order only changes when somebody overtakes
     ldh a, [hSortAt]
@@ -338,9 +648,19 @@ MoveRivals:
 .awake
     ld c, a
     ld a, l
-    add R_PACE - R_STUN
+    add R_FLAG - R_STUN
+    ld l, a
+    bit 7, [hl]                             ; (RF_REMOTE: its pace comes in its packets)
+    ld a, l
+    jr nz, .paceKept
+    sub R_FLAG - R_PACE
     ld l, a
     ld [hl], c
+    jr .paceSet
+.paceKept
+    sub R_FLAG - R_PACE
+    ld l, a
+.paceSet
     ; a jump pad in its chunk, just behind it, and in its lane: it takes off (seen from when
     ; it is next drawn; this look is its only one in the pad's stretch)
     ldh a, [hRofs]
@@ -377,186 +697,12 @@ MoveRivals:
     ld l, a
     ld [hl], HOP_TIME
 .paceDone
-    xor a
-.each
-    ldh [hRiv], a
-    add R_STUN
-    ld l, a
-    ld h, HIGH(wRivals)
-    ld a, [hl]
-    or a
-    jr z, .steady
-    dec [hl]
-.steady
-    inc l
-    ld a, [hl+]                             ; across the road: ease toward where it is heading
-    sub [hl]
-    jr z, .inLane
-    dec l
-    bit 7, a
-    jr z, .goLeft
-    inc [hl]
-    inc l
-    jr .inLane
-.goLeft
-    dec [hl]
-    inc l
-.inLane
-    inc l
-    inc l
-    ld a, [hl]                              ; its pace, no more than the field has built up to
-    ld hl, wRivCap
-    cp [hl]
-    jr c, .capped
-    ld a, [hl]
-.capped
-    ld l, a
-    ld h, 0
-    add hl, hl
-    add hl, hl
-    add hl, hl
-    add hl, hl                              ; 1/16 unit -> 8.8 units a frame
-    ld a, [wDs]
-    ld e, a
-    ld a, [wDs + 1]
-    ld d, a
-    ld a, l
-    sub e
-    ld e, a
-    ld a, h
-    sbc d
-    ld d, a                                 ; de = its speed - ours
-    add a
-    sbc a
-    ld b, a
-    ldh a, [hRiv]
-    ld l, a
-    ld h, HIGH(wRivals)
-    ld a, [hl]
-    add e
-    ld e, a
-    inc l
-    ld a, [hl]
-    adc d
-    ld d, a
-    inc l
-    ld a, [hl]
-    adc b
-    ld b, a
-    add $20                                 ; kept within half a lap either way: beyond that
-    cp $40                                  ; it is a lap up or down (R_LAPS), and shows where
-    jr c, .inLap                            ; it is on the road again: lapping, or lapped
-    push hl
-    ld a, l
-    add R_LAPS - R_HI
-    ld l, a
-    bit 7, b
-    jr z, .lapUp
-    dec [hl]
-    ld a, b
-    add $40
-    jr .lapSet
-.lapUp
-    inc [hl]
-    ld a, b
-    sub $40
-.lapSet
-    ld b, a
-    pop hl
-.inLap
-    ld [hl], b
-    dec l
-    ld [hl], d
-    dec l
-    ld [hl], e
-    ; --- touching the player?
-    ld a, [wAir]
-    or a
-    jp nz, .next
-    ld a, b
-    or a
-    jr z, .justAhead
-    inc a
-    jp nz, .next
-    ld a, d
-    cp -HIT_LEN
-    jr c, .next
-    jr .level
-.justAhead
-    ld a, d
-    cp HIT_LEN + 1
-    jr nc, .next
-.level
-    ld a, l
-    add R_A
-    ld l, a
-    ld a, [wA + 1]
-    sub [hl]                                ; ours - its
-    ld d, a
-    add HIT_W - 1
-    cp 2 * HIT_W - 1
-    jr nc, .next
-    ld bc, SHOVE                            ; we slide off it ...
-    bit 7, d
-    jr z, .shoveSet
-    ld bc, -SHOVE
-.shoveSet
-    ld a, c
-    ld [wShove], a
-    ld a, b
-    ld [wShove + 1], a
-    dec l
-    ld a, [hl]
-    or a
-    jr nz, .next                            ; (already reeling from the last knock)
-    ld [hl], STUN_TIME                      ; ... it reels, and moves a lane away
-    ld a, SFX_CRUNCH
-    call Sfx
-    ld a, KNOCK_COST
-    call Damage
-    inc l
-    inc l
-    ld a, [hl]
-    bit 7, d
-    jr z, .aimLeft
-    add LANE_GAP
-    bit 7, a
-    jr nz, .aimSet
-    cp LANE_MAX + 1
-    jr c, .aimSet
-    ld a, LANE_MAX
-    jr .aimSet
-.aimLeft
-    sub LANE_GAP
-    bit 7, a
-    jr z, .aimSet
-    cp -LANE_MAX
-    jr nc, .aimSet
-    ld a, -LANE_MAX
-.aimSet
-    ld [hl], a
-    ld a, [wSpeed]                          ; and it costs us an eighth of our speed
-    ld l, a
-    ld a, [wSpeed + 1]
-    ld h, a
-    ld d, h
-    ld e, l
-    REPT 3
-        srl d
-        rr e
-    ENDR
-    ld a, l
-    sub e
-    ld [wSpeed], a
-    ld a, h
-    sbc d
-    ld [wSpeed + 1], a
-.next
-    ldh a, [hRiv]
-    add R_SIZE
-    cp R_SIZE * NUM_RIVALS
-    jp nz, .each
-    ret
+    ld a, [wMode]
+    cp MODE_LINK
+    jp z, .linkLoop
+    RIVAL_LOOP 0
+.linkLoop
+    RIVAL_LOOP 1
 
 ; hl = an angle in steps, 8.8 -> a = its index in the quarter-step tables; carry if it is
 ; more than 32 steps off the view
@@ -759,7 +905,10 @@ PlaceRivals:
     jr nc, .rival
     ldh a, [hRflag]
     or a
-    call z, .player
+    jr nz, .rival
+    push bc                                 ; (.player leaves its lean in c: b, c are this car's)
+    call .player
+    pop bc
 .rival
     ld a, e
     ldh [hRstart], a

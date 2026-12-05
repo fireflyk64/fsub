@@ -58,17 +58,27 @@ tick each when it is in and measured.
 - [ ] The tunnel short cut (NEO CITY): parked at the owner's word, as link play is
 - [ ] Signs and scenery announcements (left out for now at the owner's word)
 - [x] Menu: track, car, rivals (NONE..EXPERT, their pace; five laps against HARD and
-      EXPERT), mode (RACE, PRACTICE, LEARN; LINK when link play exists), engine note, and
+      EXPERT), mode (RACE, PRACTICE, LINK, LEARN: fsub's numbers), engine note, and
       COLOUR: OFF (the default) is all grey, as fsub and fsub2 were; ON tints each track's city
       and sky and gives the rivals liveries, the patches and the energy cells their colours.
       In a race Select toggles the engine note, Select+Start is the menu
 - [x] Course map (fsub2's own generator, its 24-line layout): the lap at the top of the
       screen, rivals as pixels on it, the player a small mark (a sprite; not yet an arrow that
       turns).  The sky scrolls under it from line 23 by the line interrupt
-- [ ] Link cable play for two
-- [ ] The web page: `./deploy-web.sh` publishes the ROM as the fsub2 page's default (and `?build=fresh`);
-      its ghost laps, records and lobby need fsub2's symbols (hMenu, hMode, hState, ...) and
-      stay off for this build until it has them
+- [x] Link cable play for two (`src/link.asm`, build Q): fsub's link code and packet, so fsub's
+      web page links two browsers unchanged.  Both set MODE to LINK; on the race screen
+      ("2P", driving alone) Start calls the other; both start again from the grid side by side.
+      Each Game Boy races its own car and one rival and sends both, so four race: the two
+      players and a rival each.  The caller's TRACK and RIVALS count; RIVALS NONE is the two
+      players alone.  The other console's cars glide between packets: each packet carries the
+      sender's frame count (3 spare bits), so the receiver knows the pace each car went at, and
+      moves a quarter of the way to each new place.  Starting again after the flag starts the
+      other console's race too (on their race changing, not differing: no ping-pong).  Never
+      ranked out in LINK.  Solo costs about 50 cycles a frame more (the pump checks)
+- [ ] The web page: `./deploy-web.sh` publishes the ROM and the player as the fsub2 page's
+      default (and `?build=fresh`).  Lobby and link play work (the page finds wInMenu, wMode,
+      wMenuDirty); ghost laps, records, the guide and rumble need the first fsub2's symbols
+      (hTrackNo, hState, ...) and stay off for this build until it has them
 - [x] The wreck: the car goes up in a three-frame burst and is gone
 - [ ] The places painted on the road at the finish
 
@@ -131,6 +141,12 @@ curvature times the change in `wS`. The rail is read off the picture itself, on 
     python3 tools/check_road.py 0 600
 
 `run.cjs` expects a binjgb wasm build (`BINJGB=dir`, default `../../binjgb/out/Wasm`).
+
+Link play, two Game Boys through `web/link.js` (the page's own cable code):
+
+    node tools/netlink-test.mjs           # in Node, a simulated network (LATENCY, JITTER, LOSS);
+                                          # SHOTS=dir saves both screens, DUMP=1 the records
+    tools/web-link-test.sh                # two pages in headless Chrome through a local lobby server
 
 Measured on NEO CITY (binjgb, which models double speed), four drivers (centre line, weaving,
 leaning on the rail, random), 2,400 frames each:

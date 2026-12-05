@@ -392,9 +392,15 @@ UpdateObjects:
 ; turns up right on the player's tail on the clear side of the road, ready to go by.
 RivalPounce:
     ld a, [wOrder]
-    add R_SLOW
+    add R_FLAG
     ld l, a
     ld h, HIGH(wRivals)
+    ld a, [hl]
+    or a
+    ret nz                                  ; (nor one off the road, nor the other console's)
+    ld a, [wOrder]
+    add R_SLOW
+    ld l, a
     ld a, [hl]
     or a
     ret nz                                  ; (a backmarker does not pounce)

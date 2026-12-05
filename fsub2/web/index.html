@@ -276,10 +276,14 @@ const keyMap={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',
       if(ev&EV_FRAME){screen.frame(fb); onGameFrame();}
       if(ev&EV_AUDIO) pushAudio();
       if(ev&EV_TICKS){linkStep(()=>cable.tick()); if(until>=t) break;}}};
-    // Where our Game Boy is: in the menu (and whether MODE is LINK), or racing alone.
+    // Where our Game Boy is: in the menu (and whether MODE is LINK), or racing alone.  The first
+    // fsub2 (?build=old) keeps that in hMenu and hMode; this one in wInMenu and wMode.
+    // Records, ghosts, the guide and rumble read much more, under the first fsub2's names:
+    // `full` says those are there.
     const rd=a=>m._emulator_read_mem(e,a), MODE_LINK=2;
-    const known=sym.hMenu!==undefined&&sym.hMode!==undefined;
-    const game=()=>known?{menu:rd(sym.hMenu)===1, link:rd(sym.hMode)===MODE_LINK, alone:rd(sym.hMenu)===0&&rd(sym.hMode)!==MODE_LINK}:null;
+    const MENU=sym.hMenu!==undefined?sym.hMenu:sym.wInMenu, MODE=sym.hMode!==undefined?sym.hMode:sym.wMode;
+    const known=MENU!==undefined&&MODE!==undefined, full=known&&sym.hTrackNo!==undefined;
+    const game=()=>known?{menu:rd(MENU)===1, link:rd(MODE)===MODE_LINK, alone:rd(MENU)===0&&rd(MODE)!==MODE_LINK}:null;
     // Linking, as forgiving as it can be:
     //  - paired, and in the menu: MODE is set to LINK (once each visit to the menu; the player may
     //    put it back), so that GAS is all there is to press;
@@ -289,7 +293,7 @@ const keyMap={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',
     let autoUntil=0, autoNext=0, aloneWas=false, menuSet=false, dirtyFrames=0;
     const linkHelp=ms=>{
       const g=game(), paired=!!(lobby.race&&lobby.race.phase==='connected')||!!ghost;
-      if(g&&g.menu&&paired&&!menuSet){menuSet=true; if(!g.link){m._emulator_write_mem(e,sym.hMode,MODE_LINK); dirtyFrames=4;}}
+      if(g&&g.menu&&paired&&!menuSet){menuSet=true; if(!g.link){m._emulator_write_mem(e,MODE,MODE_LINK); dirtyFrames=4;}}
       if(g&&!g.menu) menuSet=false;
       if(dirtyFrames>0&&sym.wMenuDirty!==undefined){dirtyFrames--; m._emulator_write_mem(e,sym.wMenuDirty,1);}   // (the menu redraws its lines)
       if(cable.autoCall()&&ms>autoNext){autoUntil=ms+100; autoNext=ms+2000;}
@@ -298,7 +302,7 @@ const keyMap={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',
       if(alone&&!aloneWas) openLobby(true);
       aloneWas=alone;};
     const raf=ms=>{requestAnimationFrame(raf); pollPad(); linkStep(()=>linkHelp(ms)); showMsg();
-      if(guide.on) linkStep(()=>guide.show(known?advise(rd,sym):null,ms));
+      if(guide.on) linkStep(()=>guide.show(full?advise(rd,sym):null,ms));
       linkStep(ghostHelp); linkStep(endHelp);
       const s=ms/1000, d=Math.min(Math.max(s-(last||s),0),MAX_SEC); last=s;
       const target=m._emulator_get_ticks_f64(e)+d*TICKS_PER_SEC-left;
@@ -334,7 +338,7 @@ const keyMap={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',
     window.__gb.guide=guide;
     // Records and the ghost (ghost.js).  Only races against the rivals or a ghost count.
     const lapsFor=lv=>lv>=4?5:3;
-    const raceLog=known?new RaceLog({rd,sym,kind:()=>lobby.race?'net':ghost?'ghost':rd(sym.hMode)===0||rd(sym.hMode)===3?'solo':'other',   // (RACE or LEARN: the same race, times count)
+    const raceLog=full?new RaceLog({rd,sym,kind:()=>lobby.race?'net':ghost?'ghost':rd(sym.hMode)===0||rd(sym.hMode)===3?'solo':'other',   // (RACE or LEARN: the same race, times count)
       on:(ev,d)=>{ if(ev!=='end') return;
         if(d.record.race) ghostFor='';   // (a new record: the next visit to the menu plugs the new ghost in)
         endOfRace(d); }}):null;
@@ -385,7 +389,7 @@ const keyMap={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',
       if(shake&&!still&&cv.animate) cv.animate([{transform:'none'},{transform:`translate(${shake}px,${-shake/2}px)`},
         {transform:`translate(${-shake}px,${shake/2}px)`},{transform:`translate(${shake/2}px,0)`},{transform:'none'}],{duration:Math.min(ms+80,260)}); };
     const feelFrame=()=>{
-      if(!known||rd(sym.hMenu)){ feel.hp=null; return; }
+      if(!full||rd(sym.hMenu)){ feel.hp=null; return; }
       const hp=rd(sym.hHealth), state=rd(sym.hState), air=rd(sym.hAir), boost=rd(sym.hBoost);
       if(feel.hp!==null){
         if(state===2&&feel.state!==2) rumble(450,1,1,9);            // wrecked

@@ -21,6 +21,7 @@
 
 INCLUDE "hardware.inc"
 INCLUDE "build/data.inc"
+INCLUDE "src/link.inc"
 FOR T, 4
     INCLUDE "build/road{d:T}.inc"
 ENDR
@@ -200,9 +201,11 @@ VBlankISR:
 Boot:
     xor a
     ld hl, wTrack
-    REPT 6
-        ld [hl+], a
-    ENDR
+    ld b, wKeptEnd - wTrack                 ; (the menu's lines and the link: not cleared by Start)
+.kept
+    ld [hl+], a
+    dec b
+    jr nz, .kept
     ld a, 3                                 ; rivals: NORMAL
     ld [wLevel], a
     ld a, BANK_GFX
@@ -469,6 +472,7 @@ Start:                                      ; (again from here for another track
     call InitRace
     call InitRivals
     call EngineApply
+    call LinkResume
     ld a, HEALTH_MAX
     ld [wHealth], a
     ld a, LOW(SkyRec)
@@ -497,6 +501,7 @@ MainLoop:
 .wait
     halt
     nop
+    LINK_PUMP                               ; (woken by each line's interrupt: the cable too)
     ldh a, [hVBlank]
     or a
     jr z, .wait
@@ -530,7 +535,12 @@ MainLoop:
     jr z, .noAgain
     ld a, [wState]
     cp STATE_DONE
-    jp nc, Start
+    jr c, .noAgain
+    ld hl, wGen                             ; (linked: a new race for the other console too)
+    ld a, [hl]
+    xor 1
+    ld [hl], a
+    jp Start
 .noAgain
     ldh a, [hNewKeys]
     bit PADB_SELECT, a                      ; Select: the engine note on or off
@@ -540,20 +550,30 @@ MainLoop:
     ld [wEngine], a
     call EngineApply
 .engineSet
+    call LinkIdle
     PHASE 3
     call Drive
+    ld hl, hDriven                          ; (frames driven: the link's packets carry it)
+    inc [hl]
+    LINK_PUMP
     PHASE 4
     call RaceRules
+    call LinkApply
     PHASE 5
     call MoveRivals
+    LINK_PUMP
     PHASE 6
     call UpdateObjects
+    LINK_PUMP
     PHASE 7
     call RenderRoad
+    LINK_PUMP
     PHASE 8
     call PlaceRivals
+    LINK_PUMP
     PHASE 9
     call Finalize
+    LINK_PUMP
     PHASE 10
     call BuildPal
     call SceneStep
@@ -564,6 +584,7 @@ MainLoop:
     BANK_A
     PHASE 12
     call hUGE_dosound
+    LINK_PUMP
     PHASE 0
     ld a, BANK_TAB
     BANK_A
@@ -1398,7 +1419,7 @@ DrawChain:
     ld a, D_TOP
     ldh [hNcur], a
     xor a
-    ldh [hMode], a
+    ldh [hRMode], a
 .next
     pop bc                                  ; c = line - 8 and x bit 8, b = x low; or a marker twice
     ld a, c
@@ -1485,7 +1506,7 @@ DrawChain:
 .xNoCarry3
     ld l, a
     ld h, c                                 ; hl = the vertex's x as drawn
-    ldh a, [hMode]
+    ldh a, [hRMode]
     cp 2
     jr c, .plain
     jr nz, .setXOnly                        ; a jump on the line before: only its x counts
@@ -1499,7 +1520,7 @@ DrawChain:
     cp c
     jr z, .setX
     jr c, .setX                             ; not below the line we are on: only its place counts
-    ldh a, [hMode]
+    ldh a, [hRMode]
     or a
     jr nz, .segment
     push hl
@@ -1525,7 +1546,7 @@ DrawChain:
     ld a, h
     ldh [hXcur + 1], a
     ld a, 1
-    ldh [hMode], a
+    ldh [hRMode], a
     jp .next
 
 .marker
@@ -1535,19 +1556,19 @@ DrawChain:
     jr z, .hold
     dec a
     jr nz, .end
-    ldh [hMode], a                          ; gap: no road until the next vertex
+    ldh [hRMode], a                          ; gap: no road until the next vertex
     jp .next
 .holdA
     ld a, 3
-    ldh [hMode], a
+    ldh [hRMode], a
     jp .next
 .hold
     ld a, 2
-    ldh [hMode], a
+    ldh [hRMode], a
     jp .next
 .end
     ld c, D_END
-    ldh a, [hMode]
+    ldh a, [hRMode]
     or a
     jr z, .endNone
     call .satXcur
@@ -2266,6 +2287,7 @@ INCLUDE "src/objects.asm"
 INCLUDE "src/drive.asm"
 INCLUDE "src/hud.asm"
 INCLUDE "src/menu.asm"
+INCLUDE "src/link.asm"
 
 SECTION "squares", ROMX, BANK[BANK_TAB], ALIGN[8]
 SqrTab:   INCBIN "build/sqr.bin"            ; n * n / 4 for n = 0..511: low bytes, then high
@@ -2442,6 +2464,15 @@ wThetaOld: ds 2
 wBend:     ds 2
 wCurve:    ds 1
 wARender:  ds 2                             ; wA of the picture last drawn
+wLinkTx:   ds LINK_N                        ; the packet going out (src/link.asm)
+wLinkRx:   ds LINK_N                        ; ... and the one coming in
+wRemote:   ds LINK_N - 1                    ; the newest good one in
+wLinkGap:  ds 1                             ; frames between the last two good packets
+wTheirLast: ds 2                            ; where the other player was at the last one
+wRivLast:  ds 2                             ; ... and its rival
+wTheirStamp: ds 1                           ; their count of frames driven, at the last one
+wInMenu:   ds 1                             ; 1 in the menu (the web page reads it)
+wMenuDirty: ds 1                            ; the web page set MODE: the menu shows it
 wNoteTable:: ds 144
 wStack:    ds 128
 wStackTop:
@@ -2490,7 +2521,7 @@ hQ1:       ds 2
 hR1:       ds 1
 hErr:      ds 1
 hOut:      ds 1
-hMode:     ds 1
+hRMode:     ds 1
 hTmp:      ds 1
 hD1:       ds 1
 hN:        ds 1
@@ -2525,6 +2556,13 @@ hSk:       ds 1
 hSc:       ds 1
 hPhi:      ds 2
 hZ:        ds 2
+hDriven:   ds 1                             ; frames driven, counted round (src/link.asm)
+hRmove:    ds 1                             ; MoveRivals: the rival's RF_* flags
+hLinkTry:  ds 1                             ; we called and wait for the answer
+hLinkIdx:  ds 1                             ; the byte of the packet being exchanged
+hLinkBusy: ds 1                             ; (master) a byte is on the wire
+hLinkFresh: ds 1                            ; a good packet came in since LinkApply
+hLinkStale: ds 1                            ; frames since one did
 
 SECTION "kept", WRAMX[$DFF0]
 wTrack:    ds 1                             ; not cleared when a race is set up: the menu's
@@ -2534,3 +2572,7 @@ wMode:     ds 1                             ; MODE_*
 wEngine:   ds 1                             ; 1 = no engine note
 wColour:   ds 1                             ; 1 = colour (0: all grey)
 wMenuRow:  ds 1
+wLinked:   ds 1                             ; 0 no partner, LINK_MASTER, LINK_SLAVE (kept through
+wGen:      ds 1                             ; the next race); our race, flipped on Start again;
+wTheirGen: ds 1                             ; theirs as last heard ($FF: not yet)
+wKeptEnd:
