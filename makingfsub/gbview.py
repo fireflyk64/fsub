@@ -4,7 +4,7 @@ import json, os, re
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'fsub1')
 SYM = {}
 for l in open(ROOT + '/fzero.sym'):
     m = re.match(r'^[0-9a-f]{2}:([0-9a-f]{4}) (\w+)$', l.strip(), re.I)

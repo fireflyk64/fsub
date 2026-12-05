@@ -173,7 +173,7 @@ def run(env, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--rom', type=pathlib.Path, default=ROOT.parent.parent / 'fzero.smc')
+    parser.add_argument('--rom', type=pathlib.Path, default=ROOT.parents[2] / 'fzero.smc')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--track', choices=TRACKS, default='mute-city-i',
                       help='target course in Grand Prix (default: mute-city-i)')

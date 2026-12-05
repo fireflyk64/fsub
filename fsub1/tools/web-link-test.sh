@@ -7,14 +7,14 @@
 #        LOBBY_URL=https://pqrstuvw.xyz/lobbylink PORT=5173 tools/web-link-test.sh
 #          runs the pages against the public server instead (it lets pages from
 #          localhost:5173 in), relay and all; no local lobby server then.
-# needs: a p2p-lobby-server binary ($LOBBY_BIN, default ../lobbylink/p2p-lobby-server),
+# needs: a p2p-lobby-server binary ($LOBBY_BIN, default ../lobbylink/p2p-lobby-server beside the fsub repo),
 #        python3, node, playwright ($PLAYWRIGHT_DIR: a folder whose node_modules has it),
 #        google-chrome ($CHROME), and fzero.gb built.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/.." && pwd)"
-LOBBY_BIN="${LOBBY_BIN:-$REPO/../lobbylink/p2p-lobby-server}"
-PW="${PLAYWRIGHT_DIR:-$REPO/../dosbox3d/build-web/playwright}"
+LOBBY_BIN="${LOBBY_BIN:-$REPO/../../lobbylink/p2p-lobby-server}"
+PW="${PLAYWRIGHT_DIR:-$REPO/../../dosbox3d/build-web/playwright}"
 PORT="${PORT:-8000}" LOBBY_PORT="${LOBBY_PORT:-8787}"
 OUT="${OUT:-$(mktemp -d)}"
 SITE="$OUT/site"

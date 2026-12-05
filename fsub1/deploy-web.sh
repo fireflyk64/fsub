@@ -3,14 +3,14 @@
 # Only that subfolder is ever touched; other folders in the Pages repo are left alone.
 #
 # usage: ./deploy-web.sh [--no-push] [pages-repo-dir]
-#   pages-repo-dir defaults to ../fireflyk64.github.io (or $PAGES_DIR)
+#   pages-repo-dir defaults to ../../fireflyk64.github.io (or $PAGES_DIR)
 # needs: rgbds (rgbasm/rgblink/rgbfix) on PATH, python3, make, git with push access.
 set -euo pipefail
 
 PUSH=1
 if [[ "${1:-}" == "--no-push" ]]; then PUSH=0; shift; fi
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PAGES="$(cd "${1:-${PAGES_DIR:-$HERE/../fireflyk64.github.io}}" && pwd)"
+PAGES="$(cd "${1:-${PAGES_DIR:-$HERE/../../fireflyk64.github.io}}" && pwd)"
 DEST="$PAGES/fsub"
 
 [[ -d "$PAGES/.git" ]] || { echo "not a git checkout: $PAGES" >&2; exit 1; }

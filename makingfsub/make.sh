@@ -2,10 +2,10 @@
 # Capture frames from the built ROM and draw the blog figures into img/.
 # The figures in img/ came from commit 9ca59dc, except corner-kink.png (f01cb09); the frame
 # picks in figs.py are for those builds, so a newer ROM may need new picks.
-# needs: fzero.gb and fzero.sym (make), node, python3 with Pillow and numpy.
+# needs: ../fsub1/fzero.gb and fzero.sym (make -C ../fsub1), node, python3 with Pillow and numpy.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
-[[ -s ../fzero.gb && -s ../fzero.sym ]] || { echo "build the ROM first: make -C .." >&2; exit 1; }
+[[ -s ../fsub1/fzero.gb && -s ../fsub1/fzero.sym ]] || { echo "build the ROM first: make -C ../fsub1" >&2; exit 1; }
 rm -rf cap
 node shots.js cap/t0 --track 0 --bot expert --frames 5200 --every 20
 for t in 1 2 3; do node shots.js cap/t$t --track $t --bot expert --frames 2400 --every 40; done

@@ -5,7 +5,7 @@
 # and copied to web/binjgb.js and web/binjgb.wasm.
 #
 # usage: tools/binjgb/build.sh [work-dir]
-#   work-dir (default ../binjgb next to this repo, or $BINJGB_DIR) holds the
+#   work-dir (default ../binjgb next to the fsub repo, or $BINJGB_DIR) holds the
 #   binjgb checkout.  A checkout that is already there is reset to the pinned
 #   commit on a branch of its own (fsub-link) and patched again; other
 #   branches are left alone.
@@ -19,7 +19,7 @@ set -euo pipefail
 PIN=6c04827f63d272f32afd86138a8e7262b3800344   # binjgb master, 2025: "Added an emulator_set_registers function"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
-WORK="${1:-${BINJGB_DIR:-$REPO/../binjgb}}"
+WORK="${1:-${BINJGB_DIR:-$REPO/../../binjgb}}"
 
 if ! command -v emcc >/dev/null; then
   [[ -f "$HOME/emsdk/emsdk_env.sh" ]] && source "$HOME/emsdk/emsdk_env.sh" >/dev/null 2>&1
