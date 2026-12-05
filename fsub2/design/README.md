@@ -4,6 +4,8 @@ Everything here was generated from the 30 Hz fsub2 by its `tools/export_design.p
 
 Art is stored as **colour numbers 0-3** (shown here as white / light grey / dark grey / black). The game paints them per scanline (ground) or per palette (sprites, sky): see the design document.
 
+In the game, COLOUR mode paints these greys in each track's colours for the hour of day (MORNING, AFTERNOON, SUNSET, EVENING): the palettes are `tools/gen_data.py`'s `SCHEMES`, `SKIES` and `LIGHT`, not files here (see "Colour: the hours" in `../README.md`).
+
 | Path | What |
 |---|---|
 | `art/ground.png` | the ground picture: 256 wide, one row per ground line d = 1.. (a road of every width, in perspective); colour numbers: 0 street/void, 1 road, 2 buildings A + bumpers + centre dashes, 3 buildings B |

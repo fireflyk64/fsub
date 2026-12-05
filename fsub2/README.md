@@ -59,17 +59,15 @@ tick each when it is in and measured.
 - [ ] Signs and scenery announcements (left out for now at the owner's word)
 - [x] Menu: track, car, rivals (NONE..EXPERT, their pace; five laps against HARD and
       EXPERT), mode (RACE, PRACTICE, LINK, LEARN: fsub's numbers), engine note, and
-      COLOUR: OFF (the default) is all grey, as fsub and fsub2 were; ON tints each track's city
-      and sky and gives the rivals liveries, the patches and the energy cells their colours.
-      COLOUR is OFF or an hour: MORNING, AFTERNOON, SUNSET, EVENING, and starting a race
-      again moves it on an hour (the sun goes down as you play; the menu sets it back).  Each
-      track has its own colours for each hour, sky and city (tools/gen_data.py SCHEMES), kept
-      beside its song (banks 6-9 from $6000, 3.3 KB a track)
+      COLOUR: OFF (the default) is all grey, as fsub and fsub2 were, or an hour: MORNING,
+      AFTERNOON, SUNSET, EVENING (build U; see "Colour: the hours").  In colour each track's
+      city and sky take the hour's colours, the rivals their liveries, the patches and the
+      energy cells theirs; starting a race again moves the hour on.  GAS or Start races.
       In a race Select toggles the engine note, Select+Start is the menu
 - [x] Course map (fsub2's own generator, its 24-line layout): the lap at the top of the
       screen, rivals as pixels on it, the player a small mark (a sprite; not yet an arrow that
       turns).  The sky scrolls under it from line 23 by the line interrupt
-- [x] Link cable play for two (`src/link.asm`, build Q): fsub's link code and packet, so fsub's
+- [x] Link cable play for two (`src/link.asm`, build Q; see "Link play"): fsub's link code and packet, so fsub's
       web page links two browsers unchanged.  Both set MODE to LINK; on the race screen
       ("2P", driving alone) Start calls the other; both start again from the grid side by side.
       Each Game Boy races its own car and one rival and sends both, so four race: the two
@@ -124,7 +122,10 @@ curvature times the change in `wS`. The rail is read off the picture itself, on 
 
 | Path | What |
 |---|---|
-| `src/main.asm` | the whole game |
+| `src/main.asm` | the frame, the road renderer, the line interrupt, RAM; includes the rest: |
+| `src/drive.asm`, `src/rivals.asm`, `src/objects.asm` | the car and its handling, the rivals, what lies on the road |
+| `src/hud.asm`, `src/menu.asm`, `src/sound.asm` | the race's rules and status bar and course map, the menu, the car's sounds |
+| `src/link.asm`, `src/link.inc` | link play: fsub's cable code and packet, and its numbers (MODE_*, LINK_*) |
 | `tools/common.py` | shared numbers, the course's geometry |
 | `tools/roadgen.py` | offline: exact road spans, fitting and encoding the chains |
 | `tools/road.py` | the tables, and the run-time renderer integer for integer (the reference) |
@@ -136,7 +137,8 @@ curvature times the change in `wS`. The rail is read off the picture itself, on 
 | `tools/profmax.cjs` | per-frame profile: the average frame and the heaviest ones, by routine |
 | `src/hUGEDriver.asm`, `tools/uge.py` | the music driver and the song converter, as in the 30 Hz fsub2 |
 | `tools/minimap/` | the course map's generator (`gen_minimap.py`, with the 30 Hz game's `gen_gfx`, `gen_tracks`, `gen_physics` it reads constants and tracks from) |
-| `web/` | the browser player published with the ROM by `./deploy-web.sh` |
+| `web/` | the browser player published with the ROM by `./deploy-web.sh` (lobby, `link.js` the cable) |
+| `tools/netlink-test.mjs`, `tools/web-link-test.sh` (`.mjs`) | link play: two Game Boys through `web/link.js` in Node; two pages in headless Chrome |
 
 ## Testing
 
@@ -295,3 +297,83 @@ on time, the road still bit for bit the reference.
 There is no drawing of a car turned anywhere in fsub or fsub2: every car is one symmetric
 picture.  Drawn turned frames (rotations of the 16, 12 and 8 pixel cars, four a side, about 40
 sprite tiles of the 46 free) were tried on paper only.
+
+## Link play (build Q)
+
+The owner's ask: "get link play working again.  Ok to have only 2 rivals with link play
+active for a total of four racers... borrow the link play code wholesale from the fsub1",
+and a mode with just the two players (that is RIVALS NONE).
+
+- **The protocol is fsub's** (`fsub1/fzero.asm`, "Link cable"), byte for byte, so fsub's web
+  page and its lobby link two browsers unchanged (`web/link.js` plays the other console for
+  each page).  Both pick MODE LINK; on the race screen ("2P": racing alone, waiting) Start
+  calls ($AA), a waiting console answers ($55), both start again from the grid, the caller
+  on the left.  The caller then clocks 9-byte packets a byte at a time: sync (track, race),
+  position (laps done x 16384 + wS), x, state, one rival's distance and lane, the level,
+  a checksum.  The caller's TRACK and RIVALS count: the other follows.
+- **Four racers**: each console races its own car and one rival (record 0) and sends both;
+  record 1 is the other's rival, record 2 the other player (`RF_REMOTE` in the record's new
+  flag byte, `R_FLAG`); records 3-6 are parked (`RF_PARKED`: not moved, mapped or pounced).
+  `MoveRivals` is built twice from one macro (`RIVAL_LOOP`), so solo play checks no flags.
+- **Gliding**: a car from a packet would stand still for a frame or two and jump.  The
+  packet's three spare bits carry the sender's count of frames driven (`hDriven`), so the
+  receiver knows exactly how far each car went in how many frames: that pace moves it on
+  between packets (`MoveRivals`), and each new packet moves it a quarter of the way to where
+  it says (`.glide`), so a packet a little later than the last is no jolt.  Big gaps (a
+  first sight, a restart) go all the way.
+- **Restarts**: Start after the flag flips our race bit (`wGen`) and the other console
+  starts again when it sees their bit *change* (`wTheirGen`); fsub starts again when the bit
+  *differs* from its own, which with a network's latency sends both back and forth.  The link
+  is kept through Start (`wLinked`, `wGen` beside the menu's bytes, which Start does not
+  clear); the menu drops it.
+- **The port is polled** (`LinkPump`, seven times through the frame and on every line's wake
+  while waiting for VBlank), never interrupt driven, so the line interrupt is never late.
+- **The page** finds the menu and mode at `wInMenu`, `wMode` (the first fsub2's `hMenu`,
+  `hMode` still work) and writes `wMenuDirty` to make the menu show MODE set to LINK.  The
+  render's own `hMode` was renamed `hRMode` so the page could never read it by mistake.
+
+Measured: solo about 50 cycles a frame more (the pump checks), no frame dropped in the
+weave/wall/rand drivers, the road bit for bit.  Linked in Node (`tools/netlink-test.mjs`,
+60 ms latency, 25 ms jitter, 3% loss): about 28 packets a second each way, no frame dropped,
+the frame's work ends by line 146, the other car's step on screen within 4 units of its true
+step in 99% of frames (96% at 150 ms, 80 ms jitter, 10% loss).  Two pages through a local
+lobby server in headless Chrome (`tools/web-link-test.sh`): all ok.
+
+Not done: each player sees the other a packet's age late (both may see themselves ahead
+side by side; fsub is the same); two consoles on a real cable are untested (the answering
+console polls at the frame's pace and may miss bytes the caller clocks 1 ms apart).
+
+Found on the way: since build P's lean, `.player` left its lean in `c`, so the first car at
+or beyond the player's line was drawn as a dot on the horizon (1151 of 1500 frames in a solo
+run); fixed.
+
+## Colour: the hours (builds R-U)
+
+The owner found COLOUR "a bit muted... can we make them more mute city-like".  COLOUR ON had
+been each track's tint over the greys.  The way there: build R gave NEO CITY colours of its
+own (three schemes to compare: blue, violet, amber); the owner liked all of them, so builds
+S and T chose NEO CITY's by RIVALS; then the owner: "instead of toggling difficulty have
+several different menu options color off, morning, afternoon, sunset, evening... every time
+you hit start if you're in color it bumps the time of day by one... but you can reselect
+from the main menu" (an old game they remember where the sun set as you played).
+
+- **COLOUR** is OFF, MORNING, AFTERNOON, SUNSET or EVENING (`wColour` 0..4).  Start after a
+  race moves it on an hour (morning, afternoon, sunset, evening, morning ...); the menu shows
+  the hour it has got to and sets it back.  RIVALS has nothing to do with it.
+- **Each track has its own colours for each hour** (`tools/gen_data.py` `SCHEMES`): the
+  city's four shades (the grey's 31, 21, 10, 0: lit roofs, the second set's roofs and seams,
+  walls, streets) and the sky's palettes (sky, silhouettes, buildings, stars; the glow under
+  the skyline; the far city band), from the hour's sky (`SKIES`) unless the scheme has its
+  own.  Water and fields take the hour's light (`LIGHT`); an underpass is the city at 35%.
+- Kept from what the owner liked: NEO CITY afternoon is the old muted tint with its lit roofs
+  yellow ("the original muted colors but with the yellow stripes"), sunset crimson, evening
+  blue, morning emerald; OLD PORT sunset is amber ("the right most one for the old city"),
+  evening violet.  BLUE DEEP, GOLD WIND and OLD PORT's morning and afternoon are mine, not
+  yet judged.
+- **Where it lives**: a track's four hours sit in its song's bank (banks 6-9 from $6000,
+  `COLOUR_PAGES`): three scenery pages an hour (city or fields, underpass, water: what
+  `SceneStep` fades between), then each hour's eight background palettes (`COLOUR_PALS`),
+  3.3 KB a track.  Start picks the bank (`wSceneBank`: bank 3's grey pages with COLOUR OFF)
+  and `ScenePage` the page.  The rivals' liveries are as they were (sprite palettes are
+  their own); COLOUR OFF is byte for byte as before.
+
