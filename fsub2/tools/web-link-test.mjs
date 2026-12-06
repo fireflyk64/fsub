@@ -146,7 +146,7 @@ await A.click("#raceEnd");
 // A friend's link: Alice invites, a third page opens the link.
 await A.click("#invite");
 const link = await until("link", async () => (await A.locator("#raceLink").getAttribute("href")) || false) && await A.locator("#raceLink").getAttribute("href");
-check("an invitation link", /[?&]race=FSUB2-[A-Z0-9]{6}/.test(link || ""), link);
+check("an invitation link", /[?&]race=FSUB-[A-Z0-9]{6}/.test(link || ""), link);
 const C = await open("C", "&race=" + new URL(link).searchParams.get("race"));
 check("the friend's page joins the race", await until("friend", async () => (await cableState(A)) !== "unplugged" && (await cableState(C)) !== "unplugged", 20), [await cableState(A), await cableState(C)]);
 await A.screenshot({ path: path.join(shots, "a-friend.png") });

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build fsub2 and publish it to the Pages repo's fsub2/ folder: https://<pages>/fsub2/
+# Build fsub2 and publish it to the Pages repo's fsub/ folder: https://<pages>/fsub/ (since 2026-12-06;
+# fsub2/ there is a page that sends visitors on to fsub/, and the first game, the F-Sub Prototype, is at fsub0/).
 # Copies the browser player (web/*) and the ROM as fsub2.gbc and .sym. The ROM goes out a
 # second time as fsub2-fresh.* so that old ?build=fresh links still work.  The original Game
 # Boy's ROM (make dmg) goes out as fsub2-gb.* (the page's ?build=gb).
@@ -17,26 +18,26 @@ PAGES="$(cd "${1:-${PAGES_DIR:-$HERE/../../fireflyk64.github.io}}" && pwd)"
 [[ -d "$PAGES/.git" ]] || { echo "not a git checkout: $PAGES" >&2; exit 1; }
 make -C "$HERE" >/dev/null
 git -C "$PAGES" pull --rebase -q
-mkdir -p "$PAGES/fsub2"
-cp "$HERE"/web/* "$PAGES/fsub2/"
+mkdir -p "$PAGES/fsub"
+cp "$HERE"/web/* "$PAGES/fsub/"
 for name in fsub2 fsub2-fresh; do
-  cp "$HERE/build/fsub2.gb" "$PAGES/fsub2/$name.gbc"
-  grep -v '\.' "$HERE/build/fsub2.sym" > "$PAGES/fsub2/$name.sym"
+  cp "$HERE/build/fsub2.gb" "$PAGES/fsub/$name.gbc"
+  grep -v '\.' "$HERE/build/fsub2.sym" > "$PAGES/fsub/$name.sym"
 done
 # the original Game Boy's build: the page plays it as ?build=gb, and its download link there
-# saves it as fsub2.gb
-cp "$HERE/build/dmg/fsub2.gb" "$PAGES/fsub2/fsub2-gb.gbc"
-grep -v '\.' "$HERE/build/dmg/fsub2.sym" > "$PAGES/fsub2/fsub2-gb.sym"
-# ... and as a page of its own, https://<pages>/fsub2gb/: the same player, that ROM its default
-mkdir -p "$PAGES/fsub2gb"
-cp "$HERE"/web/* "$PAGES/fsub2gb/"
-cp "$HERE/build/dmg/fsub2.gb" "$PAGES/fsub2gb/fsub2.gbc"
-grep -v '\.' "$HERE/build/dmg/fsub2.sym" > "$PAGES/fsub2gb/fsub2.sym"
+# saves it as fsub.gb (the page offers the Color ROM, fsub.gbc, beside it)
+cp "$HERE/build/dmg/fsub2.gb" "$PAGES/fsub/fsub2-gb.gbc"
+grep -v '\.' "$HERE/build/dmg/fsub2.sym" > "$PAGES/fsub/fsub2-gb.sym"
+# ... and as a page of its own, https://<pages>/fsubgb/: the same player, that ROM its default
+mkdir -p "$PAGES/fsubgb"
+cp "$HERE"/web/* "$PAGES/fsubgb/"
+cp "$HERE/build/dmg/fsub2.gb" "$PAGES/fsubgb/fsub2.gbc"
+grep -v '\.' "$HERE/build/dmg/fsub2.sym" > "$PAGES/fsubgb/fsub2.sym"
 cd "$PAGES"
-git add fsub2gb
-git add fsub2/fsub2.gbc fsub2/fsub2.sym fsub2/fsub2-fresh.gbc fsub2/fsub2-fresh.sym
-git add fsub2/fsub2-gb.gbc fsub2/fsub2-gb.sym
-for f in "$HERE"/web/*; do git add "fsub2/$(basename "$f")"; done
+git add fsubgb
+git add fsub/fsub2.gbc fsub/fsub2.sym fsub/fsub2-fresh.gbc fsub/fsub2-fresh.sym
+git add fsub/fsub2-gb.gbc fsub/fsub2-gb.sym
+for f in "$HERE"/web/*; do git add "fsub/$(basename "$f")"; done
 if git diff --cached --quiet; then echo "nothing changed"; exit 0; fi
-git commit -q -m "Update fsub2 ($(git -C "$HERE" rev-parse --short HEAD))"
-if (( PUSH )); then git push -q; echo "pushed -> https://$(basename "$PAGES")/fsub2/"; else echo "committed, not pushed"; fi
+git commit -q -m "Update fsub ($(git -C "$HERE" rev-parse --short HEAD))"
+if (( PUSH )); then git push -q; echo "pushed -> https://$(basename "$PAGES")/fsub/"; else echo "committed, not pushed"; fi

@@ -321,7 +321,7 @@ def fig_whatif():
             scx = int(round(128 - ((l + rr) / 2 - 48)))
         alt.append((0, (m - FIRST - i) & 255, scx & 255))
     panels = [(render_numbers(alt), 'SCX only: each line keeps its own row', 'the far road cannot be wider than its row'),
-              (render_numbers(lines), 'SCY and SCX: each line picks its row', 'what F-Sub 2 draws')]
+              (render_numbers(lines), 'SCY and SCX: each line picks its row', 'what F-Sub draws')]
     Sc = 3
     PW = 160 * Sc
     W = 2 * PW + 30
@@ -906,8 +906,8 @@ def fig_versus():
                            '-s', '%dx%d' % (W, Hh), '-r', '60', '-i', '-', '-an', '-c:v', 'libx264',
                            '-preset', 'slow', '-tune', 'animation', '-crf', '30', '-pix_fmt', 'yuv420p',
                            '-movflags', '+faststart', '-map_metadata', '-1', out], stdin=subprocess.PIPE)
-    heads = [('The first F-Sub 2 (November 30)', 'the road worked out every picture'),
-             ('F-Sub 2 now (December 3)', 'every road picture stored in ROM')]
+    heads = [('The first Color version (Nov 30)', 'the road worked out every picture'),
+             ('F-Sub now (December 3)', 'every road picture stored in ROM')]
     for f in range(a, b):
         im = Image.new('RGB', (W, Hh), BG)
         dr = ImageDraw.Draw(im)
@@ -1219,7 +1219,7 @@ def fig_quads():
     edges = [((u - HW * math.cos(h), z - HW * math.sin(h)), (u + HW * math.cos(h), z + HW * math.sin(h))) for u, z, h in verts]
     QK = 2                                                  # the piece of road shaded: between vertex 2 and 3
     P = Pen(1200, 560)
-    P.text((0, 4), 'The first F-Sub 2: a piece of road between two vertices', 22, INK, True)
+    P.text((0, 4), 'The first Color version: a piece of road between two vertices', 22, INK, True)
     # --- from above
     P.text((0, 44), 'From above', 17, QUIET, True)
     k = 0.75

@@ -1,8 +1,8 @@
 // The lobby beside the player: a chat room where racers find each other, and
 // the two-seat rooms their races are linked through.
 //
-// The lobby is one room of the lobbylink server (FSUB-LOBBY; when it is full,
-// FSUB-LOBBY0, FSUB-LOBBY1, ...) whose chat goes from browser to browser; the
+// The lobby is one room of the lobbylink server (FSUB0-LOBBY; when it is full,
+// FSUB0-LOBBY0, FSUB0-LOBBY1, ...) whose chat goes from browser to browser; the
 // server only introduces the browsers to each other.  Its connection is the
 // dosbox page's public lobby's (the site's dosbox/hall.js,
 // "HallNet" below, copied with its notes): browsers link directly, and
@@ -12,7 +12,7 @@
 // every page says something to the server once in a while so that its own
 // seat is not taken.
 //
-// A race is a room of two seats with a code of its own (FSUB-K7Q2XM): "Race"
+// A race is a room of two seats with a code of its own (FSUB0-K7Q2XM): "Race"
 // next to a racer's name asks them, and when they say yes both pages join
 // it; "Invite a friend" makes one and gives a link (?race=CODE) that brings
 // whoever opens it into it.  Its connection is lobbylink's own client
@@ -33,12 +33,12 @@ import { P2PGame } from "./p2p-client.js";
 import { checkMessage, checkName, pickCallsign, makeBucket, lineEvery, whyText, MAX_CHARS, MAX_NAME } from "./chatfilter.js";
 
 export const LOBBY_SERVER = "https://pqrstuvw.xyz/lobbylink";
-const LOBBY_CODE = "FSUB-LOBBY";
+const LOBBY_CODE = "FSUB0-LOBBY";
 const lobbyCode = (n, base = LOBBY_CODE) => (n <= 0 ? base : base + (n - 1));
 
 const SEATS = 32;                 // asked for (what the public server gives a room; 32 racers at a line every ten seconds are three lines a second); a server that gives fewer says how many
 const CLAIM_SEATS = 256;          // a full lobby is asked for seats up to here: another page may have made it bigger
-const LOBBIES = 32;               // FSUB-LOBBY, FSUB-LOBBY0 ... FSUB-LOBBY30: how far a page goes for a seat
+const LOBBIES = 32;               // FSUB0-LOBBY, FSUB0-LOBBY0 ... FSUB0-LOBBY30: how far a page goes for a seat
 const CLAIM_BATCH = 32;           // seats of a full lobby asked for in one go
 const OFFER_SPREAD_MS = 25;       // per racer in the lobby: over how long the offers to a newcomer are spread
 const OFFER_SPREAD_MAX_MS = 6000;
@@ -366,8 +366,8 @@ class HallNet {
 // -- a race: a room of two seats, and the link cable through it -------------------
 
 const CODE_CHARS = "BCDFGHJKLMNPQRSTVWXZ23456789";   // no vowels and no 0/1: no words, nothing misread
-export const newRaceCode = () => "FSUB-" + Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => CODE_CHARS[b % CODE_CHARS.length]).join("");
-export const isRaceCode = (c) => /^FSUB-[A-Z0-9]{4,12}$/.test(String(c || "")) && !/^FSUB-LOBBY/.test(c);
+export const newRaceCode = () => "FSUB0-" + Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => CODE_CHARS[b % CODE_CHARS.length]).join("");
+export const isRaceCode = (c) => /^FSUB0-[A-Z0-9]{4,12}$/.test(String(c || "")) && !/^FSUB0-LOBBY/.test(c);
 const META = 0x7b;   // '{': a JSON message between the two pages; anything else is the cable's
 
 // on.change() something to show changed; on.over(why) the race is over.

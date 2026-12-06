@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build fzero.gb and publish it plus the browser player to <pages-repo>/fsub/.
+# Build fzero.gb and publish it plus the browser player to <pages-repo>/fsub0/ (the F-Sub
+# Prototype; /fsub/ is the Game Boy Color game, fsub2/deploy-web.sh).
 # Only that subfolder is ever touched; other folders in the Pages repo are left alone.
 #
 # usage: ./deploy-web.sh [--no-push] [pages-repo-dir]
@@ -11,7 +12,7 @@ PUSH=1
 if [[ "${1:-}" == "--no-push" ]]; then PUSH=0; shift; fi
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PAGES="$(cd "${1:-${PAGES_DIR:-$HERE/../../fireflyk64.github.io}}" && pwd)"
-DEST="$PAGES/fsub"
+DEST="$PAGES/fsub0"
 
 [[ -d "$PAGES/.git" ]] || { echo "not a git checkout: $PAGES" >&2; exit 1; }
 command -v rgbasm >/dev/null || { echo "rgbasm not found: install rgbds (e.g. sudo apt install rgbds)" >&2; exit 1; }
@@ -28,8 +29,8 @@ cp "$HERE/fzero.gb" "$DEST/fsub.gb"
 cp "$HERE/fzero.sym" "$DEST/fsub.sym"   # (the page reads where the game keeps a few things: web/index.html)
 
 cd "$PAGES"
-git add fsub
+git add fsub0
 if git diff --cached --quiet; then echo "nothing changed; site already up to date"; exit 0; fi
-git commit -q -m "Update fsub ($(git -C "$HERE" rev-parse --short HEAD))"
+git commit -q -m "Update fsub0 ($(git -C "$HERE" rev-parse --short HEAD))"
 git --no-pager show --stat --format=%s HEAD | tail -8
-if (( PUSH )); then git push; echo "pushed -> https://$(basename "$PAGES")/fsub/"; else echo "committed, not pushed (--no-push)"; fi
+if (( PUSH )); then git push; echo "pushed -> https://$(basename "$PAGES")/fsub0/"; else echo "committed, not pushed (--no-push)"; fi
