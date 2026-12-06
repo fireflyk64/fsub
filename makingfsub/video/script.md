@@ -34,7 +34,7 @@
 
 ### colour
 @race paint=fade until=lap2+6
-+ {fade}And on the Game Boy Color, the same race is in colour.
++ {fade}And on the Game Boy Color, the same race is in color.
 
 ### laps
 @race paint=colour until=flag+5

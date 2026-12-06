@@ -372,8 +372,9 @@ class Gif:
 
 class Clip:
     def __init__(self, path, row, kw, chapter):
-        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
-                             capture_output=True, check=True).stdout
+        t0 = float(kw.get("from", 0))
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(t0), "-t", "%.2f" % (row["dur"] + 0.5), "-i", str(path),
+                              "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout
         probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
                                 "stream=width,height,r_frame_rate", "-of", "json", str(path)],
                                capture_output=True, text=True).stdout
@@ -382,7 +383,7 @@ class Clip:
         num, den = s["r_frame_rate"].split("/")
         self.fps = float(num) / float(den)
         self.data = np.frombuffer(raw, np.uint8).reshape(-1, self.h, self.w, 3)
-        self.t0 = float(kw.get("from", 0))
+        self.t0 = 0.0                       # (decoded from `from` on)
         self.still = Still(path.with_name(path.stem + "-poster.png") if path.with_name(path.stem + "-poster.png").exists()
                            else MAKING / "img/f2-versus-poster.png", [], row, chapter)
 
