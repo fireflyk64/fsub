@@ -1104,28 +1104,30 @@ OUTLINE = (944, 18)                             # Neo City, 15,104 units in, 15 
 
 
 def fig_outline(pick=OUTLINE, path=None):
+    """Sized to sit inside the ROM box (column width): the picture, then the two vertex lists
+    below it. Drawn at Z times the size it is shown at, so it stays sharp."""
     si, cell = pick
     L, R, recs, _el, _er, pic = ref_picture(0, si, cell)
     chs, _items = chains(pic)
-    Sc = 4
-    PX, PY = 120, 84                            # where the screen's ground starts in the image
+    Z = 2
+    Sc = 3 * Z
+    PX, PY = 92 * Z, 84 * Z                     # where the screen's ground starts in the image
     PW, PH = 160 * Sc, 80 * Sc
-    TX = PX + PW + 120
-    W, Hh = TX + 300, PY + PH + 76
-    im = Image.new('RGB', (W, Hh), BG)
+    W = PX + PW + 92 * Z
+    im = Image.new('RGB', (W, PY + PH + 112 * Z), BG)
     nums = render_numbers(recs)
     im.paste(up(dim(FALSE[nums], 0.55), Sc), (PX, PY))
     dr = ImageDraw.Draw(im)
-    dr.rectangle((PX - 1, PY - 1, PX + PW, PY + PH), outline=FAINT)
+    dr.rectangle((PX - 1, PY - 1, PX + PW, PY + PH), outline=FAINT, width=Z)
     nv = sum(len(r_) for runs in chs for r_ in runs)
-    label(dr, (0, 2), 'One stored outline: %d vertices, %d bytes' % (nv, len(pic)), 20, INK, True)
-    label(dr, (0, 32), 'Each vertex is a pair (line, x): a ground line, and where the road\'s edge crosses it', 15, QUIET)
-    for d in (8, 24, 48, 72):
+    label(dr, (8 * Z, 4 * Z), 'One stored outline: %d vertices, %d bytes' % (nv, len(pic)), 17 * Z, INK, True)
+    label(dr, (8 * Z, 28 * Z), 'each vertex is (line, x): a ground line, and where the edge crosses it', 13 * Z, QUIET)
+    for d in (8, 24, 48):
         y = PY + (d - common.D_TOP) * Sc + Sc // 2
-        label(dr, (PX - 6, y), str(d), 12, QUIET, anchor='rm')
-    label(dr, (PX - 6, PY - 20), 'line', 12, QUIET, anchor='ra')
+        label(dr, (PX - 6 * Z, y), str(d), 11 * Z, QUIET, anchor='rm')
+    label(dr, (PX - 30 * Z, PY + 4 * Z), 'line', 11 * Z, QUIET, anchor='ra')
     for x in (0, 80, 160):
-        label(dr, (PX + x * Sc, PY + PH + 14), 'x = %d' % x, 12, QUIET, anchor='ma')
+        label(dr, (PX + x * Sc, PY + PH + 8 * Z), 'x = %d' % x, 11 * Z, QUIET, anchor='ma')
     # draw both chains first, then place each label where it covers no line, dot or other label
     allpts, segs = [], []
     for side, runs in enumerate(chs):
@@ -1135,29 +1137,31 @@ def fig_outline(pick=OUTLINE, path=None):
             seg = [(dm + common.D_TOP, x9 - common.X9_OFF) for dm, x9 in run_]
             seg = [(d, x, (PX + x * Sc, PY + (d - common.D_TOP) * Sc + Sc // 2)) for d, x in seg]
             if len(seg) > 1:
-                dr.line([p for _d, _x, p in seg], fill=col, width=3)
+                dr.line([p for _d, _x, p in seg], fill=col, width=3 * Z)
                 segs += [(p, q) for (_a, _b, p), (_c, _e, q) in zip(seg, seg[1:])]
             pts += seg
         allpts.append(pts)
+    R_ = 5 * Z
     for side, pts in enumerate(allpts):
         for d, x, p in pts:
-            dr.ellipse((p[0] - 6, p[1] - 6, p[0] + 6, p[1] + 6), fill=LCOL if side == 0 else RCOL, outline=BG, width=2)
-    fnt = font(14, mono=True)
+            dr.ellipse((p[0] - R_, p[1] - R_, p[0] + R_, p[1] + R_), fill=LCOL if side == 0 else RCOL, outline=BG, width=Z + 1)
+    FS = 13 * Z
+    fnt = font(FS, mono=True)
     dots = [p for pts in allpts for _d, _x, p in pts]
     placed = []
 
     def hits(box):
         x0, y0, x1, y1 = box
-        if x0 < 0 or x1 > TX - 10 or y0 < 0:
+        if x0 < 0 or x1 > W - 2 or y0 < 50 * Z:
             return True
         if any(not (x1 < b0 or x0 > b2 or y1 < b1 or y0 > b3) for b0, b1, b2, b3 in placed):
             return True
-        if any(x0 - 7 < q[0] < x1 + 7 and y0 - 7 < q[1] < y1 + 7 for q in dots):
+        if any(x0 - 6 * Z < q[0] < x1 + 6 * Z and y0 - 6 * Z < q[1] < y1 + 6 * Z for q in dots):
             return True
         for (ax, ay), (bx, by) in segs:
-            for k in range(41):
-                sx, sy = ax + (bx - ax) * k / 40, ay + (by - ay) * k / 40
-                if x0 - 2 < sx < x1 + 2 and y0 - 2 < sy < y1 + 2:
+            for k in range(61):
+                sx, sy = ax + (bx - ax) * k / 60, ay + (by - ay) * k / 60
+                if x0 - 2 * Z < sx < x1 + 2 * Z and y0 - 2 * Z < sy < y1 + 2 * Z:
                     return True
         return False
 
@@ -1166,26 +1170,21 @@ def fig_outline(pick=OUTLINE, path=None):
         for d, x, p in pts:
             t = '(%d, %d)' % (d, x)
             w = dr.textlength(t, font=fnt)
-            h = 16
+            h = FS + 2 * Z
             sgn = -1 if side == 0 else 1
             cands = []
-            for dy in (0, -14, 14, -26, 26, -40, 40):
-                for dx in (12, 22, 36):
-                    cands.append((sgn, dx, dy))
-            for dy in (-24, 24, -36, 36):
-                cands.append((0, 0, dy))
-            for dy in (0, -14, 14, -26, 26):
-                cands.append((-sgn, 12, dy))
+            for dy in (0, -12, 12, -22, 22, -34, 34):
+                for dx in (10, 18, 30):
+                    cands.append((sgn, dx * Z, dy * Z))
+            for dy in (-20, 20, -30, 30):
+                cands.append((0, 0, dy * Z))
+            for dy in (0, -12, 12, -22, 22):
+                cands.append((-sgn, 10 * Z, dy * Z))
             box = None
             for s_, dx, dy in cands:
-                if s_ == 0:
-                    bx0 = p[0] - w / 2
-                elif s_ < 0:
-                    bx0 = p[0] - dx - w
-                else:
-                    bx0 = p[0] + dx
+                bx0 = p[0] - w / 2 if s_ == 0 else (p[0] - dx - w if s_ < 0 else p[0] + dx)
                 by0 = p[1] + dy - h / 2
-                cand = (bx0 - 3, by0 - 2, bx0 + w + 3, by0 + h + 2)
+                cand = (bx0 - 3 * Z, by0 - 2 * Z, bx0 + w + 3 * Z, by0 + h + Z)
                 if not hits(cand):
                     box = cand
                     break
@@ -1193,20 +1192,15 @@ def fig_outline(pick=OUTLINE, path=None):
                 box = cand
             placed.append(box)
             dr.rectangle(box, fill=BG)
-            label(dr, (box[0] + 3, box[1] + 2), t, 14, col, mono=True)
-    ty = PY
+            label(dr, (box[0] + 3 * Z, box[1] + 2 * Z), t, FS, col, mono=True)
+    # the two lists, side by side under the picture
+    ty = PY + PH + 30 * Z
     for side, pts in enumerate(allpts):
         col = LCOL if side == 0 else RCOL
-        label(dr, (TX, ty), 'left edge' if side == 0 else 'right edge', 16, col, True)
-        ty += 26
+        tx = 8 * Z + side * (W // 2)
+        label(dr, (tx, ty), ('left edge, %d vertices' if side == 0 else 'right edge, %d vertices') % len(pts), 14 * Z, col, True)
         for k in range(0, len(pts), 3):
-            label(dr, (TX, ty), '  '.join('(%d, %d)' % (d, x) for d, x, _p in pts[k:k + 3]), 14, col, mono=True)
-            ty += 20
-        ty += 22
-    for t in ('Between two vertices the edge is', 'a straight line, so a handful of', 'pairs draw an edge down all 80', 'ground lines.', '',
-              'Each pair takes two bytes.', 'That is the whole picture: the', 'grey road behind is what the', 'game draws from it.'):
-        label(dr, (TX, ty), t, 15, QUIET)
-        ty += 22
+            label(dr, (tx, ty + 24 * Z + (k // 3) * 19 * Z), '  '.join('(%d, %d)' % (d, x) for d, x, _p in pts[k:k + 3]), FS, col, mono=True)
     im.save(path or OUT + 'f2-outline.png')
     print(os.path.basename(path or 'f2-outline.png'), im.size, 'picture', si * common.CELLS + cell, len(pic), 'bytes')
 
