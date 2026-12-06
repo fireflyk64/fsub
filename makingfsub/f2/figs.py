@@ -1098,7 +1098,201 @@ def fig_state():
     P.done(OUT + 'f2-state.png')
 
 
-FIGS = {'scan': fig_scan, 'ground': fig_ground, 'blinds': fig_blinds, 'whatif': fig_whatif, 'pipeline': fig_pipeline, 'bytes': fig_bytes, 'frametime': fig_frametime, 'clip': fig_clip, 'library': fig_library, 'spacetime': fig_spacetime, 'versus': fig_versus, 'camera': fig_camera, 'state': fig_state}
+# ----------------------------------------------------------------------------------------
+# For the "What is in the 8 MB ROM?" box: one stored outline as its (line, x) vertices
+OUTLINE = (944, 18)                             # Neo City, 15,104 units in, 15 degrees right of the road: a bend to the right
+
+
+def fig_outline(pick=OUTLINE, path=None):
+    si, cell = pick
+    L, R, recs, _el, _er, pic = ref_picture(0, si, cell)
+    chs, _items = chains(pic)
+    Sc = 4
+    PX, PY = 120, 84                            # where the screen's ground starts in the image
+    PW, PH = 160 * Sc, 80 * Sc
+    TX = PX + PW + 120
+    W, Hh = TX + 300, PY + PH + 76
+    im = Image.new('RGB', (W, Hh), BG)
+    nums = render_numbers(recs)
+    im.paste(up(dim(FALSE[nums], 0.55), Sc), (PX, PY))
+    dr = ImageDraw.Draw(im)
+    dr.rectangle((PX - 1, PY - 1, PX + PW, PY + PH), outline=FAINT)
+    nv = sum(len(r_) for runs in chs for r_ in runs)
+    label(dr, (0, 2), 'One stored outline: %d vertices, %d bytes' % (nv, len(pic)), 20, INK, True)
+    label(dr, (0, 32), 'Each vertex is a pair (line, x): a ground line, and where the road\'s edge crosses it', 15, QUIET)
+    for d in (8, 24, 48, 72):
+        y = PY + (d - common.D_TOP) * Sc + Sc // 2
+        label(dr, (PX - 6, y), str(d), 12, QUIET, anchor='rm')
+    label(dr, (PX - 6, PY - 20), 'line', 12, QUIET, anchor='ra')
+    for x in (0, 80, 160):
+        label(dr, (PX + x * Sc, PY + PH + 14), 'x = %d' % x, 12, QUIET, anchor='ma')
+    # draw both chains first, then place each label where it covers no line, dot or other label
+    allpts, segs = [], []
+    for side, runs in enumerate(chs):
+        col = LCOL if side == 0 else RCOL
+        pts = []
+        for run_ in runs:
+            seg = [(dm + common.D_TOP, x9 - common.X9_OFF) for dm, x9 in run_]
+            seg = [(d, x, (PX + x * Sc, PY + (d - common.D_TOP) * Sc + Sc // 2)) for d, x in seg]
+            if len(seg) > 1:
+                dr.line([p for _d, _x, p in seg], fill=col, width=3)
+                segs += [(p, q) for (_a, _b, p), (_c, _e, q) in zip(seg, seg[1:])]
+            pts += seg
+        allpts.append(pts)
+    for side, pts in enumerate(allpts):
+        for d, x, p in pts:
+            dr.ellipse((p[0] - 6, p[1] - 6, p[0] + 6, p[1] + 6), fill=LCOL if side == 0 else RCOL, outline=BG, width=2)
+    fnt = font(14, mono=True)
+    dots = [p for pts in allpts for _d, _x, p in pts]
+    placed = []
+
+    def hits(box):
+        x0, y0, x1, y1 = box
+        if x0 < 0 or x1 > TX - 10 or y0 < 0:
+            return True
+        if any(not (x1 < b0 or x0 > b2 or y1 < b1 or y0 > b3) for b0, b1, b2, b3 in placed):
+            return True
+        if any(x0 - 7 < q[0] < x1 + 7 and y0 - 7 < q[1] < y1 + 7 for q in dots):
+            return True
+        for (ax, ay), (bx, by) in segs:
+            for k in range(41):
+                sx, sy = ax + (bx - ax) * k / 40, ay + (by - ay) * k / 40
+                if x0 - 2 < sx < x1 + 2 and y0 - 2 < sy < y1 + 2:
+                    return True
+        return False
+
+    for side, pts in enumerate(allpts):
+        col = LCOL if side == 0 else RCOL
+        for d, x, p in pts:
+            t = '(%d, %d)' % (d, x)
+            w = dr.textlength(t, font=fnt)
+            h = 16
+            sgn = -1 if side == 0 else 1
+            cands = []
+            for dy in (0, -14, 14, -26, 26, -40, 40):
+                for dx in (12, 22, 36):
+                    cands.append((sgn, dx, dy))
+            for dy in (-24, 24, -36, 36):
+                cands.append((0, 0, dy))
+            for dy in (0, -14, 14, -26, 26):
+                cands.append((-sgn, 12, dy))
+            box = None
+            for s_, dx, dy in cands:
+                if s_ == 0:
+                    bx0 = p[0] - w / 2
+                elif s_ < 0:
+                    bx0 = p[0] - dx - w
+                else:
+                    bx0 = p[0] + dx
+                by0 = p[1] + dy - h / 2
+                cand = (bx0 - 3, by0 - 2, bx0 + w + 3, by0 + h + 2)
+                if not hits(cand):
+                    box = cand
+                    break
+            if box is None:
+                box = cand
+            placed.append(box)
+            dr.rectangle(box, fill=BG)
+            label(dr, (box[0] + 3, box[1] + 2), t, 14, col, mono=True)
+    ty = PY
+    for side, pts in enumerate(allpts):
+        col = LCOL if side == 0 else RCOL
+        label(dr, (TX, ty), 'left edge' if side == 0 else 'right edge', 16, col, True)
+        ty += 26
+        for k in range(0, len(pts), 3):
+            label(dr, (TX, ty), '  '.join('(%d, %d)' % (d, x) for d, x, _p in pts[k:k + 3]), 14, col, mono=True)
+            ty += 20
+        ty += 22
+    for t in ('Between two vertices the edge is', 'a straight line, so a handful of', 'pairs draw an edge down all 80', 'ground lines.', '',
+              'Each pair takes two bytes.', 'That is the whole picture: the', 'grey road behind is what the', 'game draws from it.'):
+        label(dr, (TX, ty), t, 15, QUIET)
+        ty += 22
+    im.save(path or OUT + 'f2-outline.png')
+    print(os.path.basename(path or 'f2-outline.png'), im.size, 'picture', si * common.CELLS + cell, len(pic), 'bytes')
+
+
+# ----------------------------------------------------------------------------------------
+# For the first F-Sub 2: how two vertices on the centre line make a four-sided piece of road
+def fig_quads():
+    """A made-up course (a straight, then a 90-degree left-hander of radius 300), walked the way
+    the first F-Sub 2 did, drawn from above and on the screen with the same projection."""
+    RAD, HW = 300.0, 84.0
+    ZC = 250.0
+    verts = [(0.0, 198.0, 0.0), (0.0, ZC, 0.0)]            # (u, z, heading): just ahead, the corner's start
+    for sarc in (64, 128, 192, 256):
+        ph = sarc / RAD
+        verts.append((-RAD + RAD * math.cos(ph), ZC + RAD * math.sin(ph), ph))
+    edges = [((u - HW * math.cos(h), z - HW * math.sin(h)), (u + HW * math.cos(h), z + HW * math.sin(h))) for u, z, h in verts]
+    QK = 2                                                  # the piece of road shaded: between vertex 2 and 3
+    P = Pen(1200, 560)
+    P.text((0, 4), 'The first F-Sub 2: a piece of road between two vertices', 22, INK, True)
+    # --- from above
+    P.text((0, 44), 'From above', 17, QUIET, True)
+    k = 0.75
+    cx, cy = 400, 540
+
+    def top(u, z):
+        return (cx + u * k, cy - z * k)
+    road_l = [(-HW, 120)] + [(-HW, ZC)] + [(-RAD + (RAD - HW) * math.cos(t / 40 * 1.2), ZC + (RAD - HW) * math.sin(t / 40 * 1.2)) for t in range(1, 41)]
+    road_r = [(HW, 120)] + [(HW, ZC)] + [(-RAD + (RAD + HW) * math.cos(t / 40 * 1.2), ZC + (RAD + HW) * math.sin(t / 40 * 1.2)) for t in range(1, 41)]
+    cen = [(0, 120), (0, ZC)] + [(-RAD + RAD * math.cos(t / 40 * 1.2), ZC + RAD * math.sin(t / 40 * 1.2)) for t in range(1, 41)]
+    quad = [edges[QK][0], edges[QK][1], edges[QK + 1][1], edges[QK + 1][0]]
+    P.dr.polygon([(top(*p)[0] * SS, top(*p)[1] * SS) for p in quad], fill=(70, 62, 40))
+    P.line([top(*p) for p in road_l], QUIET, 2)
+    P.line([top(*p) for p in road_r], QUIET, 2)
+    P.line([top(*p) for p in cen], FAINT, 1, dash=5)
+    for n, ((u, z, h), (le, re)) in enumerate(zip(verts, edges)):
+        P.line([top(*le), top(*re)], ORANGE if n in (QK, QK + 1) else CYAN, 2)
+        P.dot(top(*le), CYAN, 4)
+        P.dot(top(*re), CYAN, 4)
+        P.dot(top(u, z), INK, 5)
+        lp = top(u + 14 * math.cos(h) + 20 * math.sin(h), z + 14 * math.sin(h) - 20 * math.cos(h))
+        P.text(lp, str(n), 14, INK, True, anchor='lm')
+    P.dot(top(0, 0), ORANGE, 6)
+    P.text((top(0, 0)[0] + 10, top(0, 0)[1] - 12), 'camera', 15, ORANGE)
+    P.line([top(0, 0), top(-260, 520)], FAINT, 1)
+    P.line([top(0, 0), top(260, 520)], FAINT, 1)
+    # --- on the screen: ground lines 8..87
+    Sc = 3.2
+    X0, Y0 = 600, 110
+
+    def scr(u, z):
+        d = 16640.0 / z
+        return (X0 + (80 + 160 * u / z) * Sc, Y0 + (d - 8) * Sc)
+    P.text((X0, 44), 'On the screen', 17, QUIET, True)
+    P.dr.rectangle((X0 * SS, Y0 * SS, (X0 + 160 * Sc) * SS, (Y0 + 80 * Sc) * SS), outline=FAINT, width=SS)
+    P.dr.polygon([(scr(*p)[0] * SS, scr(*p)[1] * SS) for p in quad], fill=(70, 62, 40))
+    P.line([scr(*le) for le, _re in edges], CYAN, 2)
+    P.line([scr(*re) for _le, re in edges], CYAN, 2)
+    for n, (le, re) in enumerate(edges):
+        P.line([scr(*le), scr(*re)], ORANGE if n in (QK, QK + 1) else FAINT, 2 if n in (QK, QK + 1) else 1)
+        P.dot(scr(*le), CYAN, 4)
+        P.dot(scr(*re), CYAN, 4)
+        c = scr(*verts[n][:2])
+        P.dot(c, INK, 4)
+        P.text((c[0] - 4, c[1] + 4) if n else (c[0] - 6, c[1] - 4), str(n), 13, INK, True, anchor='ra' if n else 'rs')
+    # one ground line through the shaded piece: its span
+    a, b = scr(*quad[0]), scr(*quad[3])
+    ly = (a[1] + b[1]) / 2
+    xl = a[0] + (b[0] - a[0]) * (ly - a[1]) / (b[1] - a[1])
+    c_, d_ = scr(*quad[1]), scr(*quad[2])
+    xr = c_[0] + (d_[0] - c_[0]) * (ly - c_[1]) / (d_[1] - c_[1])
+    P.line([(X0, ly), (X0 + 160 * Sc, ly)], PINK, 1, dash=3)
+    P.line([(xl, ly), (xr, ly)], PINK, 3)
+    P.text((X0 + 160 * Sc + 8, ly - 9), 'one line', 14, PINK)
+    P.text((X0 + 160 * Sc + 8, ly + 9), 'its span', 14, PINK)
+    y = Y0 + 80 * Sc + 46
+    for t, col in (('Each vertex (white) is a point on the centre line. The game projected the', QUIET),
+                   ('road\'s two edges there (blue): the cross-bar is the road\'s width at that point.', QUIET),
+                   ('Two neighbouring vertices give four edge points, and the road between them', ORANGE),
+                   ('is the four-sided shape they enclose (shaded). Walking its two sides down', ORANGE),
+                   ('the screen gives every line it crosses a left and a right x (pink).', PINK)):
+        P.text((X0 - 40, y), t, 15, col)
+        y += 22
+    P.done(OUT + 'f2-quads.png')
+
+
+FIGS = {'scan': fig_scan, 'ground': fig_ground, 'blinds': fig_blinds, 'whatif': fig_whatif, 'pipeline': fig_pipeline, 'bytes': fig_bytes, 'frametime': fig_frametime, 'clip': fig_clip, 'library': fig_library, 'spacetime': fig_spacetime, 'versus': fig_versus, 'camera': fig_camera, 'state': fig_state, 'outline': fig_outline, 'quads': fig_quads}
 
 if __name__ == '__main__':
     names = sys.argv[1:] or list(FIGS)
