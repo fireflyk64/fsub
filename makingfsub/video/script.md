@@ -10,10 +10,11 @@
 # The race is one replay of one planned race (race.cjs): lap 1 in grey (COLOUR OFF), then the same frames in colour.
 # Directives (build.py):
 #   @race [paint=grey|fade|colour] [until=go|lap2|lap3|flag|flag+S] [call=...]  the race, carrying on from the last race beat
+#         [from=EVENT[+-S] [at={cue}]] [speed=K] [loop=S]   or from a moment (landing on a cue), slowed, looped
 #   @still FILE [VIEW@T ...]   a figure (img/ of the write-up, or figs/ made for the video); VIEW is x0,y0,x1,y1 in its
 #                              pixels or `all`; T a fraction of the beat, or a {cue} name
 #   @gif FILE [fit=beat|own]   an animated figure, its frames spread over the beat (fit=beat) or at its own speed
-#   @clip FILE                 a video of the write-up's
+#   @clip FILE [loop=1]        a video (the write-up's, or figs/ made for the video), looped if it is made to
 #   @card "TITLE" "SUBTITLE"   a title card;  @chapter "TITLE": the corner tag from here on
 
 ## The race
@@ -99,7 +100,7 @@
 + So it ran at thirty frames a second, the far road flickered, and the car had to stay within forty-nine degrees of the road. Left: that version. Right: today's. Same driver, same corner.
 
 ### rom
-@gif img/f2-sweep.gif fit=beat
+@clip figs/v-sweep.mp4 loop=1
 @chapter "Every road picture in ROM"
 + So I started over, with one idea: ROM is cheap. A road picture depends on three things: how far along the lap you are, how far across, and which way you're facing. {shear}Moving sideways turns out to be an exact shear of the picture, so that one drops out.
 + That leaves two. Every sixteen units along the lap, and every three point seven five degrees of heading, Python renders the road offline. Twenty-nine headings per spot.
@@ -120,8 +121,8 @@
 + What makes that exact is how the car is stored: in the picture's own terms. Distance along the lap, offset across, heading against the road. The stored camera and the car's camera differ only by that sideways shift.
 
 ### jump
-@race paint=colour from=jump-0.6 speed=0.5 loop=1.8
-+ For the jump, I had a bot drive SNES F-Zero to Mute City's jump plate, took a save state, and flew it again and again with different buttons held. Nose up floats, nose down dives, and a flat landing bounces. F-Sub flies the same curve, in Game Boy units.
+@race paint=colour from=jump-0.3 at={fly}
++ For the jump, I had a bot drive SNES F-Zero to Mute City's jump plate, took a save state, and flew it again and again with different buttons held. {fly}Nose up floats, nose down dives, and a flat landing bounces. F-Sub flies the same curve, in Game Boy units.
 
 ### budget
 @still img/f2-frametime.png all@0 560,40,1132,678@0.35

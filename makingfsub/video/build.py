@@ -167,6 +167,8 @@ def timeline(beats):
             kw = r[2]
             if "from" in kw:
                 cursor = race_at(kw["from"], ev)
+                if "at" in kw:                      # `from` lands on that cue: the jump as the voice reaches it
+                    cursor -= int(round(row["cues"].get(kw["at"].strip("{}"), 0.0) * FPS))
             row["race0"] = cursor
             if "until" in kw:
                 natural[b.id] = max(0.0, (race_at(kw["until"], ev) - cursor) / FPS)
@@ -373,7 +375,9 @@ class Gif:
 class Clip:
     def __init__(self, path, row, kw, chapter):
         t0 = float(kw.get("from", 0))
-        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(t0), "-t", "%.2f" % (row["dur"] + 0.5), "-i", str(path),
+        self.loop = "loop" in kw                # a clip made to loop (the sweep): all of it, again and again
+        span = [] if self.loop else ["-t", "%.2f" % (row["dur"] + 0.5)]
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(t0)] + span + ["-i", str(path),
                               "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout
         probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
                                 "stream=width,height,r_frame_rate", "-of", "json", str(path)],
@@ -388,7 +392,8 @@ class Clip:
                            else MAKING / "img/f2-versus-poster.png", [], row, chapter)
 
     def frame(self, i, t):
-        k = min(len(self.data) - 1, int((self.t0 + t) * self.fps))
+        k = int((self.t0 + t) * self.fps)
+        k = k % len(self.data) if self.loop else min(len(self.data) - 1, k)
         self.still.src = Image.fromarray(self.data[k])
         self.still.keys = [(0.0, fit_box((0, 0, self.w, self.h), AREA[2] - AREA[0], AREA[3] - AREA[1]))]
         return self.still.frame(i, t)

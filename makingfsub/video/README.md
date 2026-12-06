@@ -9,6 +9,7 @@ this uses), so the voice tools there cut a recording into beats the same way.
 ```sh
 cd makingfsub/video
 ./make.sh race-plan.json race-plan-dmg.json              # replays, figure dumps, music bed, figs/ (~1 minute)
+python3 sweep.py                                          # figs/v-sweep.mp4: f2-sweep.gif smooth at 60 fps, 2x
 python3 build.py --plan                                   # the timeline
 python3 build.py --guide                                  # the read-along: the words on screen at the pace
 python3 build.py                                          # the video -> ~/Videos/fsub/fsub-how-it-works.mp4
