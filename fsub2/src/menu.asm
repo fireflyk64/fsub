@@ -41,7 +41,11 @@ MenuTitle:
 MenuStart:
     db "PRESS START", 0
 MenuBuild:                                  ; which build this is: the next letter with every ROM
-    db "BUILD U", 0                         ; handed over (so a stale copy can be told)
+IF DEF(DEMO)
+    db "DEMO  V", 0                         ; handed over (so a stale copy can be told)
+ELSE
+    db "BUILD V", 0                         ; handed over (so a stale copy can be told)
+ENDC
 
 Menu:
     di

@@ -1159,6 +1159,7 @@ ENDC
     ldh a, [hRflag]
     or a
     call z, .player
+    call FinishSprites
     call PlaceObjects
     ld a, [wOamUsed]                        ; park what the last picture used and this does not
     ld b, a
@@ -1176,6 +1177,9 @@ ENDC
 .player
     ld a, 1
     ldh [hRflag], a
+    ld a, [wDepart]                         ; past the flag: off up the road (FinishSprites)
+    or a
+    ret nz
     ld a, [wBoom]
     or a
     jr nz, .wrecked
@@ -1196,6 +1200,19 @@ ENDC
     cpl
     add HORIZON_Y + CAR_LINE - 8 + 16 + 1
     ldh [hRw], a
+    ld a, [wState]                          ; on the grid, the engine running: the car shakes,
+    cp STATE_COUNT                          ; a pixel up and down (fsub's)
+    jr nz, .running
+    ldh a, [hFrame]
+IF !DEF(DMG)                                ; (two frames each)
+    rra
+ENDC
+    and 1
+    ld b, a
+    ldh a, [hRw]
+    sub b
+    ldh [hRw], a
+.running
     ld a, [wStage + 1]                      ; the wheel well over: the car leans into the turn,
     ld c, a                                 ; the half on that side a pixel lower (as fsub's)
     add HERO_LEAN - 1
@@ -1735,3 +1752,132 @@ DmaCode:                                    ; runs from HRAM: nothing else is re
     jr nz, .wait
     ret
 .end
+
+; Past the flag (FinishStep): the player's car up the road, wGone ahead of the camera, drawn as a
+; rival there would be (Project, its lean not worked out); then the place, dropping into the sky.
+; de = the next OAM entry, moved on.
+DEF TEXT_Y      EQU 30                      ; the place's top line
+DEF TEXT_DROP   EQU 16                      ; frames it falls for, two pixels a frame
+FinishSprites:
+    ld a, [wDepart]
+    dec a
+    jr nz, .text
+    ld a, [wGone + 1]
+    ld c, a
+    ld a, [wGone + 2]
+    ld b, a
+    ld a, [wA + 1]
+    ldh [hRa], a
+    xor a
+    ldh [hRpal], a
+    dec a
+    ldh [hRturn], a
+    ldh a, [hShown]
+    push af
+    ld a, $FF                               ; (no lean: that is a rival record's)
+    ldh [hShown], a
+    push de
+    call Project
+    pop de
+    pop hl                                  ; (h: hShown; the flags kept)
+    ld a, h
+    ldh [hShown], a
+    jr c, .text
+    ldh a, [hRd]
+    cp RIV_D16
+    jr nc, .d16
+    cp RIV_D12
+    jr nc, .d12
+    ld h, 8
+    cp RIV_D8
+    jr c, .one
+    ld h, 6
+    add 1
+.one
+    add HORIZON_Y + 16 - 13
+    ld [de], a
+    inc e
+    ld a, b
+    sub 44
+    ld [de], a
+    inc e
+    ld a, h
+    ld [de], a
+    inc e
+    xor a
+    ld [de], a
+    inc e
+    jr .text
+.d12
+    add HORIZON_Y + 16 - 10
+    ld hl, (4 << 8) | 4
+    ld c, OAMF_XFLIP
+    jr .two
+.d16
+    add HORIZON_Y + 16 - 8
+    ld hl, (0 << 8) | 2
+    ld c, 0
+.two                                        ; a = y, h / l the halves' tiles, c the right's flags
+    ld [de], a
+    inc e
+    push af
+    ld a, b
+    sub 48
+    ld [de], a
+    inc e
+    ld a, h
+    ld [de], a
+    inc e
+    xor a
+    ld [de], a
+    inc e
+    pop af
+    ld [de], a
+    inc e
+    ld a, b
+    sub 40
+    ld [de], a
+    inc e
+    ld a, l
+    ld [de], a
+    inc e
+    ld a, c
+    ld [de], a
+    inc e
+.text
+    ld a, [wTextT]
+    or a
+    ret z
+    ld b, 0
+    cp TEXT_DROP
+    jr nc, .landed
+    cpl
+    add TEXT_DROP + 1
+    add a
+    ld b, a                                 ; px still to fall
+.landed
+    ld a, TEXT_Y + 16
+    sub b
+    ld c, a
+    ld hl, (BOOM_TILE << 8) | (80 - 24 + 8)
+    ld b, 6
+.glyph                                      ; three glyphs, two 8 x 16 sprites each
+    ld a, c
+    ld [de], a
+    inc e
+    ld a, l
+    ld [de], a
+    inc e
+    add 8
+    ld l, a
+    ld a, h
+    ld [de], a
+    inc e
+    add 2
+    ld h, a
+    xor a
+    ld [de], a
+    inc e
+    dec b
+    jr nz, .glyph
+    ret

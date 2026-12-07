@@ -6,6 +6,8 @@
 //   node race.cjs play  IN.json DIR [COLOUR]     replay the planned keys: DIR/video.mkv (160x144, lossless, every
 //                                                frame), DIR/audio.wav, DIR/states.json; COLOUR 0-4 = OFF, MORNING,
 //                                                AFTERNOON, SUNSET, EVENING (it only paints: the race is the same)
+//   node race.cjs keys  IN.json OUT.bin          the keys the game read at each of its steps (fsub2's demo cartridge:
+//                                                make demo): (keys, steps) pairs, a 0 count at the end
 // env: TRACK CAR LEVEL (the menu's lines; default NEO CITY, ARROW, NORMAL), ROM (default ../../fsub2/build/fsub2.gb),
 //      BINJGB (binjgb's wasm build, default ../../../binjgb/out/Wasm)
 //
@@ -258,8 +260,41 @@ async function dump(inp, dir, at, colour) {
   console.log('dumped frame', at, '->', dir);
 }
 
+// The keys as the game used them: watched a line at a time, hKeys at each step of the game (hDriven counts them),
+// so the demo is exact whether a picture takes one frame or more (the original Game Boy steps two or three a picture).
+async function keysOf(inp, out) {
+  const run = JSON.parse(fs.readFileSync(inp));
+  for (const [k, v] of Object.entries(run.env)) if (v !== '') process.env[k] = v;
+  process.env.COLOUR = '0';
+  const g = await boot(process.env.ROM || path.join(FSUB2, 'build/fsub2.gb'));
+  const { m, e } = g;
+  let driven = g.rb(g.sym.hDriven);               // (Start clears it: steps already taken, on the grid, with no keys)
+  const steps = new Array(driven).fill(0);
+  for (const [k, n] of run.keys) {
+    for (let i = 0; i < n; i++) {
+      g.keys(k);
+      for (;;) {
+        const ev = m._emulator_run_until_f64(e, m._emulator_get_ticks_f64(e) + 456);
+        if (ev & 16) throw new Error('invalid opcode');
+        const now = g.rb(g.sym.hDriven);
+        for (; driven !== now; driven = (driven + 1) & 255) steps.push(g.rb(g.sym.hKeys));
+        if (ev & 1) break;
+      }
+    }
+  }
+  const pairs = [];
+  for (const v of steps) {
+    const last = pairs[pairs.length - 1];
+    if (last && last[0] === v && last[1] < 255) last[1]++;
+    else pairs.push([v, 1]);
+  }
+  fs.writeFileSync(out, Buffer.from([...pairs.flat(), 0, 0]));
+  console.log(`${steps.length} steps, ${pairs.length} runs -> ${out} (${pairs.length * 2 + 2} bytes)`);
+}
+
 (async () => {
   const [cmd, a, b, c, d] = process.argv.slice(2);
+  if (cmd === 'keys') return keysOf(a, b);
   if (cmd === 'plan') await plan(a, +(b || 9000));
   else if (cmd === 'play') await play(a, b, +(c || 0));
   else if (cmd === 'dump') await dump(a, b, +c, +(d || 0));

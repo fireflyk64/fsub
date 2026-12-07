@@ -545,6 +545,10 @@ Boot:
     jr nz, .kept
     ld a, 2                                 ; rivals: EASY
     ld [wLevel], a
+IF DEF(DEMO)
+    xor a                                   ; (the pad is the menu's until Start)
+    ldh [hDemoOn], a
+ENDC
 IF !DEF(DMG)
     ld a, 1                                 ; colour: MORNING
     ld [wColour], a
@@ -594,6 +598,23 @@ ENDC
     jr nz, .clearHram
     ld a, $FF                               ; (a button still down from before is not a new press)
     ldh [hKeys], a
+IF DEF(DEMO)
+    ; the demo: the race its keys were planned for (the menu's COLOUR and ENGINE still count)
+    ld a, DEMO_TRACK
+    ld [wTrack], a
+    ld a, DEMO_CAR
+    ld [wCar], a
+    ld a, DEMO_LEVEL
+    ld [wLevel], a
+    xor a
+    ld [wMode], a
+    ld a, LOW(DemoTab)
+    ld [wDemoPtr], a
+    ld a, HIGH(DemoTab)
+    ld [wDemoPtr + 1], a
+    ld a, 1
+    ldh [hDemoOn], a
+ENDC
 
 
     ; --- video memory
@@ -926,7 +947,8 @@ ELSE
     jr z, .wait
 ENDC
 
-    ldh a, [hFrame]                         ; (first: the screen is between pictures) the
+    call ResultTiles                        ; (first: the screen is between pictures) past the
+    ldh a, [hFrame]                         ; flag, a tile of the place; the
     rra                                     ; status bar and the course map, a frame each
     jr c, .mapFrame
     PHASE 1
@@ -990,6 +1012,9 @@ ENDC
 .engineSet
     call LinkIdle
 .step
+IF DEF(DEMO)
+    call DemoStep
+ENDC
     PHASE 3
     call Drive
     ld hl, hDriven                          ; (frames driven: the link's packets carry it)
@@ -1129,6 +1154,18 @@ Copy:
     ret
 
 ReadKeys:
+IF DEF(DEMO)
+    ldh a, [hDemoOn]                        ; the demo driving: the pad does nothing (DemoStep
+    or a                                    ; sets the keys at each step; never Select or
+    jr z, .pad                              ; Start, which were all down as the race began)
+    ldh a, [hKeys]
+    and ~(PADF_SELECT | PADF_START)
+    ldh [hKeys], a
+    xor a
+    ldh [hNewKeys], a
+    ret
+.pad
+ENDC
     ld a, P1F_GET_BTN
     call .nibble
     ld b, a
@@ -2984,6 +3021,55 @@ SECTION "road {d:T} {d:N}", ROMX[$4000], BANK[ROADBASE{d:T} + N]
 ENDR
 ENDR
 
+IF DEF(DEMO)
+; The demo (make demo): before each step of the game, the keys a planned race had there
+; (makingfsub/video/race.cjs keys), from (keys, steps) pairs; a 0 count ends them, and the pad
+; is back.  (BANK_TAB's, as the step is.)
+SECTION "demo", ROMX, BANK[BANK_TAB]
+DemoStep:
+    ldh a, [hDemoOn]
+    or a
+    ret z
+    ld a, [wDemoLeft]
+    or a
+    jr nz, .same
+    ld hl, wDemoPtr
+    ld a, [hl+]
+    ld h, [hl]
+    ld l, a
+    ld a, [hl+]
+    ld b, a
+    ld a, [hl+]
+    or a
+    jr z, .over
+    ld [wDemoLeft], a
+    ld a, b
+    ld [wDemoKeys], a
+    ld a, l
+    ld [wDemoPtr], a
+    ld a, h
+    ld [wDemoPtr + 1], a
+.same
+    ld hl, wDemoLeft
+    dec [hl]
+    ld a, [wDemoKeys]
+    ld b, a
+    ldh a, [hKeys]
+    xor b
+    and b
+    ldh [hNewKeys], a
+    ld a, b
+    ldh [hKeys], a
+    ret
+.over
+    xor a
+    ldh [hDemoOn], a
+    ldh [hNewKeys], a
+    ret
+DemoTab:   INCBIN "{DEMO_KEYS}"
+ENDC
+
+
 SECTION "track table", ROM0
 TrackTab:                                   ; first bank of its road pictures, its song's bank
     dw ROADBASE0
@@ -3090,6 +3176,18 @@ wLaps:     ds 1
 wBoosts:   ds 1                             ; boosts in hand
 wBarrierHit: ds 1                           ; the chunk + 1 of the barrier last hit
 
+SECTION "finish", WRAM0
+wDepart:   ds 1                             ; past the flag: 1 the car is off up the road, 2 gone
+wGone:     ds 3                             ; ... how far ahead of the camera: fraction, units
+wGoneV:    ds 2                             ; ... and how fast (units a frame, 8.8)
+wResTile:  ds 1                             ; the place's tiles copied to video memory so far
+wTextT:    ds 1                             ; frames the place has been up (to 255)
+IF DEF(DEMO)
+wDemoPtr:  ds 2                             ; its next (keys, frames) pair
+wDemoLeft: ds 1                             ; frames left of the pair being driven
+wDemoKeys: ds 1
+ENDC
+
 SECTION "objects", WRAM0, ALIGN[8]
 wObjs:     ds O_SIZE * OBJ_SLOTS
 
@@ -3128,6 +3226,9 @@ wStack:    ds 128
 wStackTop:
 
 SECTION "hram", HRAM
+IF DEF(DEMO)
+hDemoOn:   ds 1                             ; the demo's keys are driving (not in work RAM: the
+ENDC                                        ; menu draws there)
 hLinePtr:  ds 2                             ; the interrupt's place in the front buffer
 hFrontHi:  ds 1                             ; page of the buffer on screen
 hBackHi:   ds 1                             ; page of the one being drawn

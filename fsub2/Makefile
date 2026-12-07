@@ -3,6 +3,8 @@
 #                           source (src/main.asm's -D DMG); copies named for what they run
 #                           on in build/rom: fsub2.gbc, fsub2.gb
 #        make gbc, make dmg -> one of them
+#        make demo       -> the demo cartridges, build/rom/fsub2-demo.gbc and fsub2-demo.gb: they
+#                           drive a planned race themselves (demo/README.md)
 #        make road       -> regenerate the road pictures (slow: minutes)
 RGBASM  ?= rgbasm
 RGBLINK ?= rgblink
@@ -93,6 +95,30 @@ build/dmg/fsub2.gb: $(DMG_OBJS)
 	$(RGBLINK) -o $@ -n build/dmg/fsub2.sym -m build/dmg/fsub2.map $(DMG_OBJS)
 	$(RGBFIX) -v -m MBC5 -p 0xFF -t FSUB2 $@
 
+# the demo cartridges: the race a planner drove (demo/*-keys.bin, from makingfsub/video/race.cjs
+# keys), played by the cartridge itself; its track, car and rivals are fixed, COLOUR and ENGINE
+# are the menu's
+DEMO_SET = -D DEMO -D DEMO_TRACK=0 -D DEMO_CAR=0 -D DEMO_LEVEL=2
+demo: build/rom/fsub2-demo.gbc build/rom/fsub2-demo.gb
+build/rom/fsub2-demo.gbc: build/demo/fsub2.gb
+	@mkdir -p build/rom
+	cp $< $@
+build/rom/fsub2-demo.gb: build/dmg-demo/fsub2.gb
+	@mkdir -p build/rom
+	cp $< $@
+build/demo/main.o: $(SRC) build/data.inc $(ROADS) demo/gbc-keys.bin
+	@mkdir -p build/demo
+	$(RGBASM) $(ASFLAGS) $(DEMO_SET) -D DEMO_KEYS=demo/gbc-keys.bin -I . -I include -o $@ src/main.asm
+build/dmg-demo/main.o: $(SRC) build/dmg/data.inc $(ROADS) build/dmg/options demo/dmg-keys.bin
+	@mkdir -p build/dmg-demo
+	$(RGBASM) $(ASFLAGS) $(DEMO_SET) -D DEMO_KEYS=demo/dmg-keys.bin -D DMG -D GEN=build/dmg -I . -I include -o $@ src/main.asm
+build/demo/fsub2.gb: build/demo/main.o build/hUGEDriver.o $(SONGS:%=build/%.o)
+	$(RGBLINK) -o $@ -n build/demo/fsub2.sym -m build/demo/fsub2.map $^
+	$(RGBFIX) -v -C -m MBC5 -p 0xFF -t FSUB2DEMO $@
+build/dmg-demo/fsub2.gb: build/dmg-demo/main.o build/hUGEDriver.o $(SONGS:%=build/%.o)
+	$(RGBLINK) -o $@ -n build/dmg-demo/fsub2.sym -m build/dmg-demo/fsub2.map $^
+	$(RGBFIX) -v -m MBC5 -p 0xFF -t FSUB2DEMO $@
+
 road: $(ROADS)
 
-.PHONY: all gbc dmg road FORCE
+.PHONY: all gbc dmg demo road FORCE

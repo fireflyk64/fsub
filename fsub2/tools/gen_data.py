@@ -171,6 +171,40 @@ def ground_pixels():
     return px
 
 
+def result_glyphs():
+    """The place past the flag (FinishSprites): 1ST .. 8TH, each three 16 x 16 glyphs (the menu's
+    letters and the status bar's digits at twice the size), white with a black edge; a glyph is
+    two 8 x 16 sprites, its left column's two tiles then its right's (colour 1 white, 3 black in
+    the player's palette on both machines)."""
+    letters = " ABCDEFGHIKLMNOPRSTUVWXY>-"
+    menu = colour_numbers(os.path.join(DESIGN, "art", "menu_font.png"))[::4, ::4] > 0
+    hud = colour_numbers(os.path.join(DESIGN, "art", "hud_tiles.png"))[::4, ::4] > 0
+
+    def ink(ch):
+        if ch.isdigit():
+            i = HUD_ORDER.index(ch)
+            return hud[(i // 16) * 8:(i // 16) * 8 + 8, (i % 16) * 8:(i % 16) * 8 + 8]
+        i = letters.index(ch)
+        return menu[(i // 13) * 8:(i // 13) * 8 + 8, (i % 13) * 8:(i % 13) * 8 + 8]
+
+    out = bytearray()
+    for word in ("1ST", "2ND", "3RD", "4TH", "5TH", "6TH", "7TH", "8TH"):
+        for ch in word:
+            g = np.kron(ink(ch), np.ones((2, 2), int)).astype(bool)
+            ys, xs = np.nonzero(g)                    # centred, for a pixel of edge all round
+            g = np.roll(g, ((16 - ys.max() - 1 - ys.min()) // 2, (16 - xs.max() - 1 - xs.min()) // 2), (0, 1))
+            pad = np.pad(g, 1)
+            edge = np.zeros_like(g)
+            for dy in (0, 1, 2):
+                for dx in (0, 1, 2):
+                    edge |= pad[dy:dy + 16, dx:dx + 16]
+            px = np.where(g, 1, np.where(edge, 3, 0))
+            for tx in range(2):
+                out += tile_bytes(px, tx, 0) + tile_bytes(px, tx, 1)
+    assert len(out) == 8 * 3 * 64
+    return bytes(out)
+
+
 def sprite_tiles(name, cols=2):
     c = colour_numbers(os.path.join(DESIGN, "art", name))[::8, ::8]
     out = bytearray()
@@ -950,6 +984,7 @@ def build():
     put("turnf.bin", phys["turn_factor"])
     font = np.array([0, 1, 3, 2])[colour_numbers(os.path.join(DESIGN, "art", "menu_font.png"))[::4, ::4]]
     put("menu_font.bin", b"".join(tile_bytes(font, i % 13, i // 13) for i in range(26)))
+    put("result.bin", result_glyphs())
     put("cars.bin", b"".join(sprite_tiles(f"car_{n}.png") for n in ("arrow", "hornet", "bison", "comet")))
     put("brake.bin", phys["brake_per_frame_256ths"])
 

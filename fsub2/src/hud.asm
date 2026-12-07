@@ -336,8 +336,135 @@ UpdateMap:
     ld [hl], a
     ret
 
+; Past the flag (fsub's finish): the car speeds off up the road, quicker and quicker, as the
+; camera it leaves behind rolls to a stop and the field cruises past (FinishSprites draws it as
+; a rival is drawn); once the camera has stopped, the place drops into the sky, big.
+DEF GONE_MIN   EQU $0600                    ; the car's pace off the line at least (units a frame)
+DEF GONE_TOP   EQU $0C00                    ; ... and at most
+DEF GONE_ACCEL EQU $0010                    ; ... a frame
+DEF GONE_FAR   EQU 6                        ; chunks ahead: out of sight
+DEF RESULT_TILES EQU 12                     ; the place: three glyphs of four tiles
+FinishStep:
+    ld a, [wDepart]
+    or a
+    ret z
+    ld a, [wResTile]                        ; the place, its tiles all there and the camera
+    cp RESULT_TILES                         ; stopped: the drop's clock
+    jr c, .noText
+    ld hl, wSpeed
+    ld a, [hl+]
+    or [hl]
+    jr nz, .noText
+    ld hl, wTextT
+    inc [hl]
+    jr nz, .noText
+    dec [hl]
+.noText
+    ld a, [wDepart]
+    dec a
+    ret nz
+    ld hl, wGoneV
+    ld a, [hl+]
+    ld h, [hl]
+    ld l, a
+    ld a, h
+    cp HIGH(GONE_TOP)
+    jr nc, .top
+    ld de, GONE_ACCEL
+    add hl, de
+    ld a, l
+    ld [wGoneV], a
+    ld a, h
+    ld [wGoneV + 1], a
+.top
+    ld a, [wDs]                             ; on from the camera: its pace less the camera's
+    ld e, a
+    ld a, [wDs + 1]
+    ld d, a
+    ld a, l
+    sub e
+    ld l, a
+    ld a, h
+    sbc d
+    ld h, a
+    jr nc, .away
+    ld hl, 0
+.away
+    ld a, [wGone]
+    add l
+    ld [wGone], a
+    ld a, [wGone + 1]
+    adc h
+    ld [wGone + 1], a
+    ld a, [wGone + 2]
+    adc 0
+    ld [wGone + 2], a
+    cp GONE_FAR
+    ret c
+    ld a, 2
+    ld [wDepart], a
+    ret
+
+; At the top of a frame, while the screen is between pictures: past the flag, one tile of the
+; place a frame into the wreck's sprite tiles (a wreck is never past the flag).
+ResultTiles:
+    ld a, [wDepart]
+    or a
+    ret z
+    ld a, [wResTile]
+    cp RESULT_TILES
+    ret nc
+    ld c, a
+    inc a
+    ld [wResTile], a
+    ld a, [wPlace]                          ; its glyphs: ResultGlyphs + (place - 1) x 192
+    dec a
+    ld l, a
+    ld h, 0
+    add hl, hl
+    ld d, h
+    ld e, l
+    add hl, hl
+    add hl, de
+    REPT 5
+        add hl, hl
+    ENDR
+    ld a, c
+    swap a
+    ld e, a
+    ld d, 0
+    add hl, de
+    ld de, ResultGlyphs
+    add hl, de
+    ld a, c
+    swap a
+    add LOW($8000 + BOOM_TILE * 16)
+    ld e, a
+    ld d, HIGH($8000 + BOOM_TILE * 16)
+IF !DEF(DMG)
+    ldh a, [rVBK]                           ; (sprites' tiles are bank 0's)
+    push af
+    xor a
+    ldh [rVBK], a
+ENDC
+    ld b, 16
+.copy
+    ld a, [hl+]
+    ld [de], a
+    inc e
+    dec b
+    jr nz, .copy
+IF !DEF(DMG)
+    pop af
+    ldh [rVBK], a
+ENDC
+    ret
+ResultGlyphs:
+    INCBIN "{GEN}/result.bin"
+
 ; Once a frame, after the driving.
 RaceRules:
+    call FinishStep
     ld a, [wState]
     cp STATE_COUNT
     jr nz, .started
@@ -496,6 +623,16 @@ RaceRules:
 .finished
     ld a, STATE_DONE
     ld [wState], a
+    ld a, 1                                 ; the car speeds off up the road (FinishStep)
+    ld [wDepart], a
+    ld a, [wSpeed]
+    ld [wGoneV], a
+    ld a, [wSpeed + 1]
+    cp HIGH(GONE_MIN)
+    jr nc, .fast
+    ld a, HIGH(GONE_MIN)
+.fast
+    ld [wGoneV + 1], a
     ld a, SFX_BOOST
     jp Sfx
 RankNeeded:

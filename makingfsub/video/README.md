@@ -28,6 +28,9 @@ ROM=../../fsub2/build/dmg/fsub2.gb LEVEL=2 node race.cjs plan new-dmg.json 1500
 
 Against NORMAL rivals the planner finished 2nd-3rd with the ARROW and nearly wrecked the COMET; EASY it wins.
 
+`race-plan-dmg-full.json` is a whole race planned on the original Game Boy (1st). `node race.cjs keys PLAN OUT.bin`
+records what the game read at each of its steps: fsub2's demo cartridges (`fsub2/demo`) drive those.
+
 `race.cjs plan` drives fsub (the Color ROM) with a planner rather than a script: every 8 frames it saves the
 emulator's state, tries a handful of choices for the next second and a half (a line across the road, steering
 hard, lifting off, braking, firing a boost), and keeps the one that ends furthest along the lap, fastest, with the
