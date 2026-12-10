@@ -675,7 +675,9 @@ LinkApply:
     add $40
     ld d, a
     dec b
-    jr .down
+    jr .up                                  ; (.up, for the sign: from more than half a lap
+                                            ; behind, d comes up through 0 and "jr .down"
+                                            ; went round for ever: the Game Boy hung)
 .set
     ld l, c
     xor a

@@ -242,5 +242,16 @@ check("heads-up: each screen shows just the other player", carsShown(A) === 1 &&
 check("heads-up: A 1st and B 2nd on both screens", [...places].every((p) => p === "12"), [...places]);
 check("heads-up: still linked after 15 s", linked().join() === "1,2", linked());
 
+// More than half a lap apart (40 of the lap's 64 chunks): the one ahead once hung, bringing
+// the other's distance round into the lap for ever (LinkApply's .put).
+A.key("B", 1); B.key("B", 1);
+const chunk = (gb) => gb.rd(sym.wS + 2) & 63;
+for (let i = 0; i < 3000 && chunk(B) >= 24 && chunk(B) < 40; i++) run(1);
+A.wr(sym.wS + 2, chunk(B) < 24 ? chunk(B) + 40 : chunk(B) - 40);
+let ticksA = 0, ticksB = 0, wasFA = H(A, "hFrame"), wasFB = H(B, "hFrame");
+run(240, () => { if (H(A, "hFrame") !== wasFA) { ticksA++; wasFA = H(A, "hFrame"); } if (H(B, "hFrame") !== wasFB) { ticksB++; wasFB = H(B, "hFrame"); } });
+A.key("B", 0); B.key("B", 0);
+check("more than half a lap apart: both Game Boys keep running, linked", ticksA > 100 && ticksB > 100 && linked().join() === "1,2", { ticksA, ticksB, linked: linked() });
+
 console.log(failures ? `${failures} FAILED` : "all ok");
 process.exit(failures ? 1 : 0);
