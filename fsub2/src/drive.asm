@@ -27,6 +27,9 @@ DEF CHARGE_MAX       EQU 30
 DEF GRIP_LOOSE       EQU 160
 DEF GRIP_AIR         EQU 8
 DEF GRIP_DIRT        EQU 32
+DEF GRIP_ICE         EQU 56                     ; on ice (BLUE DEEP; src/main.asm IceStep): the car goes
+DEF GRIP_ICE_SLOW    EQU 120                    ; on the way it was going and comes round slowly; less
+DEF ICE_SLOW_BELOW   EQU 6                      ; so under this speed: brake for an icy bend
 DEF GRIP_SLOW        EQU 640
 DEF GRIP_TOLERANCE   EQU 30
 DEF GRIP_SLOW_BELOW  EQU 1279
@@ -669,6 +672,19 @@ Grip:
     ld bc, GRIP_AIR
     jr .grip
 .onGround
+    ld a, [wIce]
+    or a
+    jr z, .noIce
+    ld a, [wWall]                           ; (on the rail the ice is nothing: the rail has the car)
+    or a
+    jr nz, .noIce
+    ld bc, GRIP_ICE
+    ld a, [wSpeed + 1]
+    cp ICE_SLOW_BELOW
+    jr nc, .grip
+    ld bc, GRIP_ICE_SLOW
+    jr .grip
+.noIce
     ld a, h
     sub d
     bit 7, a

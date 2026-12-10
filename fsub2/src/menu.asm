@@ -21,11 +21,11 @@ MenuFont:
 MenuLabels:
     db "TRACK   ", "CAR     ", "RIVALS  ", "MODE    ", "ENGINE  ", "COLOUR  "
 MenuCounts:
-    db 4, 4, LEVELS, 4, 2, 5
+    db TRACKS, 4, LEVELS, 4, 2, 5
 MenuValues:
     dw .tracks, .cars, .levels, .modes, .engine, .colour
 .tracks
-    db "NEO CITY ", "BLUE DEEP", "GOLD WIND", "OLD PORT "
+    db "NEO CITY ", "BLUE DEEP", "GOLD WIND", "OLD PORT ", "RING ROAD"
 .cars
     db "ARROW    ", "HORNET   ", "BISON    ", "COMET    "
 .levels

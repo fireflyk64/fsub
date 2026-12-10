@@ -134,10 +134,23 @@ def finalize(left, right):
     return out
 
 
-def gap_chunk(track):
-    """The chunk the gap's pad is in, or None."""
+def gap_chunks(track):
+    """The chunks the track's gap pads are in (two at most, eight chunks apart or more: one
+    is in sight at a time)."""
     t = thing_table(track)
-    return next((i for i, v in enumerate(t) if v & 7 == 6), None)
+    out = [i for i, v in enumerate(t) if v & 7 == 6]
+    assert len(out) <= 2 and all(min((a - b) % 64, (b - a) % 64) >= 8 for a in out for b in out if a != b)
+    return out
+
+
+def gap_pick(chunks, s):
+    """The gap the game goes by this frame (wGapChunk) for the car's wS: the second if the car
+    is within a few chunks of it, else the first.  The assembly's UpdateObjects."""
+    if not chunks:
+        return None
+    if len(chunks) > 1 and (chunks[1] - ((s >> 16) & 63) + 2) & 63 < 8:
+        return chunks[1]
+    return chunks[0]
 
 
 def gap_lines(s, theta, chunk):
@@ -384,7 +397,8 @@ def flag_tables(tables):
 
 
 TRK_SIZE = 9984 + 1280 + 64 + 64 + 256 + 64
-SCENERY_SETS = {0: ("city", "underpass", "water"), 1: ("fields", "underpass", "city")}
+SCENERY_SETS = {0: ("city", "underpass", "water"), 1: ("fields", "underpass", "city"),
+                2: ("city", "underpass", "lava")}
 
 
 def scenery_colours(pal, kind, tint, look=None):
@@ -401,6 +415,9 @@ def scenery_colours(pal, kind, tint, look=None):
             ch = [x * 0.35 for x in (city_rgb(v, look, tint) if tint else (v, v, v))]
         elif kind == "water":
             ch = (v * 0.2, v * 0.5 + 3, v * 0.8 + 8) if tint else (4 + v * 0.3,) * 3
+        elif kind == "lava":                          # (RING ROAD) the shades the other way up:
+            g = 31 - v                                # what was dark glows, what was lit is crust
+            ch = (min(31, 6 + g * 1.1), g * g / 44.0, max(0, g - 26) * 2) if tint else (3 + g * 0.85,) * 3
         else:                                         # fields
             ch = (v * 0.7 + 9, v * 0.6 + 7, v * 0.2 + 1) if tint else (12 + v * 0.6,) * 3
         if tint and look and kind in ("water", "fields"):
@@ -408,7 +425,7 @@ def scenery_colours(pal, kind, tint, look=None):
         out += rgb(*[min(31, int(round(x))) for x in ch])
     return out
 TINTS = {"future": (0.72, 0.85, 1.0), "ocean": (0.5, 0.9, 1.0), "plains": (1.0, 0.86, 0.45),
-         "oldtown": (1.0, 0.72, 0.55)}
+         "oldtown": (1.0, 0.72, 0.55), "rings": (0.85, 0.75, 1.0)}
 
 # COLOUR (the menu): OFF, or a time of day: MORNING, AFTERNOON, SUNSET, EVENING.  Starting
 # a race again moves it on (the sun goes down as you play); the menu sets it back.  Each
@@ -462,6 +479,24 @@ SCHEMES = [
     ({"city": ((31, 29, 26), (24, 18, 14), (12, 8, 8), (4, 2, 3))},
      {"city": ((31, 28, 22), (30, 18, 10), (16, 8, 6), (5, 2, 2))},
      AMBER, VIOLET),
+    # RING ROAD: a moon's crust (sulphur, ash, rust, frost by the hour) under a ringed giant;
+    # the sky's "buildings" shade is the giant, its "lights" the rings and the stars
+    ({"city": ((30, 29, 18), (20, 21, 14), (9, 11, 10), (2, 3, 4)),
+      "sky": (((3, 9, 13), (0, 1, 3), (27, 17, 9), (31, 30, 22)),
+              ((14, 20, 18), (0, 1, 3), (27, 17, 9), (31, 31, 31)),
+              ((20, 22, 16), (12, 13, 10), (6, 7, 7), (1, 2, 3)))},
+     {"city": ((29, 27, 30), (18, 15, 22), (9, 7, 13), (2, 1, 5)),
+      "sky": (((9, 5, 17), (1, 0, 4), (30, 19, 11), (31, 29, 24)),
+              ((26, 14, 20), (1, 0, 4), (30, 19, 11), (31, 31, 31)),
+              ((22, 18, 24), (13, 10, 17), (7, 5, 10), (2, 1, 4)))},
+     {"city": ((31, 24, 14), (25, 12, 8), (12, 5, 7), (3, 1, 3)),
+      "sky": (((15, 3, 7), (2, 0, 2), (31, 14, 5), (31, 28, 14)),
+              ((31, 17, 4), (2, 0, 2), (31, 14, 5), (31, 31, 31)),
+              ((28, 14, 8), (17, 6, 6), (8, 2, 5), (2, 0, 2)))},
+     {"city": ((22, 28, 31), (10, 16, 26), (4, 7, 16), (0, 1, 6)),
+      "sky": (((1, 1, 6), (0, 0, 2), (11, 16, 28), (31, 31, 26)),
+              ((6, 10, 22), (0, 0, 2), (11, 16, 28), (31, 31, 31)),
+              ((16, 20, 28), (8, 11, 20), (3, 5, 12), (0, 1, 4)))}),
 ]
 
 
@@ -594,6 +629,15 @@ def thing_table(track):
     # barrier of the design is left out, but OLD PORT keeps all of its ("since it's old and all").
     bends = chunk_levels(track)
     things = {int(k): v for k, v in track["things"].items()}
+    if track["name"] == "RING ROAD":                  # (laid out for this game: as it is)
+        out = [0] * 64
+        out[1] = out[2] = 2
+        for chunk, code in things.items():
+            out[chunk] = kinds[code]
+            if code in (14, 15):                      # a pad's flight, a gap: on a straight (the
+                lead = 3 if code == 15 else 1         # gap's from three chunks before: GapLines)
+                assert all(bends[(chunk + i) % 64] == 0 for i in range(-lead, 3)), chunk
+        return out
     barriers = sorted(k for k, v in things.items() if 2 <= v <= 5)
     for k in ([] if track["name"] == "OLD PORT" else barriers[1::2]):
         del things[k]
@@ -963,10 +1007,10 @@ def build():
     # --- a blob per track, the same layout in each (TRK_* in data.inc)
     scenery = bytearray()
     for t, track in enumerate(load_tracks()):
-        if gap_chunk(track) is not None:              # (the course map leaves the gap out)
+        if gap_chunks(track):                         # (the course map leaves the gaps out)
             from minimap import gen_minimap
-            assert gen_minimap.GAPS[t] == (gap_chunk(track) * 256 + GAP_FROM,
-                                           gap_chunk(track) * 256 + GAP_FROM + GAP_LEN)
+            assert gen_minimap.GAPS[t] == [(c * 256 + GAP_FROM, c * 256 + GAP_FROM + GAP_LEN)
+                                           for c in gap_chunks(track)]
         blob = bytes((3 * v) & 255 for v in chunk_levels(track))
         blob += bytes(track["pace_per_chunk"]) + bytes(thing_table(track))
         blob += bytes(v & 255 for v in track["wind_per_chunk"])
@@ -980,7 +1024,9 @@ def build():
         for i in range(0, 256, 8):
             pd[i + 4:i + 8] = scenery_colours(pd[i + 4:i + 8], "city", tint, None)
         blob += bytes(pd)                             # (not read now: the scenery pages are)
-        blob += bytes(track["scenery_per_chunk"])
+        # (+ 128: the road is ice in this chunk, src/main.asm IceStep)
+        blob += bytes(v | (128 if i else 0) for v, i in zip(track["scenery_per_chunk"],
+                                                           track.get("ice_per_chunk") or [0] * 64))
         # the ground's palettes for each of the track's three sceneries, in grey
         for kind in SCENERY_SETS[track["palette_set"]]:
             sp = bytearray(paldata)

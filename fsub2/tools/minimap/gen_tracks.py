@@ -20,12 +20,17 @@ import re
 import sys
 
 MOUTH, B0, B1, B2, B3, DIRT_L, DIRT_R, PAD_L, PAD_R, HEAL_L, HEAL_R, JUMP_L, JUMP_R = range(1, 14)
+# (the 60 Hz game's own, tools/gen_data.py thing_table: a jump pad in the middle of the road,
+# the pad before a gap in the road)
+JUMP_M, GAP_PAD = 14, 15
 PLAIN, DASH, JUMP, DARK = 0, 1, 2, 4            # painted bands (3 is unused)
 TIGHT = 128
 FUTURE, OLDTOWN, OCEAN, PLAINS = range(4)       # skylines, in gen_gfx.py's order
+RINGS = 4                                       # (the 60 Hz game's: RING ROAD's)
 # sceneries are indexes into a palette set; 1 is always the roofed underpass
 SET_CITY = 0                                    # 0 city, 1 underpass, 2 water
 SET_FIELD = 1                                   # 0 wheat fields, 1 underpass, 2 city
+SET_MOON = 2                                    # 0 the moon's crust, 1 underpass, 2 lava
 START_LINE = [(0, 24, PLAIN), (24, 48, DARK), (48, 72, PLAIN)]
 RECHARGE = {1: HEAL_L, 2: HEAL_L}               # the pit: two recharge patches on the left, after the line
 # Things appear this many chunks before they sit (SPAWN_DIST in gen_gfx.py is LEAD * 256):
@@ -111,6 +116,11 @@ TRACKS = [
                 48: B1, 49: B2,                         # pick a side
                 52: JUMP_L,                             # a ramp over the sea
                 55: DIRT_R, 59: PAD_R, 61: PAD_L},
+        # (the 60 Hz game: the track's own thing) the road is ice, from edge to edge, for a few
+        # seconds at a time: (first chunk, chunks).  Through the first left, through two of
+        # the Waves, and through the last sweeper.  (Not the hairpins: no speed gets a car
+        # round one on ice without the rail.)
+        ice=[(9, 6), (26, 8), (53, 6)],
         bands=START_LINE),
     dict(  # 2  GOLD WIND: long straights, a few big corners, and a crosswind to lean into
         skyline=PLAINS, palset=SET_FIELD, exit=0, skip=0,
@@ -142,6 +152,30 @@ TRACKS = [
                 28: DIRT_R,                             # inside of the hairpin at 30
                 41: B2, 45: DIRT_L, 49: PAD_R, 50: B1, 52: PAD_R,   # (pads on the home straight,
                 54: JUMP_L, 56: PAD_L, 59: PAD_L},                    #  a ramp onto one of them)
+        bands=START_LINE),
+    dict(  # 4  RING ROAD (the 60 Hz game's own): a moon's crust under a ringed giant.  The
+           # Serpent: twenty chunks of esses, a boost pad inside every other bend and dirt
+           # outside the ones between.  The hairpin, then the Leap: a hop, a chasm of lava
+           # and a hop, one after another down one straight.  The Steps: three square corners
+           # with a barrier between each.  A second hairpin and a second chasm on the way home.
+        name="RING ROAD", skyline=RINGS, palset=SET_MOON, exit=0, skip=0,
+        course=[("S", 5), ("R", 8, 2), ("S", 3),
+                ("L", 8, 1), ("S", 1), ("R", 8, 1), ("S", 1), ("L", 8, 1), ("S", 1), ("R", 8, 1), ("S", 1),
+                ("R", 8, 1), ("S", 1), ("L", 8, 1), ("S", 1), ("R", 8, 1), ("S", 1), ("L", 8, 1), ("S", 1),
+                ("R", 8, 1), ("S", 1), ("L", 8, 1), ("S", 3),
+                ("R", 16, 2), ("S", 10),
+                ("L", 16, 1), ("S", 1), ("R", 16, 1), ("S", 1), ("L", 16, 1), ("S", 3),
+                ("R", 16, 2), ("S", 10)],
+        scenes=[(28, 0), (16, 2), (6, 0), (11, 2), (3, 0)],   # lava under the Leap and the last chasm
+        wind=[(64, 0)],
+        things={4: PAD_R,
+                10: PAD_L, 12: DIRT_L, 14: PAD_L, 16: DIRT_L,     # the Serpent
+                18: PAD_R, 20: DIRT_R, 22: PAD_R, 24: DIRT_R, 26: PAD_R, 28: DIRT_R,
+                35: JUMP_M, 38: GAP_PAD, 41: JUMP_M,              # the Leap
+                45: B0, 47: B3,                                   # the Steps
+                50: PAD_L,
+                58: GAP_PAD,                                      # the last chasm
+                61: PAD_R, 63: PAD_L},
         bands=START_LINE),
 ]
 

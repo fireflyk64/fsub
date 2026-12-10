@@ -23,7 +23,7 @@
 import { WIRE } from "./link.js";
 
 const FPS = 4194304 / 70224;                       // the Game Boy's frame rate, 59.73
-export const TRACKS = ["NEO CITY", "BLUE DEEP", "GOLD WIND", "OLD PORT"];
+export const TRACKS = ["NEO CITY", "BLUE DEEP", "GOLD WIND", "OLD PORT", "RING ROAD"];
 export const CARS = ["ARROW", "HORNET", "BISON", "COMET"];
 const recKey = (track, car) => car ? `${track}:${car}` : `${track}`;                 // (ARROW: as before)
 const ghostKey = (track, laps, car) => `fsub2:ghost:${track}:${laps}` + (car ? `:${car}` : "");
@@ -127,7 +127,7 @@ export class GhostPartner {
     if (ahead > end) pos = (pos + (ahead - end) * Math.max(8, (P(end) - P(Math.max(0, end - 1))) & 0xffff)) & 0xffff;   // past its line: on at its last speed
     const done = this.i >= end ? FINISHED : 0;
     const p = new Uint8Array(9);
-    p[0] = 0x80 | (rd(sym.hTrackNo) & 3) << 2 | (rd(sym.hGen) & 1) << 1 | (this.which ^= 1);
+    p[0] = 0x80 | (rd(sym.hTrackNo) & 7) << 2 | (rd(sym.hGen) & 1) << 1 | (this.which ^= 1);
     p[1] = pos & 0x7f;
     p[2] = (pos >> 7) & 0x7f;
     p[3] = ((pos >> 14) & 3) | ((x >> 7) & 1) << 2 | done << 4;

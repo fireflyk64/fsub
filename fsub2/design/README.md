@@ -14,6 +14,7 @@ In the game, COLOUR mode paints these greys in each track's colours for the hour
 | `art/sky_oldtown.png` | skyline 'oldtown': 256 wide, lines 0..SKY_END-1 of its picture (course-map lines blank, then stars/glow, skyline, far city band) |
 | `art/sky_ocean.png` | skyline 'ocean': 256 wide, lines 0..SKY_END-1 of its picture (course-map lines blank, then stars/glow, skyline, far city band) |
 | `art/sky_plains.png` | skyline 'plains': 256 wide, lines 0..SKY_END-1 of its picture (course-map lines blank, then stars/glow, skyline, far city band) |
+| `art/sky_rings.png` | skyline 'rings' (RING ROAD, the 60 Hz game's own): drawn by `../tools/gen_sky_rings.py`, the same layout |
 | `art/car_arrow.png` | ARROW: 16x16 (stored as its left half, mirrored); colours 1 white, 2 dark grey, 3 black, 0 clear |
 | `art/car_hornet.png` | HORNET: 16x16 (stored as its left half, mirrored); colours 1 white, 2 dark grey, 3 black, 0 clear |
 | `art/car_bison.png` | BISON: 16x16 (stored as its left half, mirrored); colours 1 white, 2 dark grey, 3 black, 0 clear |
@@ -33,7 +34,7 @@ In the game, COLOUR mode paints these greys in each track's colours for the hour
 | `art/tiles/*.png` | every tile block of the ROM as a sheet, 16 tiles across, x3 (file names as art/raw) |
 | `art/raw/*.bin` | the generated binaries themselves: tiles (2bpp), tilemaps (map.bin: ground rows; sky_*_map.bin), per-line palette tables (pal_*.bin, sky_*_bgp.bin: one DMG-style BGP byte per ground line/phase), palpages.bin (BGP byte -> CGB colours), bend/shear/dist/lane tables, minimap.bin, tracks.bin |
 | `art/course_maps.png` | the four course maps as drawn in the top strip (BORDER=2 layout), x4 |
-| `data/tracks.json` | the four tracks: course, bends, pace, scenery, wind, things on the road, tunnel short cut |
+| `data/tracks.json` | the tracks (the design's four, and RING ROAD): course, bends, pace, scenery, wind, things on the road, tunnel short cut, ice (BLUE DEEP's `ice_per_chunk`).  Written by `../tools/sync_tracks.py` from `../tools/minimap/gen_tracks.py` since RING ROAD |
 | `data/physics.json` | driving constants and the acceleration / brake / turn tables |
 | `data/FZERO_DYNAMICS.md` | background notes copied from tools/ |
 | `data/RACING.md` | background notes copied from tools/ |

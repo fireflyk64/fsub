@@ -12,7 +12,7 @@
 ; never interrupt driven, so the line interrupt is never held up.
 ;
 ; A packet, the same layout both ways:
-;   0  %1ttt_ttgw  sync (the only byte with bit 7 set): t = track (bits 2-3), g = which race
+;   0  %1ttt_ttgw  sync (the only byte with bit 7 set): t = track (bits 2-4), g = which race
 ;                  (it flips when that player starts the race again), w = 0
 ;   1  position bits 0-6        2  bits 7-13      3  bits 14-15, then x bit 7, f2, state (2 bits)
 ;   4  x bits 0-6
@@ -409,7 +409,7 @@ LinkApply:
     ld a, [wRemote]
     rrca
     rrca
-    and 3
+    and 7
     ld b, a
     ld a, [wTrack]
     cp b

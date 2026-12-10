@@ -25,7 +25,8 @@ const Binjgb = require(path.join(BINJGB, 'binjgb.js'));
   while (f < frames) {
     const ev = m._emulator_run_until_f64(e, m._emulator_get_ticks_f64(e) + 16);
     const i = hb(sym.hIdle), t = m._emulator_get_ticks_f64(e);
-    if (i !== idle) { if (!i) { t0 = t; } else if (f > 240) { durs.push((t - t0) / 4); steps.push(hb(sym.hStepsN)); } idle = i; }
+    if (i !== idle) { if (!i) { t0 = t; } else if (f > 240) { durs.push((t - t0) / 4); steps.push(hb(sym.hStepsN));
+      if (process.env.LATE && (t - t0) / 4 > +process.env.LATE) console.log(`  frame ${f}: ${(t - t0) / 4 | 0} cycles, ${hb(sym.hStepsN)} steps, chunk ${m.HEAPU8[wram + sym.wS + 2 - 0xC000]}+${m.HEAPU8[wram + sym.wS + 1 - 0xC000]} theta ${((rw(sym.wTheta + 1) << 16 >> 16) / 256).toFixed(1)} a ${((rw(sym.wA) << 16 >> 16) / 256).toFixed(1)} v ${(rw(sym.wSpeed) / 256).toFixed(2)} ice ${sym.wIce ? m.HEAPU8[wram + sym.wIce - 0xC000] : '-'} fade ${m.HEAPU8[wram + sym.wFadeLeft - 0xC000]}`); } idle = i; }
     if (ev & 1) {
       f++;
       m.HEAPU8[wram + sym.wHealth - 0xC000] = 64;

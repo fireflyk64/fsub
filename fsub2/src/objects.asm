@@ -86,6 +86,7 @@ DEF BOUNCE_MIN   EQU 24                     ; a bounce slower than this is no bo
 ; Every frame, after the driving: the car in the air, the dirt's drag, which things are
 ; coming, and what the one under the car does.
 UpdateObjects:
+    call PickGap
     ; --- in the air
     ld a, [wAir]
     or a
@@ -509,25 +510,51 @@ InGap:
     or a
     ret
 
-; A race is set up: which chunk has the gap's pad ($FF: this track has none).
+; A race is set up: which chunks have a gap's pad (wGaps: two at most, $FF for none; eight
+; chunks apart or more, tools/gen_data.py gap_chunks, so that one is in sight at a time).
 FindGap:
     xor a
     ld [wFloat], a
+    ld a, $FF
+    ld [wGaps], a
+    ld [wGaps + 1], a
+    ld [wGapChunk], a
+    ld de, wGaps
     ld hl, wThings
     ld b, 64
 .chunk
     ld a, [hl+]
     and 7
     cp KIND_GAP
-    jr z, .found
-    dec b
-    jr nz, .chunk
-    ld a, $FF
-    jr .set
-.found
+    jr nz, .notOne
     ld a, 64
     sub b
+    ld [de], a
+    ld de, wGaps + 1
+.notOne
+    dec b
+    jr nz, .chunk
+    ; fall through
+
+; Every frame: the gap the frame goes by (wGapChunk) is the second if the car is within a
+; few chunks of it (as GapLines looks), else the first.
+PickGap:
+    ld a, [wGaps + 1]
+    ld b, a
+    inc a
+    jr z, .first
+    ld a, [wS + 2]
+    cpl
+    add b
+    add 3
+    and 63
+    cp 8
+    jr c, .set
+.first
+    ld a, [wGaps]
+    ld b, a
 .set
+    ld a, b
     ld [wGapChunk], a
     ret
 

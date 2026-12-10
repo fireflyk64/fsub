@@ -360,7 +360,8 @@ def tiles(img):
 
 # A gap in the road (fsub2's OLD PORT: tools/gen_data.py thing_table, GAP_FROM, GAP_LEN; it checks
 # these): by track, the lap distances it runs between.
-GAPS = {3: (51 * 256 + 96, 51 * 256 + 512)}
+GAPS = {3: [(51 * 256 + 96, 51 * 256 + 512)],
+        4: [(38 * 256 + 96, 38 * 256 + 512), (58 * 256 + 96, 58 * 256 + 512)]}
 GAP_PIXELS = 2                  # the least of the course's line left out for it
 
 
@@ -392,8 +393,8 @@ def gap(img, steps, g):
 
 def block(t):
     img, steps = track_map(t)
-    if TRACKS.index(t) in GAPS:
-        img, steps = gap(img, steps, GAPS[TRACKS.index(t)])
+    for g in GAPS.get(TRACKS.index(t), ()):
+        img, steps = gap(img, steps, g)
     assert all(v == 0 for v in img[MAP_LINES - 1]), "the map's last line must be blank"
     addr = [0x8000 + (MAP_TILE + (y >> 3) * COLS + (x >> 3)) * 16 + (y & 7) * 2 for x, y in steps]
     out = bytes(a & 255 for a in addr) + bytes(a >> 8 for a in addr)

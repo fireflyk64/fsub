@@ -42,7 +42,15 @@ DEF LEAN_LY      EQU 76                     ; PlaceRivals starting this late lea
 DEF LEAN_SHOWN   EQU 2                      ; only the nearest cars' turning is worked out
 DEF HERO_LEAN    EQU 7                      ; the wheel's lock at which the player's car leans
 DEF HOP_TIME     EQU 44
-DEF GAP_OVER     EQU GAP_FROM + GAP_LEN + 8 - 40   ; a rival is in the air from the pad's near end (40 into its chunk) to here past it
+; A rival is in the air from GAP_UP units into the gap's chunk (before it, on the original
+; Game Boy) to GAP_OVER past that.  Its look comes round every eighth step (60 units at the
+; most; 120 on the original Game Boy, a picture being two), and the gap is 96 in.
+IF DEF(DMG)
+DEF GAP_UP       EQU -40
+ELSE
+DEF GAP_UP       EQU 16
+ENDC
+DEF GAP_OVER     EQU GAP_FROM + GAP_LEN + 8 - GAP_UP
 DEF R_SIZE       EQU 16
 DEF MAX_SHOWN    EQU 5                      ; rivals drawn at once
 DEF NSEG         EQU 5                      ; chunks ahead the road is summed over
@@ -744,11 +752,20 @@ ENDC
     cp $FF
     jr z, .noGap
     ld d, a
-    ldh a, [hRofs]                          ; from the pad's near end to just past the gap's far
-    sub OBJ_OFS - OBJ_LEN                   ; one?
+IF GAP_UP < 0
+    ldh a, [hRofs]                          ; from GAP_UP into the chunk to just past the gap's
+    add -GAP_UP                             ; far end?
+    ld e, a
+    ldh a, [hRchunk]
+    adc 0
+    sub d
+ELSE
+    ldh a, [hRofs]
+    sub GAP_UP
     ld e, a
     ldh a, [hRchunk]
     sbc d
+ENDC
     cp HIGH(GAP_OVER)
     jr c, .gap
     jr nz, .noGap

@@ -32,7 +32,8 @@ IF !DEF(GEN)
 ENDC
 INCLUDE "{GEN}/data.inc"
 INCLUDE "src/link.inc"
-FOR T, 4
+DEF TRACKS      EQU 5
+FOR T, TRACKS
     INCLUDE "build/road{d:T}.inc"
 ENDR
 
@@ -41,15 +42,16 @@ DEF BANK_GFX    EQU 2
 DEF BANK_SCENE  EQU 3                       ; the ground's palettes by scenery
 DEF BANK_FWD    EQU 4
 DEF BANK_PALN   EQU 5
-DEF BANK_SONG   EQU 6                       ; four songs, a bank each
-DEF BANK_PALF   EQU 10
-DEF BANK_FIN    EQU 11                      ; Finalize's lines and tables
-DEF BANK_TRK    EQU 12                      ; a bank per track: road directory, tables, pictures
-DEF BANK_ROAD   EQU 16                      ; the tracks' road pictures, one after another
+DEF BANK_SONG   EQU 6                       ; five songs, a bank each
+DEF BANK_PALF   EQU 11
+DEF BANK_FIN    EQU 12                      ; Finalize's lines and tables
+DEF BANK_TRK    EQU 13                      ; a bank per track: road directory, tables, pictures
+DEF BANK_ROAD   EQU 18                      ; the tracks' road pictures, one after another
 DEF ROADBASE0   EQU BANK_ROAD
 DEF ROADBASE1   EQU ROADBASE0 + ROAD0_BANKS
 DEF ROADBASE2   EQU ROADBASE1 + ROAD1_BANKS
 DEF ROADBASE3   EQU ROADBASE2 + ROAD2_BANKS
+DEF ROADBASE4   EQU ROADBASE3 + ROAD3_BANKS
 DEF TRK         EQU $5000                   ; a track's blob in its bank, after the directory
 
 IF DEF(DMG)
@@ -505,6 +507,18 @@ ENDC
 ELSE
 VBlankISR:
     push af
+    ldh a, [hRoadNew]                       ; the road's colour is to change (IceStep)?
+    or a
+    jr z, .roadKept
+    xor a
+    ldh [hRoadNew], a
+    ld a, BCPSF_AUTOINC | 2
+    ldh [rBCPS], a
+    ldh a, [hRoadCol]
+    ldh [rBCPD], a
+    ldh a, [hRoadCol + 1]
+    ldh [rBCPD], a
+.roadKept
     ldh a, [hReady]                         ; a finished buffer?  it becomes the picture
     or a
     jr z, .keep
@@ -677,7 +691,10 @@ ENDC
 
     ; --- the track: its bank, where its road pictures start, its tables and pictures
     ld a, [wTrack]
-    and 3
+    cp TRACKS
+    jr c, .trackOk
+    xor a
+.trackOk
     ld [wTrack], a
     ld c, a
     add BANK_TRK
@@ -777,8 +794,10 @@ ENDC
 
     ; --- the ground as the scenery on the line has it
     ld a, [wScenery]
+    and $7F
     ld [wSceneNow], a
     call ScenePage
+    ld [wScenePage], a
     ld d, a
     ld e, 0
     ld a, [wSceneBank]
@@ -1065,6 +1084,7 @@ ENDC
     call BuildPal
     call GapScroll
     call SceneStep
+    call IceStep
 IF !DEF(DMG)
     PHASE 11
     call DriveSound
@@ -2800,6 +2820,7 @@ SceneStep:
     ld l, a
     ld h, HIGH(wScenery)
     ld a, [hl]
+    and $7F                                 ; (bit 7: ice, IceStep)
     ld hl, wSceneNow
     cp [hl]
     ret z
@@ -2872,6 +2893,117 @@ ENDC
 FadeOrder:
     INCBIN "{GEN}/fade_order.bin"
 
+; Ice (BLUE DEEP): in the chunks whose scenery has bit 7 set the road is ice from edge to edge
+; (tools/minimap/gen_tracks.py ice=).  wIce says the car is on it (src/drive.asm: the car
+; goes on the way it was going, and comes round slowly unless it is slow).  The road is drawn
+; as ice, white, from a chunk before, turning over a quarter of a second and back after.
+; The road is one colour of the ground's palette, which no line changes: it is faded there
+; (the vertical blank writes it, hRoadCol).  The original Game Boy's lines each bring their own
+; BGP: colour 1's two bits of every one are turned white, one palette a frame, and back from
+; PalData.  (BANK_TAB's: the main loop has it in.)
+DEF ICE_STEPS  EQU 16
+PUSHS
+SECTION "ice", ROMX, BANK[BANK_TAB]
+IceStep:
+    ld a, [wS + 2]
+    and 63
+    ld l, a
+    ld h, HIGH(wScenery)
+    ld a, [hl]
+    rlca
+    and 1
+    ld [wIce], a
+    ld b, a
+    inc l
+    res 6, l
+    ld a, [hl]
+    rlca
+    and 1
+    or b
+    ld b, a                                 ; b = drawn as ice: here or in the next chunk
+    ld hl, wIceLeft
+    ld a, [hl]
+    or a
+    jr nz, .turning
+    ld a, [wIceShown]
+    cp b
+    ret z
+    ld a, b
+    ld [wIceShown], a
+IF DEF(DMG)
+    ld [hl], 32
+ELSE
+    ld [hl], ICE_STEPS
+ENDC
+    ret
+.turning
+    dec [hl]
+IF DEF(DMG)
+    ld a, [hl]
+    add a
+    add a
+    add a
+    or 4                                    ; (the palette's BGP: colour 1's two bits of it)
+    ld l, a
+    ld e, a
+    ld h, HIGH(wPalData)
+    ld a, [wIceShown]
+    or a
+    jr z, .back
+    ld a, [hl]
+    or a
+    ret z                                   ; (a palette no line has)
+    and $F3                                 ; white
+    ld [hl], a
+    ret
+.back
+    ld d, HIGH(PalData)                     ; (the road's shade is the same in every scenery)
+    ld a, [de]
+    xor [hl]
+    and $0C
+    xor [hl]
+    ld [hl], a
+    ret
+ELSE
+    ld c, [hl]                              ; steps left: how far along, 0 road .. ICE_STEPS ice
+    ld a, [wIceShown]
+    or a
+    ld a, c
+    jr z, .along
+    cpl
+    add ICE_STEPS + 1
+.along
+    add a
+    ld c, a
+    ld b, 0
+    ld hl, IceFade
+    ld a, [wColour]
+    or a
+    jr z, .grey
+    ld hl, IceFade.colour
+.grey
+    add hl, bc
+    di
+    ld a, [hl+]
+    ldh [hRoadCol], a
+    ld a, [hl]
+    ldh [hRoadCol + 1], a
+    ld a, 1
+    ldh [hRoadNew], a
+    ei
+    ret
+; the road's grey (21) to the ice's, in ICE_STEPS steps: near white with COLOUR OFF, a pale blue
+IceFade:
+FOR K, ICE_STEPS + 1
+    dw (21 + (30 - 21) * K / ICE_STEPS) * (1 | (1 << 5) | (1 << 10))
+ENDR
+.colour
+FOR K, ICE_STEPS + 1
+    dw (21 + (23 - 21) * K / ICE_STEPS) | ((21 + (29 - 21) * K / ICE_STEPS) << 5) | ((21 + (31 - 21) * K / ICE_STEPS) << 10)
+ENDR
+ENDC
+POPS
+
 SECTION "scenery palettes", ROMX[$4000], BANK[BANK_SCENE]
 SceneryGrey:                                ; three pages a track (its sceneries), in grey
     INCBIN "{GEN}/scenery.bin"
@@ -2881,13 +3013,14 @@ SceneryGrey:                                ; three pages a track (its sceneries
 DEF COLOUR_PAGES EQU $6000
 DEF COLOUR_PALS  EQU COLOUR_PAGES + 4 * 3 * 256
 IF !DEF(DMG)
-FOR T, 4
+FOR T, TRACKS
 SECTION "colours {d:T}", ROMX[COLOUR_PAGES], BANK[BANK_SONG + T]
     INCBIN "{GEN}/colours{d:T}.bin"
 ENDR
 ENDC
 ASSERT BANK(race_song) == BANK_SONG && BANK(ocean_song) == BANK_SONG + 1, "COLOUR: a track's hours go in its song's bank"
 ASSERT BANK(wind_song) == BANK_SONG + 2 && BANK(port_song) == BANK_SONG + 3, "COLOUR: a track's hours go in its song's bank"
+ASSERT BANK(road3e_song) == BANK_SONG + 4, "COLOUR: a track's hours go in its song's bank"
 
 SECTION "sky record", ROM0
 SkyRec:
@@ -3092,7 +3225,7 @@ CarTiles:   INCBIN "{GEN}/car.bin"
 ObjPal:     INCBIN "{GEN}/objpal.bin"
 ObjPalGrey: INCBIN "{GEN}/objpal_grey.bin"
 
-FOR T, 4
+FOR T, TRACKS
 SECTION "track {d:T}", ROMX[$4000], BANK[BANK_TRK + T]
     INCBIN "build/road{d:T}_dir.bin"
     INCBIN "{GEN}/track{d:T}.bin"
@@ -3161,8 +3294,10 @@ TrackTab:                                   ; first bank of its road pictures, i
     db BANK(wind_song)
     dw ROADBASE3
     db BANK(port_song)
+    dw ROADBASE4
+    db BANK(road3e_song)
 SongTab:
-    dw race_song, ocean_song, wind_song, port_song
+    dw race_song, ocean_song, wind_song, port_song, road3e_song
 
 ; ---------------------------------------------------------------------------------------
 SECTION "line buffers", WRAM0[$C000]
@@ -3196,9 +3331,13 @@ wSfxMuted: ds 1
 wRailCool: ds 1
 wHealth:   ds 1
 wDirt:     ds 1                             ; frames of dirt drag left
+wIce:      ds 1                             ; the road is ice under the car (IceStep)
+wIceShown: ds 1                             ; the road is drawn as ice (or is turning to it, or back)
+wIceLeft:  ds 1                             ; ... palettes still to turn
 wAir:      ds 1                             ; off a jump pad, in the air
 wFloat:    ds 1                             ; ... the gap's pad: the fall is slow
-wGapChunk: ds 1                             ; the chunk the gap in the road is in ($FF: none)
+wGapChunk: ds 1                             ; the chunk the gap in the road is in ($FF: none):
+wGaps:     ds 2                             ; ... of the track's two (FindGap), the one near the car
 wZ:        ds 2                             ; ... how high (pixels, 8.8)
 wVZ:       ds 2                             ; ... and rising how fast
 wLateCount: ds 2                            ; frames the rivals were left as they were (a meter)
@@ -3387,6 +3526,8 @@ hEngineMode: ds 1
 hRlate:    ds 1
 hOk:       ds 1
 hGapD:     ds 1                             ; the gap in the road: its first ground line (GapLines)
+hRoadCol:  ds 2                             ; the road's colour, for the vertical blank to set
+hRoadNew:  ds 1                             ; ... when this is set (IceStep)
 hGapN:     ds 1                             ; ... and how many lines it is on (0: out of sight)
 hSk:       ds 1
 hSc:       ds 1

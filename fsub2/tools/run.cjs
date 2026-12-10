@@ -108,6 +108,17 @@ function parseScript(text) {
       if (th > want + 0.6) held.L = true;
       held.U = (f % 30) === 0 && rb(sym.wBoost) === 0 && rb(sym.wCurve) === 0;
     }
+    if (on('icy')) {          // the plain driver, braking for a bend in ice (BLUE DEEP): under ICY_SPEED (5.7) into it
+      const t = JSON.parse(fs.readFileSync(path.join(root, 'design/data/tracks.json'))).tracks[+(process.env.TRACK || 0)];
+      const chunk = rb(sym.wS + 2) & 63, ice = t.ice_per_chunk || [];
+      const a = (rw(sym.wA) << 16 >> 16) / 256, th = (rw(sym.wTheta + 1) << 16 >> 16) / 256;
+      const want = Math.max(-12, Math.min(12, -a * 0.35));
+      const bendSoon = [0, 1, 2].some((k) => ice[(chunk + k) & 63] && (t.bend_per_chunk[(chunk + k) & 63] & 127) !== 32);
+      const slow = bendSoon && rw(sym.wSpeed) / 256 > +(process.env.ICY_SPEED || 5.7);
+      held.B = !slow; held.A = slow;
+      if (th < want - 0.6) held.R = true;
+      if (th > want + 0.6) held.L = true;
+    }
     if (on('weave')) { held.B = true; held[(f >> 5) & 1 ? 'L' : 'R'] = true; }       // rough: swing side to side
     if (on('wall')) { held.B = true; held[(f >> 8) & 1 ? 'L' : 'R'] = true; }        // lean on a rail
     if (on('rand')) {                                                                // random stabs

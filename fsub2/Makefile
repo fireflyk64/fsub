@@ -18,6 +18,7 @@ BANK_race = 6
 BANK_ocean = 7
 BANK_wind = 8
 BANK_port = 9
+BANK_road3e = 10
 
 # Options (changing one rebuilds what it touches):
 #   PIC_MAX=36   no road picture stored with more than 36 bytes of vertices (the few that want
@@ -52,23 +53,30 @@ build/dmg/options: FORCE
 	@mkdir -p build/dmg
 	@echo "DMG_SPLIT=$(DMG_SPLIT) $(ASFLAGS)" | cmp -s - $@ || echo "DMG_SPLIT=$(DMG_SPLIT) $(ASFLAGS)" > $@
 
-ROADS = build/road0.bin build/road1.bin build/road2.bin build/road3.bin
-build/road%.bin: tools/gen_road.py tools/roadgen.py tools/common.py build/options
+ROADS = build/road0.bin build/road1.bin build/road2.bin build/road3.bin build/road4.bin
+build/road%.bin: tools/gen_road.py tools/roadgen.py tools/common.py build/options $(DESIGN)/data/tracks.json
 	$(PY) tools/gen_road.py $*
 .PRECIOUS: build/road%.bin
+
+# the tracks are laid out in tools/minimap/gen_tracks.py; the design's file is written from it
+$(DESIGN)/data/tracks.json: tools/minimap/gen_tracks.py tools/sync_tracks.py
+	$(PY) tools/sync_tracks.py
+# RING ROAD's skyline is drawn by a script (the other four are the 30 Hz game's)
+$(DESIGN)/art/sky_rings.png: tools/gen_sky_rings.py
+	$(PY) tools/gen_sky_rings.py
 
 build/minimap.bin: tools/minimap/gen_minimap.py tools/minimap/gen_gfx.py tools/minimap/gen_tracks.py tools/minimap/gen_physics.py
 	BORDER=2 $(PY) tools/minimap/gen_minimap.py $@
 
-build/data.inc: tools/gen_data.py tools/road.py tools/common.py build/minimap.bin
+build/data.inc: tools/gen_data.py tools/road.py tools/common.py build/minimap.bin $(DESIGN)/data/tracks.json $(DESIGN)/art/sky_rings.png
 	$(PY) tools/gen_data.py
 
 # the original Game Boy's data: its own tiles, maps and palette tables (the roads are shared)
-build/dmg/data.inc: tools/gen_data.py tools/road.py tools/common.py build/minimap.bin build/dmg/options
+build/dmg/data.inc: tools/gen_data.py tools/road.py tools/common.py build/minimap.bin build/dmg/options $(DESIGN)/data/tracks.json $(DESIGN)/art/sky_rings.png
 	@mkdir -p build/dmg
 	DMG=1 $(PY) tools/gen_data.py
 
-SONGS = race ocean wind port
+SONGS = race ocean wind port road3e
 OBJS = build/main.o build/hUGEDriver.o $(SONGS:%=build/%.o)
 DMG_OBJS = build/dmg/main.o build/hUGEDriver.o $(SONGS:%=build/%.o)
 SRC = src/main.asm src/rivals.asm src/sound.asm src/objects.asm src/drive.asm src/hud.asm src/menu.asm src/link.asm src/link.inc

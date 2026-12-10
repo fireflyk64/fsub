@@ -38,29 +38,39 @@ def pictures(t):
     here = os.path.dirname(os.path.abspath(__file__))
     stamp = hashlib.sha1(b"".join(open(os.path.join(here, n), "rb").read()
                                   for n in ("roadgen.py", "common.py"))).hexdigest() + f"/{roadgen.PIC_MAX}"
-    if os.path.exists(cache):
+    # (the course the cache was made for, beside it: a track laid out again is drawn again)
+    course_file = os.path.join(BUILD, f"road{t}.course")
+    course = repr(load_tracks()[t]["bend_per_chunk"])
+    if os.path.exists(cache) and (not os.path.exists(course_file) or open(course_file).read() == course):
         with open(cache, "rb") as f:
             old_stamp, pics = pickle.load(f)
         if old_stamp == stamp:
+            with open(course_file, "w") as f:
+                f.write(course)
             return pics
     with Pool(initializer=_init, initargs=(t,)) as pool:
         pics = pool.map(_one, range(N_S), chunksize=16)
     with open(cache, "wb") as f:
         pickle.dump((stamp, pics), f)
+    with open(course_file, "w") as f:
+        f.write(course)
     return pics
 
 
 def pack(pics):
-    """Blocks of 27 pointers + pictures, never straddling a bank; identical pictures in a
-    bank are stored once.  Directory: per s, bank index (0..) and address ($4000..)."""
+    """Blocks of 29 pointers + pictures, never straddling a bank; identical pictures in a
+    bank are stored once, and a block the same as one anywhere before it on the lap (a
+    straight, or a run of bends that comes round again: RING ROAD's Serpent) is that block.
+    Directory: per s, bank index (0..) and address ($4000..)."""
     banks = []
     cur = bytearray()
     seen = {}
     directory = []
-    prev = None
+    placed = {}
     for si, block in enumerate(pics):
-        if prev is not None and block == pics[prev[0]]:
-            directory.append(prev[1])
+        key = tuple(block)
+        if key in placed:
+            directory.append(placed[key])
             continue
         while True:
             base = len(cur)
@@ -88,7 +98,7 @@ def pack(pics):
         seen.update(local)
         entry = (len(banks), 0x4000 + base)
         directory.append(entry)
-        prev = (si, entry)
+        placed[key] = entry
     banks.append(bytes(cur).ljust(BANK, b"\xff"))
     return banks, directory
 

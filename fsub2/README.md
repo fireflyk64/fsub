@@ -55,6 +55,9 @@ tick each when it is in and measured.
 - [x] Rivals take the jump pads in their lane (their sprites rise by the flight's arc);
       scenery by chunk (city, underpass, water, fields: the ground's palettes change one colour
       every fourth frame, about four seconds for the whole picture; `SceneStep`)
+- [x] Something of its own for each track: the crosswind (GOLD WIND), the gap in the road
+      (OLD PORT), ice (BLUE DEEP; see "Ice"), and a fifth track made for this game, RING ROAD
+      (see "RING ROAD"), with the song `road3e`
 - [ ] The tunnel short cut (NEO CITY): parked at the owner's word, as link play is
 - [ ] Signs and scenery announcements (left out for now at the owner's word)
 - [x] Menu: track, car, rivals (NONE..EXPERT, their pace; five laps against HARD and
@@ -134,6 +137,8 @@ curvature times the change in `wS`. The rail is read off the picture itself, on 
 | `tools/roadgen.py` | offline: exact road spans, fitting and encoding the chains |
 | `tools/road.py` | the tables, and the run-time renderer integer for integer (the reference) |
 | `tools/gen_road.py`, `tools/gen_data.py` | build the ROM's road data, graphics and tables |
+| `tools/minimap/gen_tracks.py`, `tools/sync_tracks.py` | the tracks' layouts (courses, things, scenery, ice), and `design/data/tracks.json` written from them |
+| `tools/gen_sky_rings.py` | draws RING ROAD's skyline, `design/art/sky_rings.png` |
 | `tools/run.cjs` | run the ROM headless in binjgb with a scripted or automatic driver |
 | `tools/ref.py` | check a run against the reference: spans and SCY/SCX of every line, bit for bit |
 | `tools/check_road.py` | accuracy of the reference against exact geometry on random car states |
@@ -331,6 +336,70 @@ of energy cells or speed), with a speed in the top two thirds of the car's range
 
 Not done: the edge of the gap is level across the screen whatever the view's angle (it is
 right at the middle of the road).
+
+## Ice (BLUE DEEP)
+
+The owner (2026-12-10): "the ice could cover the whole road and change dynamics", "require
+more braking", "whole road for a few seconds, like in fzero level 2".  Three stretches of
+BLUE DEEP are ice from edge to edge (`tools/minimap/gen_tracks.py` `ice=`: chunks 9-14 through
+the first left, 26-33 through two of the Waves, 53-58 through the last sweeper; about three
+seconds each at speed; bit 7 of the chunk's scenery byte in the ROM).
+
+- **Driving** (`src/drive.asm` `GRIP_ICE`): on ice the car's path comes round to where its
+  nose points at 56/256 of a step a frame (off ice: the car's own grip, 160 once it slides),
+  and at 120 under a speed of 6 (four fifths of the slower cars' top speed).  So a bend in
+  ice taken flat out puts the car on the outside rail, and braking for it does not.  On the
+  rail the ice counts for nothing.  Measured with `tools/run.cjs`'s drivers over a lap in the
+  ARROW: `auto` (flat out, aims for the middle) is on the rail in all three stretches (energy
+  64 -> 58, 58 -> 46, 35 -> 29); `icy` (the same, braking to 5.7 for a bend in ice) touches
+  none, for 140 frames more on the lap (2,704 against 2,564).  Rivals take no notice of ice.
+- **The picture** (`IceStep`, `src/main.asm`): the road is drawn as ice from a chunk before
+  it begins.  The Color's road is one colour of the ground's palette that no line changes:
+  it fades to a pale blue (near white with COLOUR OFF) over 16 frames, written in the
+  vertical blank, and back after.  The original Game Boy's lines each bring a BGP: the
+  road's two bits of every one are turned white, a palette a frame.
+- Not on the hairpins: no speed gets the test driver round one on ice without the rail.
+- The original Game Boy's build: on BLUE DEEP the `wall` driver (leaning on a rail all the
+  way) had one picture in 1,879 late (three frames, not two), off the ice; with no ice in the
+  build the same run had none in 1,380 but came within 3% of the limit.  The other drivers:
+  none late.
+
+## RING ROAD
+
+The fifth track, made for this game (the owner, 2026-12-10: "a very creative new level with
+the music road3e ... a special new location that harkens back to the fzero series but has a
+unique and creative look ... a very long section that curves back and forth a lot ...
+multiple jumps in a row").  A moon's crust under a ringed giant.
+
+- **The course** (`tools/minimap/gen_tracks.py`, the last of `TRACKS`; 64 chunks as every
+  lap is).  The Serpent, chunks 10-29: ten bends of 45 degrees one after another, left and
+  right, a boost pad inside every other one and dirt outside the ones between.  The hairpin.
+  The Leap, 35-41: a jump pad, a chasm (a gap in the road with its pad, as OLD PORT's) and a
+  jump pad down one straight.  The Steps, 44-48: three square corners, a barrier between
+  each.  A second hairpin, and a second chasm (its pad at 58) on the way home.
+- **Two gaps**: a track has two at most, eight chunks apart or more, so that one is in sight
+  at a time; each frame goes by the one near the car (`PickGap`, `wGaps`).  All four cars,
+  flat out down the middle, clear the Leap and the last chasm (the slowest leaves the
+  Leap's chasm pad at 6.75 units a frame and the last one's at 6.80; on OLD PORT's gap, the
+  same length, the ARROW crossed at 6.54 and not at 6.33).
+- **The look**: its scenery set is the crust, the underpass and lava (`tools/gen_data.py`
+  `SCENERY_SETS` 2): lava is the city's shades the other way up, so what was street and wall
+  glows and what was lit roof is dark crust; it is under the Leap and the last chasm, and in
+  grey and on the original Game Boy it is the picture in negative.  The skyline is drawn by
+  `tools/gen_sky_rings.py` (`design/art/sky_rings.png`): the giant half risen, its rings,
+  a crescent moon, volcano cones with plumes.  Its four hours (`SCHEMES`) have skies of
+  their own: the sky's "buildings" shade is the giant, its "lights" the rings and stars.
+- **The song** is `design/sound/road3e.uge` (bank 10; the track's hours beside it).
+- **The ROM**: its road pictures are 60 banks (0.94 MB); the ROM has 314 of its 512 banks in
+  use.  A block of road pictures the same as one anywhere before it on the lap is stored
+  once (`tools/gen_road.py` `pack`; before, only one the same as the block just before):
+  3 banks less for RING ROAD, 6 for GOLD WIND, 3 for BLUE DEEP.  The lap is not longer than
+  the others': a lap is 64 chunks everywhere in the game (positions, the link's packet, the
+  course map).
+- The link's packet has three bits for the track (it had two).  `web/ghost.js` knows its name.
+- Laying out a track: edit `gen_tracks.py`; `make` writes `design/data/tracks.json` from it
+  (`tools/sync_tracks.py`), and draws the road pictures again if the course changed (a few
+  minutes).
 
 ## The lean (build P)
 
