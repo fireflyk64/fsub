@@ -1605,6 +1605,9 @@ ENDC
 ProjectLine:
     ldh [hRd], a
     ld l, a
+IF DEF(HALF)
+    res 0, l                                ; (the even lines have the edges)
+ENDC
     ld h, HIGH(wSpanL)
     ld b, [hl]
     inc h

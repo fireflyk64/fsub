@@ -139,6 +139,7 @@ curvature times the change in `wS`. The rail is read off the picture itself, on 
 | `tools/gen_road.py`, `tools/gen_data.py` | build the ROM's road data, graphics and tables |
 | `tools/minimap/gen_tracks.py`, `tools/sync_tracks.py` | the tracks' layouts (courses, things, scenery, ice), and `design/data/tracks.json` written from them |
 | `tools/gen_sky_rings.py` | draws RING ROAD's skyline, `design/art/sky_rings.png` |
+| `tools/gen_ground_moon.py` | draws RING ROAD's ground, `design/art/ground_moon.png` |
 | `tools/run.cjs` | run the ROM headless in binjgb with a scripted or automatic driver |
 | `tools/ref.py` | check a run against the reference: spans and SCY/SCX of every line, bit for bit |
 | `tools/check_road.py` | accuracy of the reference against exact geometry on random car states |
@@ -401,6 +402,28 @@ multiple jumps in a row").  A moon's crust under a ringed giant.
   (`tools/sync_tracks.py`), and draws the road pictures again if the course changed (a few
   minutes).
 
+### RING ROAD's ground: craters, not a city
+
+(The owner, 2026-12-10: "an entirely different background picture instead of a city one...
+like mooncraters".)  A track's ground was always its own picture and tiles; what was shared
+was the city's rhythm, the palette flags.  Now a track has a ground style (`GROUND_OF` in
+`tools/gen_data.py`, by skyline): its picture (`design/art/ground_moon.png`, drawn by
+`tools/gen_ground_moon.py`: the road, kerb and dashes are `ground.png`'s pixel for pixel), its
+strips (`depth_strip("moon")`), its palettes and its flags, in two banks of their own
+(`BANK_PALF1`, `BANK_PALN1`; `BuildPal` takes the banks from `wPalF`, `wPalN`, set from
+`TrackTab`).
+
+The technique is the city's, so the picture still cannot move: lanes run to the horizon and a
+line's palette says what each lane is at that depth.  A crater is three lanes: the middle one
+(colour number 3) a pit for its whole length, the two beside it (colour number 2) for the
+middle of it, which cuts the corners off; a lane alone gives small pits.  From near to far a
+pit is a lit lip, floor in the light, the far wall's shadow, a lip.  Colour number 0 is the
+dust (not black, as the city's streets), and a lane out of a pit has the dust's shade, so it
+is not seen.  All pits lie at the same few depths in every lane (two strips are all there
+are), so they come in rows.  On the lava stretches the lanes run with lava and the pits are
+pools; in grey and on the original Game Boy the lanes stay dim there, so the road is still
+told from them.  Not judged by the owner yet.
+
 ## The lean (build P)
 
 fsub's car leans into a turn for nothing: its sprite is two halves, and the half on the
@@ -570,6 +593,15 @@ between in the roughest runs.  The wheel also goes over in four steps there, not
 
 Link play: the master timed the gap between bytes with the timer; here it reads DIV
 (`hLinkDiv`).  `node tools/netlink-test.mjs build/dmg/fsub2.gb` passes as the Color's does.
+
+**Only the lines that are shown (2026-12-10).**  With every line in a pair (`DMG_SPLIT=8`)
+only the even lines' edges reach the screen, so `DrawChain` works out only those (`HALF`): a
+step of its walk is two lines, with twice the slope and the same error term, which gives the
+very numbers every second line of the one-line walk gave (the picture is bit for bit what it
+was; `tools/ref.py` checks the even lines).  Rivals and things read an even line's edges.
+The road's part of a picture went from 11.5k to 9.8k cycles; the heaviest picture in 15 runs
+(five tracks; wall, rand, weave; 4,800 frames) is 32.9k of 35.1k, where BLUE DEEP's had gone
+over (the owner: "the framedrop is not ideal").
 
 Measured (binjgb as an original Game Boy; four tracks, drivers racer, weave, wall, rand, 2,400
 frames each): every picture two frames in all 16 runs; the heaviest ends at 90 to 97% of its

@@ -48,7 +48,9 @@ def main():
         if (p["cell"], p["sub"], p["k"] & 0xFFFF, p["ti"]) != (st["cell"], st["sub"], st["k"], st["ti"]):
             errs.append(f"cell/sub/k/ti {st['cell']},{st['sub']},{s16(st['k'])},{st['ti']} want {p['cell']},{p['sub']},{p['k']},{p['ti']}")
         gl, gr = st["spanL"], st["spanR"]
-        for d in range(D_TOP, D_END):
+        # (the original Game Boy's build with every line in a pair works out the even lines only)
+        half = gen_data.DMG and gen_data.DMG_SPLIT == D_TOP
+        for d in range(D_TOP, D_END, 2 if half else 1):
             i = d - D_TOP
             if gl[i] != left[d] or gr[i] != right[d]:
                 errs.append(f"span line {d}: got {gl[i]},{gr[i]} want {left[d]},{right[d]}")

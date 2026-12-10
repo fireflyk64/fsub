@@ -247,8 +247,17 @@ class TileSet:
         return b"".join(chunk[128:] + chunk[:128])
 
 
-def ground_pixels():
-    g = colour_numbers(os.path.join(DESIGN, "art", "ground.png"))
+# A track's ground is the city's picture and palettes unless its skyline says otherwise.
+GROUND_OF = {"rings": "moon"}
+GROUNDS = ("city", "moon")
+
+
+def ground_of(track):
+    return GROUND_OF.get(track["skyline"], "city")
+
+
+def ground_pixels(style="city"):
+    g = colour_numbers(os.path.join(DESIGN, "art", "ground.png" if style == "city" else f"ground_{style}.png"))
     assert g.shape == (GROUND_ROWS, 256)
     px = np.zeros((112, 256), dtype=int)
     px[:GROUND_ROWS] = g
@@ -307,8 +316,29 @@ def sprite_tiles(name, cols=2):
 # ----------------------------------------------------------------------------------------
 # Ground palettes: what the four colour numbers look like on a line, by depth and distance
 # ----------------------------------------------------------------------------------------
-def depth_strip():
+# The moon's (RING ROAD): shade 2 is the dust's own (so is colour number 0 there: a lane out
+# of a crater is not seen).  A pit from its near lip to its far one, by tenths of its length.
+MOON_DUST = 2
+MOON_PITS_A = ((32, 36), (96, 30), (160, 36), (224, 26))    # (middle, length)
+MOON_PITS_B = ((32, 88), (160, 76))
+
+
+def moon_strip(pits):
+    """A pit from its near lip to its far one: a lit lip, the floor in the light, the far wall's
+    shadow, the far lip."""
+    out = [MOON_DUST] * 256
+    for mid, n in pits:
+        lip = 3 if n < 50 else 5
+        lit = lip + (n - 2 * lip) * 2 // 5
+        for i in range(n):
+            out[(mid - n // 2 + i) % 256] = 0 if i < lip or i >= n - lip else 1 if i < lit else 3
+    return out
+
+
+def depth_strip(style="city"):
     """256 units of city along the direction of travel -> shade of building sets A and B."""
+    if style == "moon":
+        return moon_strip(MOON_PITS_A), moon_strip(MOON_PITS_B)
     a, b = [], []
 
     def block(dst, wall, roof, street, roof_shade, seam_shade, wall_shade=2):
@@ -339,16 +369,24 @@ BANDS = [(8, 11, "Far1", True), (12, 25, "Far0", True), (26, 35, "Near3", False)
 SHADE = (31, 21, 10, 0)
 
 
-def palette_tables():
+def palette_tables(style="city"):
     """-> (names, tables of 256 palette ids, palette data bytes).  An id is 8 * (n + 1): the
     low byte of the palette's 8 bytes in the page-aligned PalData."""
-    a, b = depth_strip()
+    a, b = depth_strip(style)
+    c0 = MOON_DUST if style == "moon" else 3
     raw = {}
     for name, win in (("Near0", 1), ("Near1", 5), ("Near2", 11), ("Near3", 21)):
         sa, sb = smooth(a, win), smooth(b, win)
-        raw[name] = [(3, 1, sa[i], sb[i]) for i in range(256)]
-    raw["Far0"] = [(3, 1, 3, 3) if i % 16 == 0 else (3, 1, 1, 2) for i in range(256)]
-    raw["Far1"] = [(3, 1, 1, 2) if (i // 48) % 2 == 0 else (3, 1, 2, 3) for i in range(256)]
+        raw[name] = [(c0, 1, sa[i], sb[i]) for i in range(256)]
+    if style == "moon":
+        # far off (16 units a step): a pit is a dark line, or the dust
+        def far(strip, i):
+            return 3 if sum(v == 3 for v in strip[i * 16 % 256:i * 16 % 256 + 16]) >= 6 else MOON_DUST
+        raw["Far0"] = [(c0, 1, far(a, i), far(b, i)) for i in range(256)]
+        raw["Far1"] = [(c0, 1, MOON_DUST, far(b, i)) for i in range(256)]
+    else:
+        raw["Far0"] = [(3, 1, 3, 3) if i % 16 == 0 else (3, 1, 1, 2) for i in range(256)]
+        raw["Far1"] = [(3, 1, 1, 2) if (i // 48) % 2 == 0 else (3, 1, 2, 3) for i in range(256)]
     pals = []
     tables = {}
     for name, entries in raw.items():
@@ -401,7 +439,14 @@ SCENERY_SETS = {0: ("city", "underpass", "water"), 1: ("fields", "underpass", "c
                 2: ("city", "underpass", "lava")}
 
 
-def scenery_colours(pal, kind, tint, look=None):
+# The moon's ground in grey: a pit's floor in the light is paler than the road, to be told from
+# it.  Its lava: the lanes run with it (dim: the road must still be seen), the pits are pools.
+MOON_GREY = {31: 31, 21: 27, 10: 10, 0: 0}
+MOON_LAVA_GREY = {31: 2, 21: 27, 10: 13, 0: 31}
+MOON_LAVA = {31: (6, 1, 2), 21: (31, 17, 2), 10: (21, 6, 2), 0: (31, 28, 12)}
+
+
+def scenery_colours(pal, kind, tint, look=None, ground="city"):
     """A ground palette's two city colours as another scenery: the same pattern of shades,
     seen as an underpass (dark), water (dark and flat, blue in colour) or fields (pale; wheat
     in colour).  tint: the track's, with COLOUR ON; None for grey."""
@@ -409,7 +454,11 @@ def scenery_colours(pal, kind, tint, look=None):
     for i in range(0, len(pal), 2):
         c = pal[i] | (pal[i + 1] << 8)
         v = c & 31                                    # (the base is grey)
-        if kind == "city":
+        if ground == "moon" and kind == "lava":
+            ch = MOON_LAVA[v] if tint else (MOON_LAVA_GREY[v],) * 3
+        elif ground == "moon" and kind == "city" and not tint:
+            ch = (MOON_GREY[v],) * 3
+        elif kind == "city":
             ch = city_rgb(v, look, tint) if tint else (v, v, v)
         elif kind == "underpass":
             ch = [x * 0.35 for x in (city_rgb(v, look, tint) if tint else (v, v, v))]
@@ -481,19 +530,19 @@ SCHEMES = [
      AMBER, VIOLET),
     # RING ROAD: a moon's crust (sulphur, ash, rust, frost by the hour) under a ringed giant;
     # the sky's "buildings" shade is the giant, its "lights" the rings and the stars
-    ({"city": ((30, 29, 18), (20, 21, 14), (9, 11, 10), (2, 3, 4)),
+    ({"city": ((30, 29, 18), (20, 21, 14), (11, 13, 11), (2, 3, 4)),
       "sky": (((3, 9, 13), (0, 1, 3), (27, 17, 9), (31, 30, 22)),
               ((14, 20, 18), (0, 1, 3), (27, 17, 9), (31, 31, 31)),
               ((20, 22, 16), (12, 13, 10), (6, 7, 7), (1, 2, 3)))},
-     {"city": ((29, 27, 30), (18, 15, 22), (9, 7, 13), (2, 1, 5)),
+     {"city": ((29, 27, 30), (18, 15, 22), (12, 10, 16), (2, 1, 5)),
       "sky": (((9, 5, 17), (1, 0, 4), (30, 19, 11), (31, 29, 24)),
               ((26, 14, 20), (1, 0, 4), (30, 19, 11), (31, 31, 31)),
               ((22, 18, 24), (13, 10, 17), (7, 5, 10), (2, 1, 4)))},
-     {"city": ((31, 24, 14), (25, 12, 8), (12, 5, 7), (3, 1, 3)),
+     {"city": ((31, 24, 14), (25, 12, 8), (15, 7, 8), (3, 1, 3)),
       "sky": (((15, 3, 7), (2, 0, 2), (31, 14, 5), (31, 28, 14)),
               ((31, 17, 4), (2, 0, 2), (31, 14, 5), (31, 31, 31)),
               ((28, 14, 8), (17, 6, 6), (8, 2, 5), (2, 0, 2)))},
-     {"city": ((22, 28, 31), (10, 16, 26), (4, 7, 16), (0, 1, 6)),
+     {"city": ((22, 28, 31), (10, 16, 26), (6, 9, 18), (0, 1, 6)),
       "sky": (((1, 1, 6), (0, 0, 2), (11, 16, 28), (31, 31, 26)),
               ((6, 10, 22), (0, 0, 2), (11, 16, 28), (31, 31, 31)),
               ((16, 20, 28), (8, 11, 20), (3, 5, 12), (0, 1, 4)))}),
@@ -729,13 +778,13 @@ def lut_page(paldata):
     return bytes(out)
 
 
-def ground_tiles_dmg(budget):
+def ground_tiles_dmg(budget, style="city"):
     """The ground's map (14 x 32 cells) as indices into a list of at most `budget` tiles: like
     tiles merged, the least seen first, never changing a pixel of the road or its kerb.  How
     alike two tiles are is judged on their colours a little blurred, so that an edge a pixel
     over counts for less than a blot; then every cell takes the nearest tile kept, and each
     group the member that suits the whole group best, a few times over."""
-    gp = ground_pixels()
+    gp = ground_pixels(style)
     road_zone = np.zeros(gp.shape, bool)
     for y in range(GROUND_ROWS):
         lo = max(0, row_left(y) - max(1, (y + 1) // 8) - 3)
@@ -882,7 +931,7 @@ def track_pictures_dmg(track, t, bgpal):
             sky_map[(1 + ty) * 32 + tx] = sky_no(map_cell[ty * MAP_COLS + tx])
     # --- the ground: what is left of the two blocks it can see
     budget = (128 - n_hud) + (128 - y_sky)
-    gt, cells = ground_tiles_dmg(budget)
+    gt, cells = ground_tiles_dmg(budget, ground_of(track))
 
     def ground_no(i):
         return n_hud + i if i < 128 - n_hud else 128 + y_sky + (i - (128 - n_hud))
@@ -950,7 +999,7 @@ def track_pictures(track, t):
             sky_map[(2 + ty) * 32 + tx], sky_attr[(2 + ty) * 32 + tx] = n, at
     n_sky = len(ts.tiles)
     # --- ground map ($9800)
-    gp = ground_pixels()
+    gp = ground_pixels(ground_of(track))
     gmap = bytearray(32 * 32)
     gattr = bytearray(32 * 32)
     for ty in range(14):
@@ -995,6 +1044,13 @@ def build():
     far, near = flag_tables(tables)
     put("palflags_far.bin", far)
     put("palflags_near.bin", near)
+    # ... and the moon's (RING ROAD): its own flags, in banks of their own, and its own palettes
+    paldata_of = {"city": paldata}
+    for style in GROUNDS[1:]:
+        tables, paldata_of[style] = palette_tables(style)
+        far, near = flag_tables(tables)
+        put(f"palflags_far_{style}.bin", far)
+        put(f"palflags_near_{style}.bin", near)
     bgpal = bytearray()
     bgpal += grey(0, 21, 10, 0)                       # 0: ground (rewritten every line)
     bgpal += grey(0, 0, 0, 0)                         # 1: above the sky: black
@@ -1007,6 +1063,10 @@ def build():
     # --- a blob per track, the same layout in each (TRK_* in data.inc)
     scenery = bytearray()
     for t, track in enumerate(load_tracks()):
+        base, paldata = bytes(bgpal), paldata_of[ground_of(track)]
+        if ground_of(track) == "moon":                # (colour number 0 is the dust, not a street)
+            bgpal = bytearray(base)
+            bgpal[0:2] = grey(SHADE[MOON_DUST])
         if gap_chunks(track):                         # (the course map leaves the gaps out)
             from minimap import gen_minimap
             assert gen_minimap.GAPS[t] == [(c * 256 + GAP_FROM, c * 256 + GAP_FROM + GAP_LEN)
@@ -1031,10 +1091,11 @@ def build():
         for kind in SCENERY_SETS[track["palette_set"]]:
             sp = bytearray(paldata)
             for i in range(0, 256, 8):
-                sp[i + 4:i + 8] = scenery_colours(sp[i + 4:i + 8], kind, None)
+                sp[i + 4:i + 8] = scenery_colours(sp[i + 4:i + 8], kind, None, None, ground_of(track))
             scenery += lut_page(sp) if DMG else sp
         assert len(blob) == TRK_SIZE, len(blob)
         put(f"track{t}.bin", blob)
+        bgpal = bytearray(base)
     put("scenery.bin", scenery)
     # ... and in colour, a file per track (it goes in its song's bank): three pages for each
     # hour, then the hour's background palettes
@@ -1045,11 +1106,14 @@ def build():
         for hour, scheme in zip(TIMES, SCHEMES[t]):
             look = dict(scheme, light=LIGHT[hour], sky=scheme.get("sky") or SKIES[hour])
             for kind in SCENERY_SETS[track["palette_set"]]:
-                sp = bytearray(paldata)
+                sp = bytearray(paldata_of[ground_of(track)])
                 for i in range(0, 256, 8):
-                    sp[i + 4:i + 8] = scenery_colours(sp[i + 4:i + 8], kind, tint, look)
+                    sp[i + 4:i + 8] = scenery_colours(sp[i + 4:i + 8], kind, tint, look, ground_of(track))
                 pages += sp
-            pals += bytes(bgpal[:16]) + scheme_sky(bgpal, tint, look) + bytes(bgpal[40:])
+            pal0 = bytearray(bgpal[:16])
+            if ground_of(track) == "moon":
+                pal0[0:2] = rgb(*city_rgb(SHADE[MOON_DUST], look, tint))
+            pals += bytes(pal0) + scheme_sky(bgpal, tint, look) + bytes(bgpal[40:])
         assert len(pages) == 12 * 256 and len(pals) == 4 * 64
         put(f"colours{t}.bin", pages + pals)
     order = [8 * (1 + (n * 37) % 31) + 4 + 2 * ((n * 37) // 31 % 2) for n in range(62)]
@@ -1141,6 +1205,8 @@ def build():
         for name, i in HUD_IDS.items():
             f.write(f"DEF HUDT_{name} EQU {i}\n")
         f.write(f"DEF FAR_LINES EQU {len(FAR_LINES)}\nDEF NEAR_LINES EQU {len(NEAR_LINES)}\n")
+        for t, track in enumerate(tracks):            # (which ground's palette flags: BuildPal)
+            f.write(f"DEF GROUND{t} EQU {GROUNDS.index(ground_of(track))}\n")
         if DMG:
             f.write(f"DEF D_SPLIT EQU {DMG_SPLIT}\n")
 

@@ -64,15 +64,17 @@ $(DESIGN)/data/tracks.json: tools/minimap/gen_tracks.py tools/sync_tracks.py
 # RING ROAD's skyline is drawn by a script (the other four are the 30 Hz game's)
 $(DESIGN)/art/sky_rings.png: tools/gen_sky_rings.py
 	$(PY) tools/gen_sky_rings.py
+$(DESIGN)/art/ground_moon.png: tools/gen_ground_moon.py $(DESIGN)/art/ground.png
+	$(PY) tools/gen_ground_moon.py
 
 build/minimap.bin: tools/minimap/gen_minimap.py tools/minimap/gen_gfx.py tools/minimap/gen_tracks.py tools/minimap/gen_physics.py
 	BORDER=2 $(PY) tools/minimap/gen_minimap.py $@
 
-build/data.inc: tools/gen_data.py tools/road.py tools/common.py build/minimap.bin $(DESIGN)/data/tracks.json $(DESIGN)/art/sky_rings.png
+build/data.inc: tools/gen_data.py tools/road.py tools/common.py build/minimap.bin $(DESIGN)/data/tracks.json $(DESIGN)/art/sky_rings.png $(DESIGN)/art/ground_moon.png
 	$(PY) tools/gen_data.py
 
 # the original Game Boy's data: its own tiles, maps and palette tables (the roads are shared)
-build/dmg/data.inc: tools/gen_data.py tools/road.py tools/common.py build/minimap.bin build/dmg/options $(DESIGN)/data/tracks.json $(DESIGN)/art/sky_rings.png
+build/dmg/data.inc: tools/gen_data.py tools/road.py tools/common.py build/minimap.bin build/dmg/options $(DESIGN)/data/tracks.json $(DESIGN)/art/sky_rings.png $(DESIGN)/art/ground_moon.png
 	@mkdir -p build/dmg
 	DMG=1 $(PY) tools/gen_data.py
 

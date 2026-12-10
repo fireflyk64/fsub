@@ -45,8 +45,10 @@ DEF BANK_PALN   EQU 5
 DEF BANK_SONG   EQU 6                       ; five songs, a bank each
 DEF BANK_PALF   EQU 11
 DEF BANK_FIN    EQU 12                      ; Finalize's lines and tables
-DEF BANK_TRK    EQU 13                      ; a bank per track: road directory, tables, pictures
-DEF BANK_ROAD   EQU 18                      ; the tracks' road pictures, one after another
+DEF BANK_PALF1  EQU 13                      ; the moon's palette flags (RING ROAD's ground)
+DEF BANK_PALN1  EQU 14
+DEF BANK_TRK    EQU 15                      ; a bank per track: road directory, tables, pictures
+DEF BANK_ROAD   EQU 20                      ; the tracks' road pictures, one after another
 DEF ROADBASE0   EQU BANK_ROAD
 DEF ROADBASE1   EQU ROADBASE0 + ROAD0_BANKS
 DEF ROADBASE2   EQU ROADBASE1 + ROAD1_BANKS
@@ -68,6 +70,13 @@ DEF MID_Y0      EQU HORIZON_Y + D_TOP + 1   ; y of a sprite whose last line is t
 ; That near the edges are all but straight, and the second line is under a pixel out.
 ; (D_SPLIT is in the generated data.inc: make DMG_SPLIT=n; the scroll tables go with it)
 ASSERT (D_END - D_SPLIT) % 2 == 0 && (D_SPLIT - D_TOP) % 2 == 0
+; Every line in a pair: only the even lines' edges are ever shown, so only they are worked out
+; (DrawChain: a step of the walk is two lines; the same numbers as every second line of the
+; one-line walk).  Whoever reads wSpanL or wSpanR reads an even line's.
+IF D_SPLIT == D_TOP
+    ASSERT D_TOP % 2 == 0
+    DEF HALF EQU 1
+ENDC
 DEF LINES_1     EQU D_SPLIT - D_TOP + 1     ; records in a buffer's first page: the single
                                             ; lines, and the first pair
 DEF LINES_2     EQU (D_END - D_SPLIT) / 2 - 1   ; ... and in its second: the other pairs
@@ -701,6 +710,7 @@ ENDC
     ldh [hTrkBank], a
     ld a, c
     add a
+    add a
     add c
     ld c, a
     ld b, 0
@@ -710,8 +720,12 @@ ENDC
     ldh [hRoadLo], a
     ld a, [hl+]
     ldh [hRoadHi], a
-    ld a, [hl]
+    ld a, [hl+]
     ldh [hSongBank], a
+    ld a, [hl+]
+    ld [wPalF], a
+    ld a, [hl]
+    ld [wPalN], a
     ldh a, [hTrkBank]
     BANK_A
     ld de, TRK + TRK_TABLES
@@ -2033,7 +2047,7 @@ MACRO PAL_LINES
     ENDR
 ENDM
 BuildPal:
-    ld a, BANK_PALF
+    ld a, [wPalF]                           ; (the track's ground: city or moon)
     BANK_A
     ldh a, [hBackHi]
     ld d, a
@@ -2054,7 +2068,7 @@ BuildPal:
     add hl, bc
     ld b, HIGH(wPalData)
     PAL_LINES D_TOP, D_TOP + FAR_LINES
-    ld a, BANK_PALN
+    ld a, [wPalN]
     BANK_A
     ld a, [wS + 1]
     ld l, a
@@ -2069,7 +2083,7 @@ BuildPal:
     ret
 ELSE
 BuildPal:
-    ld a, BANK_PALF
+    ld a, [wPalF]                           ; (the track's ground: city or moon)
     BANK_A
     ldh a, [hBackHi]
     ld d, a
@@ -2095,7 +2109,7 @@ BuildPal:
         inc e
         inc e
     ENDR
-    ld a, BANK_PALN
+    ld a, [wPalN]
     BANK_A
     ld a, [wS + 1]
     ld l, a
@@ -2202,6 +2216,10 @@ DrawChain:
     jr z, .whole
     inc a
 .whole
+IF DEF(HALF)
+    inc a
+    and $FE                                 ; ... the first even line
+ENDC
     ldh [hD1], a                            ; first line at or below the vertex
     ld a, c
     rlca
@@ -2323,6 +2341,9 @@ DrawChain:
     ret nc
     ld [hl], b
     inc l
+IF DEF(HALF)
+    inc l
+ENDC
     jr .fillLoop
 
 .satXcur
@@ -2349,6 +2370,9 @@ DrawChain:
     ld a, D_END
 .segStop
     sub b
+IF DEF(HALF)
+    rrca
+ENDC
     ldh [hN], a                             ; lines to draw
     ldh a, [hYcur]
     ld c, a
@@ -2412,6 +2436,9 @@ DrawChain:
 .pzLoop
     ld [hl], e
     inc l
+IF DEF(HALF)
+    inc l
+ENDC
     ld a, c
 .pzR
     add 0
@@ -2462,6 +2489,9 @@ DrawChain:
     ld [hl], e
 .posPut
     inc l
+IF DEF(HALF)
+    inc l
+ENDC
     ld a, e
 .posQ
     add 0
@@ -2534,6 +2564,9 @@ DrawChain:
 .nzLoop
     ld [hl], e
     inc l
+IF DEF(HALF)
+    inc l
+ENDC
     ld a, c
 .nzR
     add 0
@@ -2584,6 +2617,9 @@ DrawChain:
     ld [hl], e
 .negPut
     inc l
+IF DEF(HALF)
+    inc l
+ENDC
     ld a, e
 .negQ
     sub 0
@@ -2661,6 +2697,17 @@ DrawChain:
         inc h
 .none\@
     ENDR
+IF DEF(HALF)                                ; a step is two lines: twice that
+    sla h
+    add a
+    jr c, .step2
+    cp c
+    jr c, .none2
+.step2
+    sub c
+    inc h
+.none2
+ENDC
     ld b, h
     ld h, 0
     ret
@@ -2747,6 +2794,9 @@ DrawChain:
     ld h, 0
     add hl, hl
     add hl, hl
+IF DEF(HALF)
+    add hl, hl
+ENDC
     ld b, 0
 .rNorm
     ld a, h
@@ -2769,8 +2819,14 @@ DrawChain:
     or a
     jr nz, .qMax
     ldh a, [hQ1]
+IF DEF(HALF)
+    cp 32
+    jr nc, .qMax
+    add a
+ELSE
     cp 64
     jr nc, .qMax
+ENDC
     add a
     add a
     add b
@@ -3207,12 +3263,18 @@ TurnFTab: INCBIN "{GEN}/turnf.bin"
 CosTab:   INCBIN "{GEN}/cos.bin"
 SinATab:  INCBIN "{GEN}/sina.bin"
 
-SECTION "palette flags far", ROMX, BANK[BANK_PALF]
+SECTION "palette flags far", ROMX[$4000], BANK[BANK_PALF]
 PalFlagsFar:
     INCBIN "{GEN}/palflags_far.bin"
 
 SECTION "palette flags near", ROMX[$4000], BANK[BANK_PALN]
     INCBIN "{GEN}/palflags_near.bin"
+
+SECTION "palette flags far, moon", ROMX[$4000], BANK[BANK_PALF1]
+    INCBIN "{GEN}/palflags_far_moon.bin"
+
+SECTION "palette flags near, moon", ROMX[$4000], BANK[BANK_PALN1]
+    INCBIN "{GEN}/palflags_near_moon.bin"
 
 SECTION "forward tables", ROMX[$4000], BANK[BANK_FWD]
 FwdTables:
@@ -3285,17 +3347,16 @@ ENDC
 
 
 SECTION "track table", ROM0
-TrackTab:                                   ; first bank of its road pictures, its song's bank
-    dw ROADBASE0
-    db BANK(race_song)
-    dw ROADBASE1
-    db BANK(ocean_song)
-    dw ROADBASE2
-    db BANK(wind_song)
-    dw ROADBASE3
-    db BANK(port_song)
-    dw ROADBASE4
-    db BANK(road3e_song)
+TrackTab:                                   ; first bank of its road pictures, its song's bank,
+FOR T, TRACKS                               ; the banks of its ground's palette flags
+    dw ROADBASE{d:T}
+    db BANK_SONG + T
+    IF GROUND{d:T}
+        db BANK_PALF1, BANK_PALN1
+    ELSE
+        db BANK_PALF, BANK_PALN
+    ENDC
+ENDR
 SongTab:
     dw race_song, ocean_song, wind_song, port_song, road3e_song
 
@@ -3337,6 +3398,8 @@ wIceLeft:  ds 1                             ; ... palettes still to turn
 wAir:      ds 1                             ; off a jump pad, in the air
 wFloat:    ds 1                             ; ... the gap's pad: the fall is slow
 wGapChunk: ds 1                             ; the chunk the gap in the road is in ($FF: none):
+wPalF:     ds 1                             ; banks of the ground's palette flags (BuildPal)
+wPalN:     ds 1
 wGaps:     ds 2                             ; ... of the track's two (FindGap), the one near the car
 wZ:        ds 2                             ; ... how high (pixels, 8.8)
 wVZ:       ds 2                             ; ... and rising how fast
