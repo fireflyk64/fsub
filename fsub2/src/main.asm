@@ -553,6 +553,10 @@ IF !DEF(DMG)
     ld a, 1                                 ; colour: MORNING
     ld [wColour], a
 ENDC
+IF DEF(LINK_MENU)
+    ld a, MODE_LINK                         ; (make link: the cartridge for two consoles and a
+    ld [wMode], a                           ; cable, or two in one emulator: retro.py)
+ENDC
     ld a, BANK_GFX
     BANK_A
     jp Menu

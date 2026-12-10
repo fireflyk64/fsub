@@ -5,6 +5,9 @@
 #        make gbc, make dmg -> one of them
 #        make demo       -> the demo cartridges, build/rom/fsub2-demo.gbc and fsub2-demo.gb: they
 #                           drive a planned race themselves (demo/README.md)
+#        make link       -> build/link/fsub2.gb (and build/rom/fsub2-link.gbc): the Color game with
+#                           the menu's MODE starting at LINK, for two players on a cable
+#                           (retro.py runs it in RetroArch's two Game Boys)
 #        make road       -> regenerate the road pictures (slow: minutes)
 RGBASM  ?= rgbasm
 RGBLINK ?= rgblink
@@ -95,6 +98,18 @@ build/dmg/fsub2.gb: $(DMG_OBJS)
 	$(RGBLINK) -o $@ -n build/dmg/fsub2.sym -m build/dmg/fsub2.map $(DMG_OBJS)
 	$(RGBFIX) -v -m MBC5 -p 0xFF -t FSUB2 $@
 
+# the link cartridge: the menu's MODE starts at LINK
+link: build/link/fsub2.gb build/rom/fsub2-link.gbc
+build/rom/fsub2-link.gbc: build/link/fsub2.gb
+	@mkdir -p build/rom
+	cp $< $@
+build/link/main.o: $(SRC) build/data.inc $(ROADS)
+	@mkdir -p build/link
+	$(RGBASM) $(ASFLAGS) -D LINK_MENU -I . -I include -o $@ src/main.asm
+build/link/fsub2.gb: build/link/main.o build/hUGEDriver.o $(SONGS:%=build/%.o)
+	$(RGBLINK) -o $@ -n build/link/fsub2.sym -m build/link/fsub2.map $^
+	$(RGBFIX) -v -C -m MBC5 -p 0xFF -t FSUB2 $@
+
 # the demo cartridges: the race a planner drove (demo/*-keys.bin, from makingfsub/video/race.cjs
 # keys), played by the cartridge itself; its track, car and rivals are fixed, COLOUR and ENGINE
 # are the menu's
@@ -121,4 +136,4 @@ build/dmg-demo/fsub2.gb: build/dmg-demo/main.o build/hUGEDriver.o $(SONGS:%=buil
 
 road: $(ROADS)
 
-.PHONY: all gbc dmg demo road FORCE
+.PHONY: all gbc dmg demo link road FORCE
