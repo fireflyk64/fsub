@@ -213,6 +213,56 @@ SONGS["road4"] = dict(      # 7:44-9:50: a G pedal under Eb | G, a G minor secti
 )
 
 
+
+
+def shift(text, semis):
+    """A line moved by semis semitones."""
+    out = []
+    for tok in text.split():
+        name, colon, n = tok.partition(":")
+        if name not in (".", "-"):
+            m = midi(name) + semis
+            name = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"][m % 12] + str(m // 12 - 1)
+        out.append(name + colon + n)
+    return " ".join(out)
+
+
+def variant(base, title, sections=(), **changes):
+    """A copy of a song with some sections replaced or added and other fields changed."""
+    song = dict(SONGS[base], title=title, **changes)
+    song["sections"] = dict(SONGS[base]["sections"])
+    for name, fields in dict(sections).items():
+        song["sections"][name] = dict(song["sections"].get(name, {}), **fields)
+    return song
+
+
+# Road 3's variations (the user, 2026-12-10: "I really love song 3 ... the callback [is] a little too
+# high pitched"). The callback is c1/c2, where the riff's chords come back after the bridge.
+R3 = SONGS["road3"]["sections"]
+LONGING = {   # the callback in the riff's own register: sighs from the maj7, the 9th over Dm, held
+    "c1": dict(lead="A5:6 G5:2 F5:4 E5:4 F5:8 D5:4 E5:4 D5:4 F5:4 A5:4 G5:4 A5:12 E5:4"),
+    "c2": dict(lead="Bb5:6 A5:2 G5:4 F5:4 E5:8 F5:4 A5:4 G5:4 F5:4 E5:4 C5:4 E5:8 D5:8"),
+}
+SONGS["road3a"] = variant("road3", "Road 3a", {   # as road3, the callback an octave lower
+    "c1": dict(lead=shift(R3["c1"]["lead"], -12)), "c2": dict(lead=shift(R3["c2"]["lead"], -12))})
+SONGS["road3b"] = variant("road3", "Road 3b", LONGING)
+SONGS["road3c"] = variant("road3", "Road 3c", dict(LONGING, **{  # the long one: a darker riff turn, a breakdown
+    "r3": dict(chords="Gm7 | Dm | Bbmaj7 | A",
+               lead="Bb5:2 G5:2 D5:2 G5:2 G4:2 G5:2 F5:2 D5:2 C5:2 A4:2 D5:2 D4:2 A4:2 A5:2 Bb5:2 D5:2 "
+                    "A5:2 F5:2 Bb4:2 F5:2 F4:2 F5:2 D5:2 Bb4:2 A4:2 C#5:2 E5:2 A5:2 G5:2 E5:2 C#5:2 A4:2",
+               arp="0.1.2.1.0.1.2.1.", bass="R.R.R.R.O.R.R.R.", drums="K.hhS.hhK.hhS.hK", fill=True),
+    "d1": dict(chords="Bbmaj7 C | Dm | Bbmaj7 C | Dm",          # the riff alone over the bass, half-time drums
+               lead="A5:2 F5:2 Bb4:2 F5:2 F4:2 F5:2 E5:2 C5:2 C5:2 A4:2 D5:2 D4:2 A4:2 A5:2 Bb5:2 D5:2 "
+                    "A5:2 F5:2 Bb4:2 F5:2 F4:2 F5:2 E5:2 C5:2 D5:16",
+               arp=None, bass="R.......R.......", drums="K.......S......."),
+    "d2": dict(chords="Gm | Gm | A | A",                    # building back: the riff climbs, a roll
+               lead="Bb5:2 G5:2 D5:2 G5:2 G4:2 G5:2 F5:2 D5:2 Bb5:2 G5:2 D5:2 G5:2 A5:2 Bb5:2 C6:2 D6:2 "
+                    "C#6:2 A5:2 E5:2 A5:2 A4:2 A5:2 G5:2 E5:2 A5:4 C#6:4 E5:2 G5:2 A5:2 C#6:2",
+               arp="0.1.2.1.0.1.2.1.", bass="R.R.R.R.R.R.R.R.", drums="K...S...K.h.S.hh", fill=True),
+}), order="i1 r1 r2 b1 b2 c1 c2 r1 r3 d1 d2 r1 r2 b1 b2 c1 c2 r1 r3")
+SONGS["road3d"] = variant("road3", "Road 3d", LONGING, tempo=5)   # road3b, faster (179 bpm)
+
+
 # ----------------------------------------------------------------------------------------
 def compose(key, song, outdir):
     u = uge.blank_song()
@@ -235,7 +285,10 @@ def compose(key, song, outdir):
     u["noise"][2] = instrument(2, "Kick", volume=15, vol_dir=1, vol_change=1, length=24, length_enabled=True)
     u["waves"][0] = list(song["wave"])
 
-    def pattern(cells):
+    def pattern(cells):                           # one copy of each distinct channel pattern
+        for idx, old in u["patterns"].items():
+            if old == cells:
+                return idx
         u["patterns"][len(u["patterns"])] = cells
         return len(u["patterns"]) - 1
 
