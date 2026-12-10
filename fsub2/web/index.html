@@ -44,14 +44,17 @@ body.classic canvas{box-shadow:none;border-radius:0;background:#000}
 button{font:bold 15px sans-serif;border-radius:14px;border:2px solid #666;background:#222;color:#ddd;touch-action:none;padding:0;margin:0}
 button.on{background:#555;border-color:#aaa}
 #top button{padding:8px 12px;font-size:12px;border-radius:9px}
-#more,#rom,#romgb,#other{flex:none;font:bold 12px sans-serif;padding:9px 12px;border-radius:9px;border:2px solid #666;background:#222;color:#8af;text-decoration:none;white-space:nowrap}
+#more,#rom,#romgb,#other,#splitBtn{flex:none;font:bold 12px sans-serif;padding:9px 12px;border-radius:9px;border:2px solid #666;background:#222;color:#8af;text-decoration:none;white-space:nowrap}
 #boost{grid-column:1/3}
+/* Split screen (split.html) is two players at one keyboard: not offered on a touch screen. */
+@media (pointer:coarse){#splitBtn{display:none}}
 /* A narrow screen: the buttons on one row, the message on its own below them. */
 @media (max-width:520px){
   #top{flex-wrap:wrap;gap:6px;padding:5px 6px 2px}
   #top button,#more{padding:7px 8px}
   #more .long{display:none} #more .short{display:inline}
   #rom,#romgb,#other{display:none}   /* (desktop only: on a phone it is in How to play, below) */
+  #splitBtn{display:none}
   #guideBtn,#ghostBtn{order:10}
   #msg{order:9;flex:1 1 220px;min-width:0;white-space:normal}
 }
@@ -111,7 +114,7 @@ body.lobby #lobby{transform:none}
 summary{font-weight:bold;padding:8px 0} p{margin:.5em 0} a{color:#8af}
 </style></head><body>
 <div id="wrap">
-  <div id="top"><button data-k="select">SELECT</button><button data-k="start">START</button><span id="msg">Loading…</span><button id="lobbyBtn" title="Chat, and race somebody in another browser">LOBBY<span class="dot" hidden></span></button><button id="ghostBtn" title="Race your best time on this track: it comes back as the other car (set when you finish a race)">GHOST</button><button id="guideBtn" title="The guide: what to press, and when, shown over the screen as you race. Key: G">GUIDE</button><button id="skinBtn" title="The screen's skin: LCD, Smooth (no lines between the dots) or Classic (the plain pixels). Key: L">SKIN</button><button id="fs">FULL</button><a id="rom" href="fsub2.gbc" download="fsub.gbc" title="The game for the Game Boy Color, fsub.gbc: for a Game Boy Color flash cart, or any Game Boy Color emulator (a handheld's Roms/GBC folder)">ROM .gbc</a><a id="romgb" href="fsub2-gb.gbc" download="fsub.gb" title="The same game for the original Game Boy, fsub.gb (30 pictures a second): for a Game Boy flash cart or emulator (a handheld's Roms/GB folder)">ROM .gb</a><a id="other" href="../fsub0/" title="The F-Sub Prototype, the first version, for the original Game Boy">Prototype</a><a id="more" href="../makingfsub/#f2" title="How fsub draws true corners on a Game Boy"><span class="long">How it works</span><span class="short">How?</span></a></div>
+  <div id="top"><button data-k="select">SELECT</button><button data-k="start">START</button><span id="msg">Loading…</span><button id="lobbyBtn" title="Chat, and race somebody in another browser">LOBBY<span class="dot" hidden></span></button><button id="ghostBtn" title="Race your best time on this track: it comes back as the other car (set when you finish a race)">GHOST</button><button id="guideBtn" title="The guide: what to press, and when, shown over the screen as you race. Key: G">GUIDE</button><button id="skinBtn" title="The screen's skin: LCD, Smooth (no lines between the dots) or Classic (the plain pixels). Key: L">SKIN</button><button id="fs">FULL</button><a id="splitBtn" href="split.html" title="Two players at this keyboard, side by side: player 1 on the arrow keys, player 2 on W A S D (no network needed)">SPLIT</a><a id="rom" href="fsub2.gbc" download="fsub.gbc" title="The game for the Game Boy Color, fsub.gbc: for a Game Boy Color flash cart, or any Game Boy Color emulator (a handheld's Roms/GBC folder)">ROM .gbc</a><a id="romgb" href="fsub2-gb.gbc" download="fsub.gb" title="The same game for the original Game Boy, fsub.gb (30 pictures a second): for a Game Boy flash cart or emulator (a handheld's Roms/GB folder)">ROM .gb</a><a id="other" href="../fsub0/" title="The F-Sub Prototype, the first version, for the original Game Boy">Prototype</a><a id="more" href="../makingfsub/#f2" title="How fsub draws true corners on a Game Boy"><span class="long">How it works</span><span class="short">How?</span></a></div>
   <canvas id="screen" width="160" height="144"></canvas>
   <div id="pads">
     <div id="stick">drag here, or on the picture, to steer<div id="knob"></div></div>
@@ -138,6 +141,7 @@ summary{font-weight:bold;padding:8px 0} p{margin:.5em 0} a{color:#8af}
 <p><b>Records and your ghost:</b> each track keeps your best lap and best race in this browser, for each car (the menu shows them). Press <b>GHOST</b> and your best race on the track in that car comes back as the other car, frame for frame: the page sets MODE to LINK for it, so press GAS and race yourself (RIVALS NONE for just the two of you). Against the rivals you must also be in a place by the end of each lap (7th, then 5th; over five laps 7th, 6th, 5th, 4th), or you are OUT: your place blinks while you are behind it (not in MODE LEARN, where you race them and are never put out).</p>
 <p><b>Guide:</b> press <b>GUIDE</b> (or G) and the page reads the race out of the Game Boy's memory and shows what to press a moment before you need to: <b>BOOST</b> on a clear straight, <b>BRAKE</b> before a bend (in time, as a person reacts), <b>COAST</b> round its inside and <b>GAS</b> from half way (slow in, fast out), <b>BRAKE</b> to crawl over the pit when you are hurt, <b>NOSE DOWN</b> or <b>NOSE UP</b> in the air, and which way to steer, round a barrier, off the dirt or onto the inside of a bend (and when to let go). On a touch screen it lights the buttons too.</p>
 <p><b>Two players, two browsers:</b> pair up first: open the LOBBY and press <b>Race</b> next to somebody's name, or press <b>Invite a friend</b> and send them the link. Once you are paired, the menu's MODE is set to <b>LINK</b> for you: both press GAS, and the race starts by itself when you are both waiting (2P). Whoever asked, or invited, hosts: the host's TRACK and RIVALS count for both. Each Game Boy runs its own car and two rivals and shows the other player's too (a few frames late, as a link cable between two consoles would), so each of you races five others; with <b>RIVALS NONE</b> it is just the two of you, heads up. LINK without a partner is an empty track. Keep the page in front: a tab in the background stops, and the link drops.</p>
+<p><b>Two players, one keyboard:</b> <a href="split.html">SPLIT</a> (on a computer) puts two Game Boys side by side, already linked, with no network needed: player 1 has ←→ to steer, ↑ to accelerate, ↓ to brake and Enter to boost; player 2 has A and D, W, S and Tab. In the menu either player picks the TRACK, RIVALS and COLOUR for both, each their own CAR, and Enter or Tab starts; Esc goes back to the menu.</p>
 <p><b>Skin:</b> <button data-look="lcd">LCD</button><button data-look="smooth">Smooth</button><button data-look="classic">Classic</button> (or SKIN, or the L key). LCD is the Game Boy Color's screen: its dots with the gaps between them, colours a little washed out as that unlit screen's were, and a liquid crystal that takes a moment to change. Smooth is the same without the lines between the dots; Classic the plain pixels in full colour.</p>
 <p>Download the ROM: <a id="rom2" href="fsub2.gbc" download="fsub.gbc">fsub.gbc (Game Boy Color)</a> or <a id="rom2gb" href="fsub2-gb.gbc" download="fsub.gb">fsub.gb (original Game Boy)</a> · <a href="../fsub0/">the F-Sub Prototype, the first version (original Game Boy)</a> · emulator: <a href="https://github.com/binji/binjgb">binjgb</a> (MIT), with link-cable hooks · lobby: lobbylink</p>
 </details>
@@ -182,6 +186,7 @@ const keyMap={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',
     const colour=gbPage?'../fsub/fsub2.gbc':(build&&!isGb?base:'fsub2')+'.gbc', colourName=build&&!isGb?'fsub-'+build+'.gbc':'fsub.gbc';
     for(const id of ['rom','rom2']){const a=document.getElementById(id); if(a){a.href=colour; a.download=colourName;}}
     for(const id of ['romgb','rom2gb']){const a=document.getElementById(id); if(a){a.href=gbPage?'fsub2.gbc':'fsub2-gb.gbc'; a.download='fsub.gb';}}
+    if(build) document.getElementById('splitBtn').href='split.html?build='+build;
     const symP=fetch(base+'.sym').then(r=>r.ok?r.text():'').catch(()=>'');
     const m=await Binjgb();
     const romR=await fetch(base+'.gbc'); if(!romR.ok) throw new Error('no such build: '+base);

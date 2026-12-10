@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FSUB Racer: split screen</title>
+<style>
+/* Two players at one keyboard: two Game Boys side by side, a link cable between them inside
+   the page (no network: web/link.js with each end handed straight to the other). */
+*{-webkit-user-select:none;user-select:none;box-sizing:border-box}
+html,body{margin:0;background:#111;color:#ddd;font:14px sans-serif;text-align:center;overflow:hidden}
+#wrap{height:100vh;height:100dvh;display:flex;flex-direction:column;align-items:center;background:#111}
+#top{display:flex;gap:8px;align-items:center;justify-content:center;width:100%;padding:6px;flex:none;height:44px}
+#msg{flex:1;font-size:12px;color:#aaa;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#msg.act{color:#111;background:#fc6;font-weight:bold;border-radius:6px;padding:3px 7px}
+#top button,#solo{flex:none;font:bold 12px sans-serif;padding:8px 12px;border-radius:9px;border:2px solid #666;background:#222;color:#ddd;text-decoration:none;white-space:nowrap}
+#solo{color:#8af}
+:root{--bz:9px}
+#screens{flex:1;display:flex;gap:calc(2*var(--bz) + 18px);align-items:center;justify-content:center;width:100%;min-height:0}
+.seat{display:flex;flex-direction:column;align-items:center;gap:calc(var(--bz) + 8px)}
+canvas{image-rendering:pixelated;aspect-ratio:160/144;background:#3e414c;flex:none;border-radius:3px;
+  width:min(calc(50vw - 2*var(--bz) - 22px),calc((100dvh - 44px - 76px - 2*var(--bz))*160/144));
+  box-shadow:0 0 0 var(--bz) #3e414c,0 0 0 calc(var(--bz) + 1px) #2a2c33,0 6px 22px calc(var(--bz) - 2px) rgba(0,0,0,.65)}
+body.classic canvas{box-shadow:none;border-radius:0;background:#000}
+.keys{font-size:13px;color:#aaa;line-height:1.5}
+.keys b{color:#fc6;letter-spacing:.05em}
+.keys kbd{font:bold 12px sans-serif;color:#ddd;background:#222;border:1px solid #666;border-radius:5px;padding:1px 6px}
+</style></head><body>
+<div id="wrap">
+  <div id="top"><a id="solo" href="./" title="Back to the one-player page (and the lobby, for a race against another browser)">1 PLAYER</a><button id="menuBtn" title="Both players back to the menu. Key: Esc or Backspace">MENU</button><span id="msg">Loading…</span><button id="skinBtn" title="The screen's skin: LCD, Smooth or Classic. Key: L">SKIN</button><button id="fs" title="Key: F">FULL</button></div>
+  <div id="screens">
+    <div class="seat"><canvas id="screen1" width="160" height="144"></canvas>
+      <div class="keys"><b>PLAYER 1</b><br><kbd>←</kbd> <kbd>→</kbd> steer · <kbd>↑</kbd> accelerate · <kbd>↓</kbd> brake · <kbd>Enter</kbd> boost</div></div>
+    <div class="seat"><canvas id="screen2" width="160" height="144"></canvas>
+      <div class="keys"><b>PLAYER 2</b><br><kbd>A</kbd> <kbd>D</kbd> steer · <kbd>W</kbd> accelerate · <kbd>S</kbd> brake · <kbd>Tab</kbd> boost</div></div>
+  </div>
+</div>
+<script src="binjgb.js"></script>
+<script type="module">
+import { Cable, EV_SERIAL } from "./link.js";
+import { createScreen, LOOKS, OLD_LOOKS } from "./lcd.js";
+const TICKS_PER_SEC=4194304, AUDIO_FRAMES=4096, MAX_SEC=5/60;
+const EV_FRAME=1, EV_AUDIO=2, EV_TICKS=4, SLICE=12288;   // (the two Game Boys take turns, ~3 ms of their time each: link.js)
+const MODE_LINK=2, STATE_DONE=2;
+const ROW_TRACK=0, ROW_LEVEL=2, ROW_MODE=3, ROW_COLOUR=5;   // the menu's lines: wTrack + row (src/menu.asm)
+const ac=new (window.AudioContext||window.webkitAudioContext)();
+const msg=document.getElementById('msg');
+let note='', noteUntil=0;
+const say=(t,ms=2500)=>{note=t; noteUntil=performance.now()+ms;};
+// Each player's keys, by what they do.  In the menu ↑↓ (W S) pick a line, ←→ (A D) change it and
+// Enter (Tab) starts; in a race ↑ (W) is the gas, ↓ (S) the brake and Enter (Tab) the boost
+// (and, once the race is over, the same race again).
+const SEATS=[{ArrowLeft:'L',ArrowRight:'R',ArrowUp:'U',ArrowDown:'D',Enter:'X'},{KeyA:'L',KeyD:'R',KeyW:'U',KeyS:'D',Tab:'X'}];
+const KEYS=['up','down','left','right','A','B','select','start'];
+(async()=>{
+  try{
+    // (?build=NAME plays another build of the game, as the one-player page does.)
+    const build=(/^[a-z0-9]{1,16}$/.exec(new URLSearchParams(location.search).get('build')||'')||[''])[0], base='fsub2'+(build?'-'+build:'');
+    document.getElementById('solo').href='./'+(build?'?build='+build:'');
+    const [symText,romBuf]=await Promise.all([fetch(base+'.sym').then(r=>r.ok?r.text():''),
+      fetch(base+'.gbc').then(r=>{if(!r.ok) throw new Error('no such build: '+base); return r.arrayBuffer();})]);
+    const rom=new Uint8Array(romBuf);
+    const sym={}; for(const l of symText.split('\n')){const x=/^[0-9a-f]+:([0-9a-f]{4}) (\w+)\s*$/i.exec(l); if(x) sym[x[2]]=parseInt(x[1],16);}
+    for(const s of ['wInMenu','wTrack','wState','hMenuWas','hMenuDirty']) if(sym[s]===undefined) throw new Error('this build has no split screen ('+s+' is not in '+base+'.sym)');
+    const colourRow=(rom[0x143]&0x80)!==0;   // (the original Game Boy's menu has no COLOUR line)
+    let look='lcd'; try{const v=localStorage.getItem('fsub2:look'); if(LOOKS[v]) look=v; else if(OLD_LOOKS[v]) look=OLD_LOOKS[v];}catch(err){}
+
+    // One Game Boy: its own copy of the emulator, its screen, and its sound a little to its side.
+    const gameBoy=async i=>{
+      const m=await Binjgb();
+      const size=(rom.length+0x7fff)&~0x7fff, ptr=m._malloc(size);
+      new Uint8Array(m.HEAP8.buffer,ptr,size).fill(0).set(rom);
+      const e=m._emulator_new_simple(ptr,size,ac.sampleRate,AUDIO_FRAMES,2);
+      if(!e) throw new Error('Invalid ROM');
+      m._emulator_set_default_joypad_callback(e,m._joypad_new());
+      const out=ac.createStereoPanner?ac.createStereoPanner():ac.createGain();
+      if(out.pan) out.pan.value=i?0.5:-0.25;
+      out.connect(ac.destination);
+      return {i,m,e,out,audioT:0,left:0,target:0,gen:-1,
+        fb:new Uint8Array(m.HEAP8.buffer,m._get_frame_buffer_ptr(e),m._get_frame_buffer_size(e)),
+        ab:new Uint8Array(m.HEAP8.buffer,m._get_audio_buffer_ptr(e),m._get_audio_buffer_capacity(e)),
+        screen:createScreen(document.getElementById('screen'+(i+1)),{look}),
+        held:{},pad:{},auto:{},cur:{},redraw:new Set(),
+        rd:a=>m._emulator_read_mem(e,a), wr:(a,v)=>m._emulator_write_mem(e,a,v), ticks:()=>m._emulator_get_ticks_f64(e)};
+    };
+    const gbs=[await gameBoy(0),await gameBoy(1)];
+    const inMenu=g=>g.rd(sym.wInMenu)===1, over=g=>g.rd(sym.wState)>=STATE_DONE;
+
+    // The cable: each end's messages go straight to the other end, and its clock is the Game
+    // Boys' own time (so a page left in the background picks up where it stopped).  Player 1's
+    // Game Boy calls, so its track and rivals count; the menus are kept the same anyway.
+    let linkErrors=0;
+    const linkStep=f=>{try{f();}catch(err){if(linkErrors++<5) console.error('link:',err);}};
+    const now=()=>gbs[0].ticks()*1000/TICKS_PER_SEC;
+    gbs.forEach((g,i)=>{g.cable=new Cable({m:g.m,e:g.e,now,log:l=>console.log('P'+(i+1)+' '+l),send:b=>gbs[1-i].cable.receive(b)});});
+    gbs[0].cable.plug(true,true); gbs[1].cable.plug(false,false);
+
+    // Keys.
+    const apply=g=>{
+      const h=g.held, p=g.pad, a=g.auto, menu=inMenu(g);
+      const want=menu?{up:h.U,down:h.D,left:h.L,right:h.R,start:h.X||a.start,select:a.select}
+        :{left:h.L,right:h.R,B:h.U,down:h.D,up:h.X,start:(h.X&&over(g))||a.start,select:a.select};
+      for(const k of KEYS){const v=!!(want[k]||p[k]); if(g.cur[k]!==v){g.cur[k]=v; g.m['_set_joyp_'+k](g.e,v?1:0);}}};
+    const wrap=document.getElementById('wrap');
+    const toggleFS=()=>{try{ if(document.fullscreenElement) document.exitFullscreen(); else wrap.requestFullscreen(); }catch(err){}};
+    const setLook=v=>{for(const g of gbs) g.screen.look=v; document.body.classList.toggle('classic',v==='classic'); try{localStorage.setItem('fsub2:look',v);}catch(err){}};
+    const nextLook=()=>{const ks=Object.keys(LOOKS); setLook(ks[(ks.indexOf(gbs[0].screen.look)+1)%ks.length]); say('Skin: '+LOOKS[gbs[0].screen.look].name);};
+    setLook(look);
+    document.getElementById('fs').addEventListener('click',toggleFS);
+    document.getElementById('skinBtn').addEventListener('click',nextLook);
+    addEventListener('keydown',ev=>{ac.resume();
+      if(ev.ctrlKey||ev.metaKey||ev.altKey) return;
+      if(ev.code==='KeyF'){if(!ev.repeat) toggleFS(); ev.preventDefault(); return;}
+      if(ev.code==='KeyL'){if(!ev.repeat) nextLook(); ev.preventDefault(); return;}
+      if(ev.code==='Escape'||ev.code==='Backspace'){toMenu(); ev.preventDefault(); return;}
+      for(const g of gbs){const k=SEATS[g.i][ev.code]; if(k){g.held[k]=1; apply(g); ev.preventDefault();}}});
+    addEventListener('keyup',ev=>{for(const g of gbs){const k=SEATS[g.i][ev.code]; if(k){g.held[k]=0; apply(g); ev.preventDefault();}}});
+    addEventListener('blur',()=>{for(const g of gbs){g.held={}; apply(g);}});
+    for(const t of ['pointerdown','click','keydown']) addEventListener(t,()=>{if(ac.state!=='running') ac.resume().catch(()=>{});},true);
+    // Controllers: the first is player 1's, the second player 2's (the one-player page's buttons).
+    const pollPads=()=>{
+      const pads=[...(navigator.getGamepads?navigator.getGamepads():[])].filter(p=>p&&p.connected);
+      gbs.forEach((g,i)=>{const pad=pads[i], p={};
+        if(pad){const B=n=>pad.buttons[n]&&pad.buttons[n].pressed;
+          if(B(0)||B(2)||B(5)||B(7)) p.B=1; if(B(1)||B(3)||B(4)||B(6)) p.A=1; if(B(9)) p.start=1;
+          if(B(12)) p.up=1; if(B(13)) p.down=1; if(B(14)) p.left=1; if(B(15)) p.right=1;
+          const x=pad.axes[0]||0,y=pad.axes[1]||0;
+          if(y<-0.5)p.up=1; if(y>0.5)p.down=1; if(x<-0.5)p.left=1; if(x>0.5)p.right=1;}
+        g.pad=p;});};
+
+    // Together into a race and together back to the menu: when one Game Boy goes, the page
+    // presses the buttons that take the other the same way (Start out of the menu; Select and
+    // Start into it).  Out of the menu both wait in link mode, and the page presses Start on
+    // player 1's to call player 2's (cable.autoCall), so there is nothing to set up.
+    let goal='menu', settled=false, booted=false, frameNo=0, autoUntil=0, autoNext=0, shared=null;
+    const toMenu=()=>{if(booted){goal='menu'; settled=false;}};
+    document.getElementById('menuBtn').addEventListener('click',toMenu);
+    const SHARED=colourRow&&sym.wColour!==undefined?[ROW_TRACK,ROW_LEVEL,ROW_COLOUR]:[ROW_TRACK,ROW_LEVEL];
+    const setRow=(g,row,v)=>{g.wr(sym.wTrack+row,v); g.redraw.add(row);};
+    const together=ms=>{
+      frameNo++;
+      const at=gbs.map(inMenu);
+      if(!booted){ if(at[0]&&at[1]) booted=true; else return; }
+      if(settled&&(at[0]!==(goal==='menu')||at[1]!==(goal==='menu'))){goal=goal==='menu'?'race':'menu'; settled=false;}
+      gbs.forEach((g,i)=>{
+        const there=at[i]===(goal==='menu');
+        g.auto.select=!there&&goal==='menu'?1:0;
+        g.auto.start=!there&&(goal==='menu'||frameNo%8<3)?1:0;});
+      const was=settled; settled=at[0]===(goal==='menu')&&at[1]===(goal==='menu');
+      if(settled&&goal==='menu'){
+        // One menu for both: TRACK, RIVALS and COLOUR are whatever either player last set (player
+        // 1's to begin with), and MODE stays LINK.  CAR and ENGINE are each player's own.
+        if(!was||!shared) shared=SHARED.map(r=>gbs[0].rd(sym.wTrack+r));
+        SHARED.forEach((r,n)=>{
+          const v=gbs.map(g=>g.rd(sym.wTrack+r));
+          if(v[0]!==shared[n]) shared[n]=v[0]; else if(v[1]!==shared[n]) shared[n]=v[1];
+          gbs.forEach((g,i)=>{if(v[i]!==shared[n]) setRow(g,r,shared[n]);});});
+        for(const g of gbs) if(g.rd(sym.wTrack+ROW_MODE)!==MODE_LINK) setRow(g,ROW_MODE,MODE_LINK);
+      }
+      if(settled&&goal==='race'&&gbs[0].cable.autoCall()&&ms>autoNext){autoUntil=ms+100; autoNext=ms+2000;}
+      if(ms<autoUntil) gbs[0].auto.start=1;
+      for(const g of gbs) apply(g);};
+    // Between a Game Boy's turns:
+    //  - a menu line the page changed is drawn again, as the menu draws a line the player left
+    //    (hMenuWas with hMenuDirty), asked for only while the menu waits for the next picture;
+    //  - a player who starts the race again (wGen flips) may have moved COLOUR on an hour: the
+    //    other Game Boy, which follows a moment later, gets the same hour first;
+    //  - player 2's Game Boy plays its car and its bumps but no music (the song's channels are
+    //    kept muted in the music driver), so the one song is player 1's.
+    const MUTE=sym.mute_channels, SONG=0x0d;   // (channels 1, 3 and 4; the engine has 2 and the effects borrow 4)
+    const between=g=>{
+      if(g.redraw.size&&inMenu(g)&&!g.rd(sym.hMenuDirty)){const ly=g.rd(0xff44);
+        if(ly<142||ly>146){const row=g.redraw.values().next().value; g.redraw.delete(row); g.wr(sym.hMenuWas,row); g.wr(sym.hMenuDirty,1);}}
+      if(sym.wGen!==undefined){const gen=g.rd(sym.wGen);
+        if(gen!==g.gen){ if(g.gen>=0&&SHARED.includes(ROW_COLOUR)&&!inMenu(g)) gbs[1-g.i].wr(sym.wColour,g.rd(sym.wColour)); g.gen=gen; }}
+      if(g.i===1&&MUTE!==undefined){const v=g.rd(MUTE); if((v&SONG)!==SONG) g.wr(MUTE,v|SONG);}};
+
+    const pushAudio=g=>{
+      if(ac.state!=='running') return;
+      const t=ac.currentTime; g.audioT=g.audioT||t+0.1;
+      if(g.audioT<t){g.audioT=t+0.1;return;}
+      const b=ac.createBuffer(2,AUDIO_FRAMES,ac.sampleRate), l=b.getChannelData(0), r=b.getChannelData(1), ab=g.ab;
+      for(let i=0;i<AUDIO_FRAMES;i++){l[i]=ab[2*i]*0.5/255;r[i]=ab[2*i+1]*0.5/255;}
+      const s=ac.createBufferSource(); s.buffer=b; s.connect(g.out); s.start(g.audioT); g.audioT+=AUDIO_FRAMES/ac.sampleRate;};
+    const runTo=(g,until)=>{for(;;){const ev=g.m._emulator_run_until_f64(g.e,until);
+      if(ev&EV_SERIAL) linkStep(()=>g.cable.serial());
+      if(ev&EV_FRAME) g.screen.frame(g.fb);
+      if(ev&EV_AUDIO) pushAudio(g);
+      if(ev&EV_TICKS){linkStep(()=>g.cable.tick()); break;}}};
+    const showMsg=()=>{let t, act=false;
+      if(performance.now()<noteUntil) t=note;
+      else if(ac.state!=='running') t='Sound is off: press a key';
+      else if(!settled) t=goal==='menu'?'Back to the menu…':'Starting…';
+      else if(goal==='menu') t='Menu: either player picks TRACK, RIVALS and COLOUR for both; CAR is your own · Enter or Tab starts the race';
+      else if(!gbs[0].cable.role) t='Linking the two Game Boys…';
+      else if(over(gbs[0])||over(gbs[1])){t='Enter or Tab: the same race again · Esc: back to the menu'; act=true;}
+      else t='Esc (or Backspace): back to the menu · F: fullscreen · L: skin';
+      if(msg.textContent!==t) msg.textContent=t; msg.classList.toggle('act',act);};
+    let last=0;
+    const raf=ms=>{requestAnimationFrame(raf); pollPads(); linkStep(()=>together(ms)); showMsg();
+      const s=ms/1000, d=Math.min(Math.max(s-(last||s),0),MAX_SEC); last=s;
+      for(const g of gbs) g.target=Math.floor(g.ticks()+d*TICKS_PER_SEC-g.left);   // (whole ticks: the emulator stops at one)
+      for(let busy=true;busy;){busy=false;
+        for(const g of gbs){const t=g.ticks(); if(t>=g.target) continue;
+          busy=true; runTo(g,Math.min(g.target,t+SLICE)); linkStep(()=>between(g));}}
+      for(const g of gbs){g.left=(g.ticks()-g.target)|0; g.screen.draw();}};
+    requestAnimationFrame(raf);
+    window.__split={gbs,sym,state:()=>({goal,settled,booted,shared})};   // (for the tests)
+  }catch(err){msg.textContent='Failed to start: '+err; console.error(err);}
+})();
+</script></body></html>
