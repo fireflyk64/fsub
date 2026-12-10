@@ -261,9 +261,10 @@ SONGS["road3c"] = variant("road3", "Road 3c", dict(LONGING, **{  # the long one:
                arp="0.1.2.1.0.1.2.1.", bass="R.R.R.R.R.R.R.R.", drums="K...S...K.h.S.hh", fill=True),
 }), order="i1 r1 r2 b1 b2 c1 c2 r1 r3 d1 d2 r1 r2 b1 b2 c1 c2 r1 r3")
 SONGS["road3d"] = variant("road3", "Road 3d", LONGING, tempo=5)   # road3b, faster (179 bpm)
-# road3d, but its first 16 seconds at road3a's pace (the user, 2026-12-10): 149 bpm until bar 3 of r2
-# (row 160 = 16.07 s), then 179 bpm from there on, the loop included (the speed stays).
-SONGS["road3e"] = variant("road3", "Road 3e", dict(LONGING, r2=dict(speed={32: 5})), tempo=6)
+# road3d, but its opening at road3a's pace (the user, 2026-12-10: first "the first 16 seconds", then "if the
+# speedup happened right at the song transition it would sound better... so more like at 19 or 19.5"): 149 bpm
+# through i1 r1 r2, then 179 bpm from the bridge (b1, row 192 = 19.29 s) on, the loop included (the speed stays).
+SONGS["road3e"] = variant("road3", "Road 3e", dict(LONGING, b1=dict(speed={0: 5})), tempo=6)
 
 
 # ----------------------------------------------------------------------------------------
