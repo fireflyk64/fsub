@@ -2,7 +2,7 @@
 """Level 5's songs: four Game Boy reinterpretations of the recording road.opus, as hUGETracker files.
 
 From the recording (times in road.opus), each analysed for key, tempo, chords, bass and drums:
-  road1  47:07-48:32  D minor, 123 bpm: a D drone, then Bb | Bb | C | Gm D, then a breakdown
+  road1  47:07-48:32  see compose_road1.py: transcribed, not reinterpreted
   road2  44:30-47:07  G minor, 123 bpm: Gm | D | Eb | Cm over a Bb pedal, a D | Eb | Cm middle
   road3   4:53-7:44   D minor, 143 bpm: the two-bar arpeggio riff over Bb C | Dm, an F | A bridge
   road4   7:44-9:50   G, 103 bpm: Eb | G rock pedal, then a G minor section with a G-Bb-G call
@@ -83,38 +83,8 @@ def near(pc, around):
 #   bass: R root, O root an octave up, F fifth, '.' none    drums: K kick, S snare, h hat, o open hat
 SONGS = {}
 
-SONGS["road1"] = dict(      # 47:07-48:32: D drone intro, Bb Bb C Gm-D groove, F-G-A breakdown
-    title="Road 1", tempo=6, lead_duty=2, arp_duty=1, lead_vol=12, arp_vol=6,
-    wave=[15, 15, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 0, 0, 1, 2, 4, 6, 8, 10,
-          12, 13, 14, 15, 15, 15],
-    arp_low=62,
-    sections={
-        "i1": dict(chords="D5 | D5 | D5 | D5",
-                   lead="D5:2 D5:2 D6:2 .:2 D5:2 .:2 D4:2 D5:2 .:2 D5:2 D4:2 .:2 D5:2 .:2 A5:2 G5:2 "
-                        "D5:2 D5:2 D6:2 .:2 D5:2 .:2 D4:2 D5:2 .:2 D5:2 D4:2 .:2 D5:2 .:2 A5:2 G5:2",
-                   arp="0.2.0.2.0.2.0.2.", bass="R.......R.....R.", drums="h.h.h.h.h.h.h.hh"),
-        "i2": dict(chords="Dm | Dm | G/D | A/D",
-                   lead=None, arp="0.2.1.2.0.2.1.2.", bass="R.R.O.R.R.R.O.R.", drums="K.h.K.h.K.h.K.hS"),
-        "a1": dict(chords="Bbmaj7 | Bbmaj7 | C | Gm D",
-                   lead="F5:2 Bb5:2 D6:4 C6:2 Bb5:2 A5:4 F5:2 Bb5:2 D6:4 F6:4 E6:2 D6:2 "
-                        "E6:4 C6:2 G5:2 C6:4 E6:4 D6:4 Bb5:4 A5:4 F#5:4",
-                   arp="0.1.2.1.0.1.2.1.", bass="R.R.O.R.R.R.O.R.", drums="K.h.S.hKK.h.S.hh"),
-        "a2": dict(chords="Bbmaj7 | Bbmaj7 | C | Gm D",
-                   lead="F5:2 Bb5:2 D6:4 C6:2 Bb5:2 A5:4 F5:2 Bb5:2 D6:4 F6:4 G6:2 F6:2 "
-                        "E6:4 G6:4 E6:2 C6:2 G5:4 Bb5:2 A5:2 G5:2 Bb5:2 A5:8",
-                   arp="0.1.2.1.0.1.2.1.", bass="R.R.O.R.R.R.O.R.", drums="K.h.S.hKK.h.S.hh", fill=True),
-        "b1": dict(chords="Dm | Bbmaj7 | F | C",
-                   lead="A5:2 G5:2 F5:2 E5:2 F5:4 D5:4 F5:2 G5:2 A5:4 G5:4 F5:4 "
-                        "A5:2 Bb5:2 C6:4 A5:4 F5:4 G5:2 A5:2 G5:2 F5:2 E5:4 C5:4",
-                   arp="01210121", bass="R...R...R...R.O.", drums="K.h.h.h.S.h.h.h."),
-        "b2": dict(chords="Dm | Bbmaj7 | Gm | A",
-                   lead="A5:2 G5:2 F5:2 E5:2 F5:4 D5:4 F5:2 G5:2 A5:4 Bb5:4 D6:4 "
-                        "D6:2 C6:2 Bb5:4 G5:4 Bb5:4 A5:4 C#6:4 E6:4 A6:4",
-                   arp="01210121", bass="R...R...R...R.O.", drums="K.h.h.h.S.h.h.h.", fill=True),
-    },
-    order="i1 i2 a1 a2 b1 b2 a1 a2",
-    loop_to=2,
-)
+# road1 is a transcription now: tools/compose_road1.py (the user, 2026-12-10: "sounds nothing at all like
+# the recording"). This file's reinterpretation of it is in git history (fsub 7314761).
 
 SONGS["road2"] = dict(      # 44:30-47:07: Gm D Eb Cm under a Bb pedal; D Eb Cm middle; Bb F lift
     title="Road 2", tempo=6, lead_duty=1, arp_duty=2, lead_vol=12, arp_vol=6,
