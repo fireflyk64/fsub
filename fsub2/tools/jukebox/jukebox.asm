@@ -35,6 +35,8 @@ Start:
     ld [rROMB0], a
     ld hl, SONG
     call hUGE_init
+    ld a, 1
+    ld [wPlaying], a                        ; (play.py records from here: not the boot ROM's chime)
     ld a, IEF_VBLANK
     ldh [rIE], a
     xor a
@@ -58,3 +60,4 @@ VBlank:
 
 SECTION "notes", WRAM0
 wNoteTable:: ds 144
+wPlaying:: ds 1

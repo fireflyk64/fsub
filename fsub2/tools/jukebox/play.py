@@ -25,6 +25,10 @@ sym = {l.split()[1]: int(l.split()[0].split(":")[-1], 16) for l in open(f"{tmp}/
 mask = sum(1 << (c - 1) for c in mute)    # hUGE's mute_channels, as the game's hUGE_mute_channel sets it
 chunks = []
 frames = int(secs * 59.7275)
+pb.memory[sym["wPlaying"]] = 0
+while not pb.memory[sym["wPlaying"]]:      # the boot ROM runs first (and chimes): leave it out
+    pb.tick(1, False, True)
+    pb.sound.ndarray
 for f in range(frames):
     pb.tick(1, False, True)
     if mask:
@@ -32,7 +36,9 @@ for f in range(frames):
     chunks.append(np.array(pb.sound.ndarray).copy())
 pb.stop(save=False)
 a = np.concatenate(chunks).reshape(-1, 2).astype(np.float32)
-a = np.clip((a - a.mean(axis=0)) * 500, -32000, 32000).astype(np.int16)
+a = (a - a.mean(axis=0)) * 500
+a[:240] *= np.linspace(0, 1, 240)[:, None]   # 5 ms in, so the first sample does not click
+a = np.clip(a, -32000, 32000).astype(np.int16)
 with wave.open(out, "wb") as w:
     w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000); w.writeframes(a.tobytes())
 print(out, len(a) / 48000, "s")
