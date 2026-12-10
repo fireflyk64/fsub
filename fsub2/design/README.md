@@ -41,4 +41,5 @@ In the game, COLOUR mode paints these greys in each track's colours for the hour
 | `sound/*.uge` | the four songs as hUGETracker files (race = NEO CITY, ocean = BLUE DEEP, wind = GOLD WIND, port = OLD PORT; check SongBank in fzero.asm for the mapping), and *.huge.asm: the same as hUGEDriver data |
 | `sound/sfx.txt` | the sound effects' data, verbatim |
 | `screens/*.png` | the game as it is (binjgb, x3): menu, the grid, and moments of a lap on each track |
+| `sound/road1..4.uge` | level 5's four songs (not yet in the game): Game Boy reinterpretations of the recording road.opus (road1 47:07-48:32, road2 44:30-47:07, road3 4:53-7:44, road4 7:44-9:50), seeded by `tools/compose_road.py`; hear one with `tools/jukebox/play.py SONG.uge OUT.wav SECONDS [--mute 2]` (--mute 2 = as in a race, the engine on channel 2) |
 | `sound/*_ingame.wav` | the first 25 seconds of a race on each track as heard (music + engine + effects), 22 kHz mono 8-bit |
