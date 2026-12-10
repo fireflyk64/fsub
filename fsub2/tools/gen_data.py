@@ -34,7 +34,7 @@ NONE_SCX = 48
 # A gap in the road (OLD PORT; src/objects.asm "The gap"): where in its pad's chunk it begins
 # and how long it is (units), and the map rows that are the ground's over again with no road.
 GAP_FROM = 96
-GAP_LEN = 128
+GAP_LEN = 416                     # (even; to the end of the chunk after the pad's)
 GAP_ROW0 = 14
 GAP_ROWS = 11
 GAP_SCY = (GAP_ROW0 * 8 - 1 - HORIZON_Y) & 255        # (a row's line - HORIZON_Y - d)
@@ -149,7 +149,7 @@ def gap_lines(s, theta, chunk):
     if t & 0x2000:
         t -= 0x4000
     hi, lo = t >> 8, t & 255
-    if not (0 <= hi < 3 or (hi == 3 and lo < 128) or (hi == -1 and lo >= 256 - (GAP_LEN + 208 - RIV_NEAR_Z))):
+    if not -(GAP_LEN + 208 - RIV_NEAR_Z) <= t < 896:
         return None
     th = (theta >> 8) & 0xFFFF
     h = ((th >> 8) + 32) & 255
@@ -157,7 +157,7 @@ def gap_lines(s, theta, chunk):
         return None
     c = road.COS[h * 4 + ((th & 255) >> 6)]
     zs = 208 + ((t * c) >> 8)
-    ze = zs + ((GAP_LEN * c) >> 8)
+    ze = zs + (((GAP_LEN // 2) * c) >> 7)
 
     def line(z):
         if z < RIV_NEAR_Z:

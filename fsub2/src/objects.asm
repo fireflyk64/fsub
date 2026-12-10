@@ -28,22 +28,22 @@ DEF KIND_PAD    EQU 4
 DEF POUNCE_BEHIND EQU 48                    ; units behind the player a pouncing rival turns up
 DEF KIND_BARRIER EQU 5                      ; (its lane in bits 3 and 4)
 DEF KIND_GAP    EQU 6                       ; the jump pad before a gap in the road
-; The gap (OLD PORT): a stretch with no road, the city under it.  It is in its pad's chunk
-; (wGapChunk; the pad is in the middle of the road, OBJ_OFS in), on a straight.  The pad throws
-; every car the same (GapVZ) and the fall is slow, so a flight is as long at any speed: across
-; with a third of the car's top speed or more.  On the ground in the gap, or coming down in
-; it, the car is gone.  Rivals all fly it (MoveRivals).
-; (GAP_FROM, GAP_LEN: where in the chunk it begins and how long it is; tools/gen_data.py)
+; The gap (OLD PORT): a stretch with no road, the city under it, from GAP_FROM units into its
+; pad's chunk (wGapChunk; the pad is in the middle of the road, OBJ_OFS in) for GAP_LEN units
+; (tools/gen_data.py; to the end of the next chunk), on a straight.  The pad throws every car
+; the same (GAP_VZ) and the fall is slow, so a flight is as long at any speed and as far as
+; the speed takes it: across at GAP_NEED or more, nine tenths of the slower cars' top speed
+; (the owner: "the slowest car has to get up to maybe 90% of its usual speed and the faster
+; ones can still sail a bit lower by").  On the ground in the gap, or coming down in it, the
+; car is gone.  Rivals all fly it (MoveRivals).
 DEF GAP_G       EQU 10                      ; the fall off its pad (GRAVITY's three, 5/9 of them)
 DEF GAP_G_UP    EQU 8
 DEF GAP_G_DOWN  EQU 13
-; From the pad's near end to the gap's far one is OBJ_LEN + (GAP_FROM - OBJ_OFS) + GAP_LEN =
-; 184 units; with 6% over, 195.  A flight of T frames wants a take-off of T * GAP_G / 2, and
-; T = 195 / (a third of the top speed: the car's top less a half, src/drive.asm LoadCar).
-DEF GAP_REACH   EQU 195
-MACRO GAP_VZ                                ; \1 = the car's top (CarStats)
-    dw (GAP_REACH * 3 * GAP_G) / (2 * \1 - 1)
-ENDM
+; From the pad's near end to the gap's far one is GAP_REACH units.  A flight of T frames wants
+; a take-off of T * GAP_G / 2, and T = GAP_REACH / the speed that just clears it.
+DEF GAP_REACH   EQU OBJ_LEN + GAP_FROM - OBJ_OFS + GAP_LEN
+DEF GAP_NEED    EQU 27                      ; quarters of a unit a frame: 6.75
+DEF GAP_VZ      EQU (GAP_REACH * GAP_G * 2) / GAP_NEED
 DEF BARRIER_TILE EQU 36                     ; 14 tiles: 32, 24, 16, 8, 4 px wide
 DEF RAMP_TILE   EQU 68                      ; the jump pad's ramp: 14 tiles, as the barrier's
 DEF BOOM_TILE   EQU 50                      ; the wreck: four 8 x 16 pieces of noise, and four thinner
@@ -340,17 +340,8 @@ UpdateObjects:
     jr z, .jump
     cp KIND_GAP - KIND_JUMP
     jp nz, .pad
-    ; the gap's pad: the same throw whatever the speed (the car's own: GapVZ), and a slow fall
-    ld a, [wCar]
-    add a
-    add LOW(GapVZ)
-    ld l, a
-    adc HIGH(GapVZ)
-    sub l
-    ld h, a
-    ld a, [hl+]
-    ld e, a
-    ld d, [hl]
+    ; the gap's pad: the same throw whatever the speed or the car, and a slow fall
+    ld de, GAP_VZ
     ld a, 1
     ld [wFloat], a
     jr .vzSet
@@ -496,22 +487,23 @@ RivalPounce:
 Gravities:
     db GRAVITY, GRAVITY_UP, GRAVITY_DOWN
     db GAP_G, GAP_G_UP, GAP_G_DOWN
-GapVZ:                                      ; by car, as CarStats' tops
-    GAP_VZ 8
-    GAP_VZ 8
-    GAP_VZ 8
-    GAP_VZ 9
 
 ; Carry if the car is over the gap in the road.  Keeps bc, de.
 InGap:
     ld a, [wGapChunk]
-    ld hl, wS + 2
-    cp [hl]
-    jr nz, .road
-    dec hl
-    ld a, [hl]
+    cp $FF
+    jr z, .road
+    ld h, a
+    ld a, [wS + 1]
     sub GAP_FROM
-    cp GAP_LEN
+    ld l, a
+    ld a, [wS + 2]
+    sbc h                                   ; a, l = units past the gap's start
+    cp HIGH(GAP_LEN)
+    ret c
+    jr nz, .road
+    ld a, l
+    cp LOW(GAP_LEN)
     ret
 .road
     or a
@@ -550,12 +542,12 @@ GapLines:
     inc a
     ret z
     ld b, a
-    ld a, [wS + 2]                          ; (first, cheaply: not within five chunks of it)
+    ld a, [wS + 2]                          ; (first, cheaply: not within a few chunks of it)
     cpl
     add b
-    inc a
+    add 2
     and 63
-    cp 6
+    cp 8
     ret nc
     dec b
     ld a, [wS + 1]
@@ -575,11 +567,12 @@ GapLines:
     ld d, a                                 ; de = units from the car to the gap's start
     cp 4                                    ; (signed: from three and a half chunks before it
     jr c, .near                             ; to its end going off the bottom of the screen)
-    inc a
+    bit 7, d
+    ret z
+    ld hl, GAP_LEN + CAR_Z - RIV_NEAR_Z
+    add hl, de
+    bit 7, h
     ret nz
-    ld a, e
-    cp -(GAP_LEN + CAR_Z - RIV_NEAR_Z)
-    ret c
     jr .inSight
 .near
     cp 3
@@ -608,10 +601,16 @@ GapLines:
     pop bc
     push hl
     ld e, c
-    ld a, GAP_LEN
+    ld a, GAP_LEN / 2                       ; (its length x cos, in two halves: over 255)
     call MulU8
-    ld e, h
-    ld d, 0
+    ld a, l
+    rla
+    ld a, h
+    rla
+    ld e, a
+    ld a, 0
+    rla
+    ld d, a
     pop hl
     push hl
     add hl, de                              ; ... and the end's

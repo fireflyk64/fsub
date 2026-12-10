@@ -42,6 +42,7 @@ DEF LEAN_LY      EQU 76                     ; PlaceRivals starting this late lea
 DEF LEAN_SHOWN   EQU 2                      ; only the nearest cars' turning is worked out
 DEF HERO_LEAN    EQU 7                      ; the wheel's lock at which the player's car leans
 DEF HOP_TIME     EQU 44
+DEF GAP_OVER     EQU GAP_FROM + GAP_LEN + 8 - 40   ; a rival is in the air from the pad's near end (40 into its chunk) to here past it
 DEF R_SIZE       EQU 16
 DEF MAX_SHOWN    EQU 5                      ; rivals drawn at once
 DEF NSEG         EQU 5                      ; chunks ahead the road is summed over
@@ -739,11 +740,22 @@ ENDC
 .paceSet
     ; a jump pad in its chunk, just behind it, and in its lane: it takes off (seen from when
     ; it is next drawn; this look is its only one in the pad's stretch)
-    ld a, [wGapChunk]                       ; (the gap's pad: below)
+    ld a, [wGapChunk]                       ; (the gap: below)
+    cp $FF
+    jr z, .noGap
     ld d, a
+    ldh a, [hRofs]                          ; from the pad's near end to just past the gap's far
+    sub OBJ_OFS - OBJ_LEN                   ; one?
+    ld e, a
     ldh a, [hRchunk]
-    cp d
-    jr z, .gap
+    sbc d
+    cp HIGH(GAP_OVER)
+    jr c, .gap
+    jr nz, .noGap
+    ld a, e
+    cp LOW(GAP_OVER)
+    jr c, .gap
+.noGap
     ldh a, [hRofs]
     sub 64
     cp 64
@@ -782,10 +794,6 @@ ENDC
     ; look from just before the pad, and while it is over the gap it does not come down past
     ; the top of its flight (a slow one, or one reeling, would land short)
 .gap
-    ldh a, [hRofs]
-    sub OBJ_OFS - OBJ_LEN
-    cp GAP_FROM + GAP_LEN + 8 - (OBJ_OFS - OBJ_LEN)
-    jr nc, .paceDone
     ld a, l
     add R_HOP - R_PACE
     ld l, a

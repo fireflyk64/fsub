@@ -289,16 +289,21 @@ miss the pad and the car blows up; rivals all leap it; the player crosses by spe
 of energy cells or speed), with a speed in the top two thirds of the car's range.
 
 - **Where**: OLD PORT's middle jump pad (chunk 51, three chunks into the last straight) is the
-  gap's pad (`thing_table` in `tools/gen_data.py`, kind 6); the road is not there from 96 to
-  224 units into that chunk (`GAP_FROM`, `GAP_LEN`).  The barrier a chunk before, in line with
-  the pad, is gone.
-- **The pad** throws every car the same, whatever its speed, and the fall is slow (`GAP_G`
-  10 for the jump's 18; the nose works as in any jump), so a flight is about 78 frames at any
-  speed (69 for the COMET): 29 px high, and as far as the speed takes it.  The take-off is set
-  by the car's top speed (`GAP_VZ`), so that from the pad's near end the car is past the gap's
-  far end with a third of its top speed and 6% over.  Measured, coasting in: ARROW across at
-  2.5, in the gap at 2.33; COMET across at 2.79, in at 2.55.  At full speed it comes down two
-  chunks on.
+  gap's pad (`thing_table` in `tools/gen_data.py`, kind 6); the road is not there from 96
+  units into that chunk to the end of the next (`GAP_FROM`, `GAP_LEN` 416: a chunk and a
+  half).  The barrier a chunk before, in line with the pad, is gone.  (First it was 128
+  units, cleared at a third of top speed; the owner: "I just sail right past it... make the
+  gap longer so that the slowest car has to get up to maybe 90% of its usual speed and the
+  faster ones can still sail a bit lower by".)
+- **The pad** throws every car the same, whatever its speed or the car, and the fall is slow
+  (`GAP_G` 10 for the jump's 18; the nose works as in any jump), so a flight is 69 frames at
+  any speed, 24 px high, and as far as the speed takes it.  The take-off (`GAP_VZ`) is set so
+  that 6.75 a frame all the way (`GAP_NEED`, nine tenths of the ARROW's 7.5) just clears it
+  from the pad's near end.  Measured, the throttle held (the car still gains a little in the
+  air): the ARROW is across coming in at 6.54 (87% of its top) and in the gap at 6.33; the
+  COMET (top 8.5, slower to gain) across at 7.02, in at 6.52.  At a full 7.5 the car comes
+  down about 20 units past the far edge; the nose held up carries it 130 further, held down
+  drops it in.
 - **Gone**: on the ground in the gap (the pad missed), or coming down in it (too slow, or the
   nose held down at a low speed), `wHealth` is set to nothing, as for a landing off the road
   (`InGap`, `UpdateObjects`), in PRACTICE too.
