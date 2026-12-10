@@ -31,6 +31,23 @@ NONE_Y0 = 105                     # 7 map rows of ground with no road, far to ne
 NONE_DEPTHS = (60, 64, 68, 72, 76, 80, 85)
 NONE_FROM = 60                    # nearer than this a ground row cannot hide its road: use those
 NONE_SCX = 48
+# A gap in the road (OLD PORT; src/objects.asm "The gap"): where in its pad's chunk it begins
+# and how long it is (units), and the map rows that are the ground's over again with no road.
+GAP_FROM = 96
+GAP_LEN = 128
+GAP_ROW0 = 14
+GAP_ROWS = 11
+GAP_SCY = (GAP_ROW0 * 8 - 1 - HORIZON_Y) & 255        # (a row's line - HORIZON_Y - d)
+
+
+def gap_city():
+    """Per map row of the ground: how many tiles from the picture's edge are city, clear of the
+    road and its kerb on every line of the row (GapRows in src/main.asm)."""
+    out = []
+    for r in range(GAP_ROWS):
+        lo = min(row_left(m) - max(1, (m + 1) // 8) - 2 for m in range(8 * r, 8 * r + 8))
+        out.append(lo // 8)
+    return out
 
 
 def colour_numbers(path):
@@ -114,6 +131,67 @@ def finalize(left, right):
             out.append(((ROW_C[w] - d) & 255, (LA[w] - l) & 255))
         else:
             out.append(((ROW_N[w] - d) & 255, (176 - l - (w >> 1)) & 255))
+    return out
+
+
+def gap_chunk(track):
+    """The chunk the gap's pad is in, or None."""
+    t = thing_table(track)
+    return next((i for i, v in enumerate(t) if v & 7 == 6), None)
+
+
+def gap_lines(s, theta, chunk):
+    """The ground lines the gap is on (first, one past the last) for the car's wS and wTheta
+    (24 bits each), or None.  The assembly's GapLines, integer for integer."""
+    if chunk is None:
+        return None
+    t = (chunk * 256 + GAP_FROM - (s >> 8)) & 0x3FFF
+    if t & 0x2000:
+        t -= 0x4000
+    hi, lo = t >> 8, t & 255
+    if not (0 <= hi < 3 or (hi == 3 and lo < 128) or (hi == -1 and lo >= 256 - (GAP_LEN + 208 - RIV_NEAR_Z))):
+        return None
+    th = (theta >> 8) & 0xFFFF
+    h = ((th >> 8) + 32) & 255
+    if h >= 64:
+        return None
+    c = road.COS[h * 4 + ((th & 255) >> 6)]
+    zs = 208 + ((t * c) >> 8)
+    ze = zs + ((GAP_LEN * c) >> 8)
+
+    def line(z):
+        if z < RIV_NEAR_Z:
+            return D_END
+        if z - RIV_NEAR_Z < 256:
+            return min(int(round(H / z)), D_END)
+        if z >= 2048:
+            return D_TOP
+        return max(min(int(round(H / max(8 * (z >> 3) + 4, 1))), 255), D_TOP)
+    first, end = line(ze), line(zs)
+    return (first, end) if end > first else None
+
+
+def gap_scroll(lines, left, right, span):
+    """finalize()'s lines with the gap's (span: gap_lines) put in.  The assembly's GapScroll."""
+    if not span:
+        return lines
+    out = list(lines)
+    i = -1
+    for d in range(D_TOP, D_END):
+        if DMG and d > DMG_SPLIT and (d - DMG_SPLIT) % 2:
+            continue
+        i += 1
+        if not span[0] <= d < span[1]:
+            continue
+        l, r = left[d], right[d]
+        hw = min(int(round(2 * 84 * d / 104.0)), 255) >> 1
+        if l >= 49:
+            mid = (l + r) >> 1 if r < 208 else l + hw
+        elif 49 <= r < 208:
+            mid = r - hw
+        else:
+            mid = None
+        out[i] = (GAP_SCY, NONE_SCX if mid is None else (176 - mid) & 255)
     return out
 
 
@@ -507,11 +585,11 @@ def patch_tiles():
 
 
 def thing_table(track):
-    """Per chunk: 0 nothing, 1 dirt, 2 recharge, 3 jump pad, 4 boost pad (+ 128 on the right
-    side, + 64 in the middle); 5 + 8 * lane a barrier.  Every track has the pit: two recharge patches on the left
+    """Per chunk: 0 nothing, 1 dirt, 2 recharge, 3 jump pad, 4 boost pad, 6 the pad before a
+    gap in the road (+ 128 on the right side, + 64 in the middle); 5 + 8 * lane a barrier.  Every track has the pit: two recharge patches on the left
     after the line (gen_tracks.py RECHARGE).  (Not yet: 1, the tunnel's mouth.)"""
     kinds = {2: 5, 3: 5 | 8, 4: 5 | 16, 5: 5 | 24, 6: 1, 7: 1 | 128, 8: 4, 9: 4 | 128,
-             10: 2, 11: 2 | 128, 12: 3, 13: 3 | 128, 14: 3 | 64}
+             10: 2, 11: 2 | 128, 12: 3, 13: 3 | 128, 14: 3 | 64, 15: 6 | 64}
     # The owner found the race too hard on energy (2026-12-03: "fewer signs"): every other
     # barrier of the design is left out, but OLD PORT keeps all of its ("since it's old and all").
     bends = chunk_levels(track)
@@ -537,6 +615,12 @@ def thing_table(track):
     for n, k in enumerate(jumps):
         things.pop((k + 1) % 64, None)
         things[k] = 14 if n == 0 else 12
+    # OLD PORT's middle pad is the one before the gap in the road (6, src/objects.asm "The
+    # gap"): the road is not there from GAP_FROM to GAP_FROM + GAP_LEN units into the pad's
+    # chunk.  The barrier a chunk before it, in line with the pad, goes.
+    if track["name"] == "OLD PORT" and jumps:
+        things[jumps[0]] = 15
+        things.pop((jumps[0] - 1) % 64, None)
     out = [0] * 64
     out[1] = out[2] = 2
     for chunk, code in things.items():
@@ -879,6 +963,10 @@ def build():
     # --- a blob per track, the same layout in each (TRK_* in data.inc)
     scenery = bytearray()
     for t, track in enumerate(load_tracks()):
+        if gap_chunk(track) is not None:              # (the course map leaves the gap out)
+            from minimap import gen_minimap
+            assert gen_minimap.GAPS[t] == (gap_chunk(track) * 256 + GAP_FROM,
+                                           gap_chunk(track) * 256 + GAP_FROM + GAP_LEN)
         blob = bytes((3 * v) & 255 for v in chunk_levels(track))
         blob += bytes(track["pace_per_chunk"]) + bytes(thing_table(track))
         blob += bytes(v & 255 for v in track["wind_per_chunk"])
@@ -967,6 +1055,7 @@ def build():
     assert len(fwd) == 16384
     put("fwd.bin", fwd)
     put("cos.bin", road.COS)
+    put("gapcity.bin", gap_city())
     put("sina.bin", road.SINA)
 
     # --- driving tables, by heading in quarter steps: index (theta + 27 steps) * 4
@@ -996,6 +1085,8 @@ def build():
                      ("CH_HOLD", road.HOLD), ("CH_HOLDA", road.HOLDA), ("FWD_LEVELS", road.FWD_LEVELS), ("SHEAR_MAX", road.SHEAR_MAX),
                      ("SHEAR_LINES", road.SHEAR_LINES), ("XO_BASE", road.XO_BASE),
                      ("ROT_PAGE", ROT_PAGE), ("RIV_NEAR_Z", RIV_NEAR_Z),
+                     ("GAP_FROM", GAP_FROM), ("GAP_LEN", GAP_LEN), ("GAP_ROW0", GAP_ROW0),
+                     ("GAP_ROWS", GAP_ROWS), ("GAP_SCY", GAP_SCY),
                      ("TRK_TABLES", 0), ("TRK_SKY_MAP", 256), ("TRK_SKY_ATTR", 512),
                      ("TRK_GROUND_MAP", 768), ("TRK_GROUND_ATTR", 1280), ("TRK_TILES0", 1792),
                      ("TRK_TILES1", 5888), ("TRK_MAP", 9984), ("TRK_BGPAL", 11264),

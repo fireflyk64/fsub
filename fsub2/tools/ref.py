@@ -23,14 +23,17 @@ def s16(v):
 def expect(st, pics):
     p = road.frame_params(st["s"], s16(st["a"]), s16(st["theta"] >> 8), 3 * LEVELS[(st["s"] >> 16) & 63])
     left, right = road.render_spans(pics[p["si"]][p["cell"]], p["sub"], p["k"], p["ti"])
-    return p, left, right, gen_data.finalize(left, right)
+    lines = gen_data.finalize(left, right)
+    return p, left, right, gen_data.gap_scroll(lines, left, right, gen_data.gap_lines(st["s"], st["theta"], GAP))
 
 
 def main():
     out = sys.argv[1]
     t = int(sys.argv[2]) if len(sys.argv) > 2 else 0
     global LEVELS
+    global GAP
     LEVELS = chunk_levels(load_tracks()[t])
+    GAP = gen_data.gap_chunk(load_tracks()[t])
     with open(os.path.join(BUILD, f"road{t}_{roadgen.PIC_MAX}.pkl"), "rb") as f:
         _stamp, pics = pickle.load(f)
     with open(os.path.join(out, "states.json")) as f:

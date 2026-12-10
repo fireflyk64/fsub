@@ -739,6 +739,11 @@ ENDC
 .paceSet
     ; a jump pad in its chunk, just behind it, and in its lane: it takes off (seen from when
     ; it is next drawn; this look is its only one in the pad's stretch)
+    ld a, [wGapChunk]                       ; (the gap's pad: below)
+    ld d, a
+    ldh a, [hRchunk]
+    cp d
+    jr z, .gap
     ldh a, [hRofs]
     sub 64
     cp 64
@@ -772,6 +777,27 @@ ENDC
     add R_HOP - R_A
     ld l, a
     ld [hl], HOP_TIME
+    jr .paceDone
+    ; the gap in the road: every rival flies it, whatever its lane.  It takes off at its first
+    ; look from just before the pad, and while it is over the gap it does not come down past
+    ; the top of its flight (a slow one, or one reeling, would land short)
+.gap
+    ldh a, [hRofs]
+    sub OBJ_OFS - OBJ_LEN
+    cp GAP_FROM + GAP_LEN + 8 - (OBJ_OFS - OBJ_LEN)
+    jr nc, .paceDone
+    ld a, l
+    add R_HOP - R_PACE
+    ld l, a
+    ld a, [hl]
+    or a
+    jr nz, .flying
+    ld [hl], HOP_TIME
+    jr .paceDone
+.flying
+    cp HOP_TIME / 2
+    jr nc, .paceDone
+    ld [hl], HOP_TIME / 2
 .paceDone
 IF DEF(DMG)
     ; the cars themselves are moved once a picture, at its last frame's step, by as many

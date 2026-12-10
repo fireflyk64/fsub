@@ -717,6 +717,7 @@ ENDC
     ld hl, $9800
     ld bc, 14 * 32
     call Copy
+    call GapRows
     ld de, TRK + TRK_SKY_MAP
     ld hl, $9C00
     ld bc, 8 * 32
@@ -741,6 +742,7 @@ ELSE
     ld hl, $9800
     ld bc, 14 * 32
     call Copy
+    call GapRows
     ld de, TRK + TRK_SKY_ATTR
     ld hl, $9C00
     ld bc, 8 * 32
@@ -883,6 +885,7 @@ ENDC
     call LoadCar
     call InitRace
     call InitRivals
+    call FindGap
     call EngineApply
     call LinkResume
     ld a, HEALTH_MAX
@@ -1060,6 +1063,7 @@ ENDC
     LINK_PUMP
     PHASE 10
     call BuildPal
+    call GapScroll
     call SceneStep
 IF !DEF(DMG)
     PHASE 11
@@ -1110,6 +1114,79 @@ ENDC
     jp c, MainLoop
     ld [hl], a
     jp MainLoop
+
+; The ground's map, rows GAP_ROW0 on: its first GAP_ROWS rows over again with no road in them,
+; for the lines of a gap in the road (GapScroll).  No new tiles: in each half of a row the
+; city's tiles of that side (GapCity: how many of them are clear of the road and its kerb in
+; that row) are moved in to the middle, and repeated outward from there, so the city's lines
+; run in toward the horizon as they do beside the road.  Video memory's bank as it is set (the
+; attributes the same way).  (In bank 0, as the track's bank is in; a section of its own, to go
+; in one of bank 0's holes.)
+PUSHS
+SECTION "gap rows", ROM0
+GapRows:
+    ld de, GapCity
+    ld hl, $9800
+    ld b, GAP_ROWS
+.row
+    push bc
+    ld a, [de]
+    inc de
+    push de
+    ldh [hTmp], a
+    dec a
+    ld b, a                                 ; b = the city's tile, from the one by the kerb out
+    ld c, 15                                ; c = where it goes, from the middle out
+.tile
+    push hl
+    ld a, l
+    add b
+    ld e, a
+    ld d, h
+    ld a, [de]
+    push af                                 ; the left side's tile
+    ld a, l
+    add 31
+    sub b
+    ld e, a
+    ld a, [de]
+    push af                                 ; ... and the right's
+    ld de, GAP_ROW0 * 32
+    add hl, de
+    ld d, h
+    ld a, l
+    add 31
+    sub c
+    ld e, a
+    pop af
+    ld [de], a
+    ld a, l
+    add c
+    ld e, a
+    pop af
+    ld [de], a
+    pop hl
+    ld a, b
+    or a
+    jr nz, .same
+    ldh a, [hTmp]
+    ld b, a
+.same
+    dec b
+    ld a, c
+    dec c
+    or a
+    jr nz, .tile
+    ld de, 32
+    add hl, de
+    pop de
+    pop bc
+    dec b
+    jr nz, .row
+    ret
+GapCity:
+    INCBIN "{GEN}/gapcity.bin"
+POPS
 
 ; h = buffer page
 InitLines:
@@ -3120,6 +3197,8 @@ wRailCool: ds 1
 wHealth:   ds 1
 wDirt:     ds 1                             ; frames of dirt drag left
 wAir:      ds 1                             ; off a jump pad, in the air
+wFloat:    ds 1                             ; ... the gap's pad: the fall is slow
+wGapChunk: ds 1                             ; the chunk the gap in the road is in ($FF: none)
 wZ:        ds 2                             ; ... how high (pixels, 8.8)
 wVZ:       ds 2                             ; ... and rising how fast
 wLateCount: ds 2                            ; frames the rivals were left as they were (a meter)
@@ -3307,6 +3386,8 @@ hSortAt:   ds 1
 hEngineMode: ds 1
 hRlate:    ds 1
 hOk:       ds 1
+hGapD:     ds 1                             ; the gap in the road: its first ground line (GapLines)
+hGapN:     ds 1                             ; ... and how many lines it is on (0: out of sight)
 hSk:       ds 1
 hSc:       ds 1
 hPhi:      ds 2

@@ -27,6 +27,23 @@ DEF KIND_JUMP   EQU 3
 DEF KIND_PAD    EQU 4
 DEF POUNCE_BEHIND EQU 48                    ; units behind the player a pouncing rival turns up
 DEF KIND_BARRIER EQU 5                      ; (its lane in bits 3 and 4)
+DEF KIND_GAP    EQU 6                       ; the jump pad before a gap in the road
+; The gap (OLD PORT): a stretch with no road, the city under it.  It is in its pad's chunk
+; (wGapChunk; the pad is in the middle of the road, OBJ_OFS in), on a straight.  The pad throws
+; every car the same (GapVZ) and the fall is slow, so a flight is as long at any speed: across
+; with a third of the car's top speed or more.  On the ground in the gap, or coming down in
+; it, the car is gone.  Rivals all fly it (MoveRivals).
+; (GAP_FROM, GAP_LEN: where in the chunk it begins and how long it is; tools/gen_data.py)
+DEF GAP_G       EQU 10                      ; the fall off its pad (GRAVITY's three, 5/9 of them)
+DEF GAP_G_UP    EQU 8
+DEF GAP_G_DOWN  EQU 13
+; From the pad's near end to the gap's far one is OBJ_LEN + (GAP_FROM - OBJ_OFS) + GAP_LEN =
+; 184 units; with 6% over, 195.  A flight of T frames wants a take-off of T * GAP_G / 2, and
+; T = 195 / (a third of the top speed: the car's top less a half, src/drive.asm LoadCar).
+DEF GAP_REACH   EQU 195
+MACRO GAP_VZ                                ; \1 = the car's top (CarStats)
+    dw (GAP_REACH * 3 * GAP_G) / (2 * \1 - 1)
+ENDM
 DEF BARRIER_TILE EQU 36                     ; 14 tiles: 32, 24, 16, 8, 4 px wide
 DEF RAMP_TILE   EQU 68                      ; the jump pad's ramp: 14 tiles, as the barrier's
 DEF BOOM_TILE   EQU 50                      ; the wreck: four 8 x 16 pieces of noise, and four thinner
@@ -73,16 +90,24 @@ UpdateObjects:
     ld a, [wAir]
     or a
     jp z, .onGround
-    ld c, GRAVITY                           ; the nose: Down lifts it, Up drops it
+    ld hl, Gravities                        ; the nose: Down lifts it, Up drops it
+    ld a, [wFloat]                          ; (off the gap's pad: a slower fall)
+    or a
+    jr z, .nose
+    ld hl, Gravities + 3
+.nose
     ldh a, [hKeys]
-    bit PADB_DOWN, a
-    jr z, .notUp
-    ld c, GRAVITY_UP
-.notUp
     bit PADB_UP, a
+    jr nz, .noseDown
+    bit PADB_DOWN, a
     jr z, .fall
-    ld c, GRAVITY_DOWN
+    inc hl
+    jr .fall
+.noseDown
+    inc hl
+    inc hl
 .fall
+    ld c, [hl]
     ld hl, wVZ
     ld a, [hl]
     sub c
@@ -104,6 +129,9 @@ UpdateObjects:
     xor a                                   ; down
     ld [hl-], a
     ld [hl], a
+    ld [wFloat], a                          ; (a bounce falls as any other)
+    call InGap                              ; in the gap: no bounce, it is gone (.onGround)
+    jr c, .landed
     ; nose up it lands clean.  Flat or nose first it bounces once, a quarter as fast as it
     ; came down, and loses speed (not when it is out over the rail: that landing is its last)
     ldh a, [hKeys]
@@ -158,6 +186,15 @@ UpdateObjects:
     ld a, SFX_HIT
     call Sfx
 .onGround
+    ; --- on the ground where the road is not: gone (RaceRules sees to the rest)
+    ld a, [wAir]
+    or a
+    jr nz, .roadUnder
+    call InGap
+    jr nc, .roadUnder
+    xor a
+    ld [wHealth], a
+.roadUnder
     ; --- the dirt's drag
     ld hl, wDirt
     ld a, [hl]
@@ -300,7 +337,24 @@ UpdateObjects:
     dec a
     jp z, .heal
     dec a
-    jr nz, .pad
+    jr z, .jump
+    cp KIND_GAP - KIND_JUMP
+    jp nz, .pad
+    ; the gap's pad: the same throw whatever the speed (the car's own: GapVZ), and a slow fall
+    ld a, [wCar]
+    add a
+    add LOW(GapVZ)
+    ld l, a
+    adc HIGH(GapVZ)
+    sub l
+    ld h, a
+    ld a, [hl+]
+    ld e, a
+    ld d, [hl]
+    ld a, 1
+    ld [wFloat], a
+    jr .vzSet
+.jump
     ; a jump pad: up at 7/32 of the speed (F-Zero: half its speed in its own height units,
     ; no faster than at its top speed); the faster in, the higher and the further
     ld a, [wSpeed]
@@ -438,6 +492,285 @@ RivalPounce:
     ld [hl+], a
     ld [hl], a
     ret
+
+Gravities:
+    db GRAVITY, GRAVITY_UP, GRAVITY_DOWN
+    db GAP_G, GAP_G_UP, GAP_G_DOWN
+GapVZ:                                      ; by car, as CarStats' tops
+    GAP_VZ 8
+    GAP_VZ 8
+    GAP_VZ 8
+    GAP_VZ 9
+
+; Carry if the car is over the gap in the road.  Keeps bc, de.
+InGap:
+    ld a, [wGapChunk]
+    ld hl, wS + 2
+    cp [hl]
+    jr nz, .road
+    dec hl
+    ld a, [hl]
+    sub GAP_FROM
+    cp GAP_LEN
+    ret
+.road
+    or a
+    ret
+
+; A race is set up: which chunk has the gap's pad ($FF: this track has none).
+FindGap:
+    xor a
+    ld [wFloat], a
+    ld hl, wThings
+    ld b, 64
+.chunk
+    ld a, [hl+]
+    and 7
+    cp KIND_GAP
+    jr z, .found
+    dec b
+    jr nz, .chunk
+    ld a, $FF
+    jr .set
+.found
+    ld a, 64
+    sub b
+.set
+    ld [wGapChunk], a
+    ret
+
+; Which ground lines the gap is on this picture: hGapD the first (its far end), hGapN how many
+; (0: it is not in sight).  The road is straight from three chunks before the pad's
+; (tools/gen_data.py thing_table), and the gap is drawn from there on: so a point t units on
+; from the car is CAR_Z + t cos(theta) deep.
+GapLines:
+    xor a
+    ldh [hGapN], a
+    ld a, [wGapChunk]
+    inc a
+    ret z
+    ld b, a
+    ld a, [wS + 2]                          ; (first, cheaply: not within five chunks of it)
+    cpl
+    add b
+    inc a
+    and 63
+    cp 6
+    ret nc
+    dec b
+    ld a, [wS + 1]
+    ld l, a
+    ld a, GAP_FROM
+    sub l
+    ld e, a
+    ld a, [wS + 2]
+    ld l, a
+    ld a, b
+    sbc l
+    and 63
+    bit 5, a
+    jr z, .ahead
+    or $C0
+.ahead
+    ld d, a                                 ; de = units from the car to the gap's start
+    cp 4                                    ; (signed: from three and a half chunks before it
+    jr c, .near                             ; to its end going off the bottom of the screen)
+    inc a
+    ret nz
+    ld a, e
+    cp -(GAP_LEN + CAR_Z - RIV_NEAR_Z)
+    ret c
+    jr .inSight
+.near
+    cp 3
+    jr c, .inSight
+    bit 7, e
+    ret nz
+.inSight
+    ld a, [wTheta + 1]
+    ld l, a
+    ld a, [wTheta + 2]
+    ld h, a
+    call TrigIdx
+    ret c
+    add LOW(CosTab)
+    ld l, a
+    adc HIGH(CosTab)
+    sub l
+    ld h, a
+    ld c, [hl]
+    push bc
+    call MulS16U8                           ; a:hl = t cos x 256
+    ld l, h
+    ld h, a
+    ld de, CAR_Z
+    add hl, de                              ; hl = the start's depth
+    pop bc
+    push hl
+    ld e, c
+    ld a, GAP_LEN
+    call MulU8
+    ld e, h
+    ld d, 0
+    pop hl
+    push hl
+    add hl, de                              ; ... and the end's
+    call .line
+    pop hl
+    push af
+    call .line
+    pop bc                                  ; a = the start's line, b = the end's: the lines
+    sub b                                   ; from the end's to the one before the start's
+    ret c
+    ret z
+    ldh [hGapN], a
+    ld a, b
+    ldh [hGapD], a
+    ret
+.line                                       ; hl = a depth -> a = its ground line, D_TOP..D_END
+    bit 7, h
+    jr nz, .bottom
+    ld a, l
+    sub RIV_NEAR_Z
+    ld e, a
+    ld a, h
+    sbc 0
+    jr c, .bottom
+    jr nz, .far
+    ld d, HIGH(DNear)
+    ld a, [de]
+    cp D_END
+    ret c
+.bottom
+    ld a, D_END
+    ret
+.far
+    ld a, h
+    cp 8
+    jr nc, .top
+    ld a, l
+    REPT 3
+        srl h
+        rra
+    ENDR
+    ld e, a
+    ld d, HIGH(DFar)
+    ld a, [de]
+    cp D_TOP
+    ret nc
+.top
+    ld a, D_TOP
+    ret
+
+; After Finalize: the gap's lines show the city with no road.  The ground's map has every
+; row again with no road in it (GapRows: the city of each side moved in to meet in the
+; middle), laid out as the picture is, so one SCY is right for every line; SCX puts the
+; middle of those rows where the middle of the road would be, by the road's edges on the line
+; (an edge off the screen: by the other and the width a straight has there).
+MACRO GAP_REC                               ; de -> the line's SCY, l = the line; keeps b, l
+    ld h, HIGH(wSpanL)
+    ld a, GAP_SCY
+    ld [de], a
+    inc e
+    ld a, [hl]
+    cp 49
+    jr c, .leftOff\@
+    ld c, a
+    inc h
+    ld a, [hl]
+    cp 208
+    jr nc, .rightOff\@
+    add c                                   ; both edges: 176 - (l + r) / 2
+    rra
+    jr .centre\@
+.rightOff\@
+    ld h, HIGH(RWidth)
+    ld a, [hl]
+    srl a
+    add c
+    jr .centre\@
+.leftOff\@
+    inc h
+    ld a, [hl]
+    cp 208
+    jr nc, .unknown\@
+    cp 49
+    jr c, .unknown\@
+    ld c, a
+    ld h, HIGH(RWidth)
+    ld a, [hl]
+    srl a
+    cpl
+    inc a
+    add c
+.centre\@
+    cpl
+    add 177
+    jr .store\@
+.unknown\@
+    ld a, NONE_SCX
+.store\@
+    ld [de], a
+ENDM
+GapScroll:
+    ldh a, [hGapN]
+    or a
+    ret z
+    ld b, a
+    ldh a, [hGapD]
+    ld l, a
+IF DEF(DMG)
+.line                                       ; (records: single lines, then pairs by their first)
+    ld a, l
+    cp D_SPLIT + 1
+    jr nc, .pairs
+    sub D_TOP
+    ld e, a
+    add a
+    add e
+    add BUF_1
+    ld e, a
+    ldh a, [hBackHi]
+    ld d, a
+    jr .rec
+.pairs
+    sub D_SPLIT
+    rra
+    jr c, .skip
+    dec a
+    ld e, a
+    add a
+    add e
+    add BUF_2
+    ld e, a
+    ldh a, [hBackHi]
+    add PAIR_PAGE
+    ld d, a
+.rec
+    GAP_REC
+.skip
+    inc l
+    dec b
+    jr nz, .line
+    ret
+ELSE
+    sub D_TOP
+    ld e, a
+    add a
+    add e
+    add BUF_FIRST + 1
+    ld e, a
+    ldh a, [hBackHi]
+    ld d, a
+.line
+    GAP_REC
+    inc e
+    inc e
+    inc l
+    dec b
+    jr nz, .line
+    ret
+ENDC
 
 ; a = energy lost (a bump, the rail).  Keeps bc, de, hl.
 Damage:
@@ -586,6 +919,8 @@ PlaceObjects:
     ld c, RAMP_TILE                         ; a jump pad is a ramp, standing up as a barrier
     cp KIND_JUMP                            ; does and sized as one
     jr z, .standing
+    cp KIND_GAP
+    jr z, .standing
     cp KIND_BARRIER
     jr nz, .aPatch
     ld c, BARRIER_TILE
@@ -684,6 +1019,9 @@ PlaceObjects:
     xor a
     ld [de], a
     inc e
+    push de
+    call GapLines
+    pop de
     ret
 
 ; y to add to the ground line, pieces, then per piece: x, tile within the kind, flags

@@ -358,8 +358,42 @@ def tiles(img):
     return bytes(out)
 
 
+# A gap in the road (fsub2's OLD PORT: tools/gen_data.py thing_table, GAP_FROM, GAP_LEN; it checks
+# these): by track, the lap distances it runs between.
+GAPS = {3: (51 * 256 + 96, 51 * 256 + 224)}
+GAP_PIXELS = 2                  # the least of the course's line left out for it
+
+
+def gap(img, steps, g):
+    """The course's line is left out where the gap is, and a car there is drawn at the gap's
+    nearer end (its dot's pixel is given back as course when it moves on: UpdateMap)."""
+    steps = list(steps)
+    first, last = (g[0] + 63) // 64, g[1] // 64 - 1      # the steps wholly in it
+    out = []
+    for st in range(first, last + 1):
+        if steps[st] not in out:
+            out.append(steps[st])
+    st = last
+    while len(out) < GAP_PIXELS:                         # (too small to see: on round the lap)
+        st += 1
+        if steps[st % 256] not in out:
+            out.append(steps[st % 256])
+    for x, y in out:
+        assert sum(1 for q in set(steps) if abs(q[0] - x) <= 1 and abs(q[1] - y) <= 1) <= 3 + len(out), \
+            "the gap is where the course's legs meet"
+        img[y][x] = 0
+    inside = [i for i in range(256) if steps[i] in out]
+    mid = (inside[0] + inside[-1]) / 2
+    before, after = steps[(inside[0] - 1) % 256], steps[(inside[-1] + 1) % 256]
+    for i in inside:
+        steps[i] = before if i <= mid else after
+    return img, steps
+
+
 def block(t):
     img, steps = track_map(t)
+    if TRACKS.index(t) in GAPS:
+        img, steps = gap(img, steps, GAPS[TRACKS.index(t)])
     assert all(v == 0 for v in img[MAP_LINES - 1]), "the map's last line must be blank"
     addr = [0x8000 + (MAP_TILE + (y >> 3) * COLS + (x >> 3)) * 16 + (y & 7) * 2 for x, y in steps]
     out = bytes(a & 255 for a in addr) + bytes(a >> 8 for a in addr)

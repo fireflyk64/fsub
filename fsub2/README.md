@@ -282,6 +282,51 @@ F-Zero's 258):
 - Rivals' flights are 44 frames and as high as the player's (`HopArc`).
 - `NOSE=D node tools/run.cjs ...` holds a key while the car is in the air.
 
+## The gap (OLD PORT)
+
+The owner's ask: a stretch of OLD PORT's long straight with no road and a jump pad before it;
+miss the pad and the car blows up; rivals all leap it; the player crosses by speed ("Speed",
+of energy cells or speed), with a speed in the top two thirds of the car's range.
+
+- **Where**: OLD PORT's middle jump pad (chunk 51, three chunks into the last straight) is the
+  gap's pad (`thing_table` in `tools/gen_data.py`, kind 6); the road is not there from 96 to
+  224 units into that chunk (`GAP_FROM`, `GAP_LEN`).  The barrier a chunk before, in line with
+  the pad, is gone.
+- **The pad** throws every car the same, whatever its speed, and the fall is slow (`GAP_G`
+  10 for the jump's 18; the nose works as in any jump), so a flight is about 78 frames at any
+  speed (69 for the COMET): 29 px high, and as far as the speed takes it.  The take-off is set
+  by the car's top speed (`GAP_VZ`), so that from the pad's near end the car is past the gap's
+  far end with a third of its top speed and 6% over.  Measured, coasting in: ARROW across at
+  2.5, in the gap at 2.33; COMET across at 2.79, in at 2.55.  At full speed it comes down two
+  chunks on.
+- **Gone**: on the ground in the gap (the pad missed), or coming down in it (too slow, or the
+  nose held down at a low speed), `wHealth` is set to nothing, as for a landing off the road
+  (`InGap`, `UpdateObjects`), in PRACTICE too.
+- **Rivals** all fly it, whatever their lane: each takes off at its first look from the
+  pad's near end, and while over the gap does not come down past the top of its flight
+  (`MoveRivals`, `.gap`).
+- **The picture**: the ground's map has its first 11 rows again from row 14 with no road
+  (`GapRows`, at a track's loading: no new tiles; the city's tiles of each side are moved in
+  to the middle, so its lines run in toward the horizon as beside the road; the owner: "they
+  should angle in rather than angle out").  `GapLines` works out which ground lines the gap
+  is on (its two ends' depths from the car's distance and heading: the road is straight from
+  three chunks before), and after `Finalize`, `GapScroll` gives those lines one SCY and an SCX
+  that puts the rows' middle where the road's would be.  Both builds; on the original Game Boy
+  a pair's second line shows the next row, which is the next depth's.
+- `tools/ref.py` has the same sums (`gap_lines`, `gap_scroll` in `tools/gen_data.py`): 0 lines
+  differ.  The frame: every one on time in the same runs as before, about half a line heavier
+  on average.  `MORTAL=1 TRACK=3 POKE=wS+2=48@250 node tools/run.cjs 520 "auto:0-520" DIR 4`
+  drives it (without `MORTAL` the test drivers' energy is topped up every frame and they
+  cross the gap on the ground).
+
+- **The course map** leaves the gap out of the course's line (`gap` in
+  `tools/minimap/gen_minimap.py`: two pixels, the least that shows), and a car's dot over
+  it is drawn at the gap's nearer end, so the dot jumps it (a dot's pixel is given back as
+  course when it moves on).
+
+Not done: the edge of the gap is level across the screen whatever the view's angle (it is
+right at the middle of the road).
+
 ## The lean (build P)
 
 fsub's car leans into a turn for nothing: its sprite is two halves, and the half on the
