@@ -261,6 +261,9 @@ SONGS["road3c"] = variant("road3", "Road 3c", dict(LONGING, **{  # the long one:
                arp="0.1.2.1.0.1.2.1.", bass="R.R.R.R.R.R.R.R.", drums="K...S...K.h.S.hh", fill=True),
 }), order="i1 r1 r2 b1 b2 c1 c2 r1 r3 d1 d2 r1 r2 b1 b2 c1 c2 r1 r3")
 SONGS["road3d"] = variant("road3", "Road 3d", LONGING, tempo=5)   # road3b, faster (179 bpm)
+# road3d, but its first 16 seconds at road3a's pace (the user, 2026-12-10): 149 bpm until bar 3 of r2
+# (row 160 = 16.07 s), then 179 bpm from there on, the loop included (the speed stays).
+SONGS["road3e"] = variant("road3", "Road 3e", dict(LONGING, r2=dict(speed={32: 5})), tempo=6)
 
 
 # ----------------------------------------------------------------------------------------
@@ -346,6 +349,8 @@ def compose(key, song, outdir):
             if d != ".":
                 n, inst = DRUM[d]
                 put(drums, r, n, inst)
+        for row, ticks in sec.get("speed", {}).items():           # a change of tempo (effect F)
+            drums[row]["effect"], drums[row]["param"] = 0xF, ticks
         if last:                                                  # the loop: jump past the intro
             drums[ROWS - 1]["effect"], drums[ROWS - 1]["param"] = 0xB, song["loop_to"] + 1
         made[name if not last else name + "!"] = tuple(pattern(c) for c in (lead, arp, bass, drums))
@@ -353,7 +358,13 @@ def compose(key, song, outdir):
         u["orders"][ch] = [made[n + "!" if i == len(names) - 1 else n][ch] for i, n in enumerate(names)]
     with open(os.path.join(outdir, key + ".uge"), "wb") as f:
         f.write(uge.write(u))
-    secs = len(names) * ROWS * song["tempo"] / 59.73
+    ticks, speed = 0, song["tempo"]                               # once through, tempo changes counted
+    for name in names:
+        changes = song["sections"][name].get("speed", {})
+        for r in range(ROWS):
+            speed = changes.get(r, speed)
+            ticks += speed
+    secs = ticks / 59.73
     print(f"composed {key}: {len(names)} patterns, {secs:.0f} s once through, "
           f"{59.73 * 15 / song['tempo']:.0f} bpm")
 
