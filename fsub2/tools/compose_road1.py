@@ -20,8 +20,11 @@ What the recording has, bar by bar (16 rows a bar, 4 bars a pattern):
 The song then loops to bar 16 (the intro plays once). Tempo: the driver counts whole frames, so rows are
 8, 7, 7, 7 frames a beat (effect F on the drums) = 29 frames a beat = 123.6 bpm (the recording: 122.0).
 
-Channel 2 is the engine's in a race, so channel 1 has what must be heard: the stabs, then the pad, then the
-riff and the breakdown's line (the pad moves to channel 2 under them); channel 2 has the drone and the bells.
+That is the background. The foreground (QUOTES, below): the other fsub songs' tunes, two bars each, a call and
+an answer, each moved to the key that fits the bars under it and its clashing notes moved to chord or scale tones.
+The recording's bell plinks and its long held beep are left out (they were not the song). Channel 2 is the
+engine's in a race, so channel 1 has the stabs in the intro and the tunes after it; channel 2 the tunes in the
+intro (over the stabs) and the pad after it.
 
 usage: compose_road1.py SOUNDDIR
 """
@@ -67,21 +70,83 @@ for b in range(20, 32):
     PAD[b] = PAD[16 + (b % 4)]
 for b in range(32, 40):
     PAD[b] = ["D4", "D4", "A3", "D4"][b % 4]               # breakdown: Bb Bb F D under it
-RIFF = {
-    24: ".:1 D5:1 F5:4 A5:10", 25: ".:1 A5:4 A5:1 A5:3 D5:2 D5:2 E5:2 A5:1",
-    26: ".:1 E5:4 G5:1 D6:1 G5:2 G5:7", 27: ".:2 F5:3 A5:9 G5:2",
-    28: ".:1 D5:4 A5:1 C6:4 A5:1 A5:2 A5:3", 29: ".:1 A5:4 A5:1 C6:5 D5:5",
-    30: ".:1 G5:4 G5:1 D6:3 G5:7", 31: ".:1 F5:1 F5:4 A5:5 A5:3 G5:2",
-    32: ".:1 D5:2 G5:2 G5:1 F5:10", 33: ".:9 G5:5 D5:2",
-    34: ".:1 A5:2 G5:2 G5:1 F5:3 E5:7", 35: ".:6 F5:3 E5:4 F5:1 G5:2",
-    36: ".:2 D5:1 G5:2 G5:1 F5:4 E5:1 E5:5", 37: ".:1 F5:5 F5:3 G5:7",
-    38: ".:1 A5:2 G5:2 G5:1 F5:3 E5:7", 39: ".:1 F5:1 F5:1 G5:3 F5:10",
-}
-DRONE = {  # channel 2 in the intro: the D drone (octave shimmer 0C0), its moves, the bells
-    7: "D5:12 A5:4", 8: "A5:2 D5:11 G6:1 D5:2", 9: "D5:5 G6:1 D5:7 G6:1 D5:2", 10: "D5:5 G6:1 D5:7 C7:1 D5:2",
-    11: "D5:8 F5:5 A5:3", 15: "D5:15 G6:1",
-}
-BELLS = {16: ".:7 G6:1 .:7 G6:1", 17: ".:7 G6:1 .:7 G6:1", 18: "G6:1 .:6 C7:1 .:8"}
+# ---- the foreground: other fsub songs' tunes, a 2-bar call and a 2-bar answer, fitted to the chords here
+# (the user, 2026-12-10: "use this whole song as the background and then you can call out to all the other
+# fsub songs including road3a in this song as the foreground and have them play off one another").
+# The recording's bell plinks and its long held beep (the D drone) were not part of the song (the user): gone,
+# which frees channel 2 in the intro for the tunes; from the groove on they are on channel 1, the pad on 2.
+# A source is (song, pattern, first row) in that song's .uge, or a line of text; each is 32 rows (2 bars).
+QUOTES = [
+    (4, ("road3a", 0, 0)), (6, ("port", 4, 0)),               # intro, channel 2, over the stabs
+    (8, ("wind", 4, 0)), (10, ("ocean", 4, 0)),
+    (12, ("race", 4, 0)), (14, ("road4", 4, 0)),
+    (16, ("road2", 4, 0)), (18, ("race", 4, 32)),             # groove
+    (20, ("road3a", 4, 0)), (22, ("port", 8, 0)),
+    (24, ("ocean", 12, 0)), (26, ("wind", 12, 0)),
+    (28, ("road4", 12, 0)), (30, ("road2", 8, 0)),
+    (32, ("road3a", "c1", 0)), (34, ("road3a", "c1", 32)),    # breakdown: road3a's callback, answered
+    (36, ("race", 12, 0)), (38, ("road3a", "c2", 32)),
+]
+# the harmony under each bar: (chord tones, scale) as pitch classes
+_F, _G, _A, _E = ({5, 8, 0, 2}, {0, 2, 3, 5, 7, 8, 10}), ({0, 4, 7, 10}, {5, 7, 9, 10, 0, 2, 4}), \
+    ({2, 6, 9, 0}, {7, 9, 10, 0, 2, 3, 6}), ({9, 1, 4, 7, 11}, {2, 4, 5, 7, 9, 11, 1})
+_AEOL = {2, 4, 5, 7, 9, 10, 0}
+_BB, _C, _DM, _FM = {10, 2, 5, 9}, {0, 4, 7, 9, 2}, {2, 5, 9, 0}, {5, 9, 0, 4}
+
+
+def harmony(b):
+    if b < 16:
+        return [_F, _F, _G, _A, _F, _F, _E, _A][b % 8]
+    if b < 32:
+        return ([_BB, _BB, _C, _DM][b % 4], _AEOL)
+    return ([_BB, _BB, _FM, _DM][b % 4], _AEOL)
+
+
+def fit(notes, b0):
+    """A quote moved to the key that fits these bars best, then each note that still clashes moved to the
+    nearest that fits: a chord tone on beats 1 and 3 and for long notes, a scale tone otherwise."""
+    def strong(row, n):
+        return row % 8 == 0 or n >= 4
+    best = None
+    for t in range(-11, 12):
+        sc = 0
+        for row, m, n in notes:
+            ch, scale = harmony(b0 + row // 16)
+            pc = (m + t) % 12
+            if strong(row, n):
+                sc += 2 if pc in ch else (0 if pc in scale else -2)
+            else:
+                sc += 1 if pc in scale else -1
+        if best is None or (sc, -abs(t)) > best[:2]:
+            best = (sc, -abs(t), t)
+    out = []
+    for row, m, n in notes:
+        ch, scale = harmony(b0 + row // 16)
+        allowed = ch if strong(row, n) else scale
+        p = m + best[2]
+        if p % 12 not in allowed:
+            p = min((q for q in range(p - 6, p + 7) if q % 12 in allowed), key=lambda q: (abs(q - p), q))
+        out.append((row, p, n))
+    mean = sum(p for _, p, _ in out) / len(out)
+    shift = 12 * round((74 - mean) / 12)                  # around D5; never over D6 (the user: not too high)
+    while max(p for _, p, _ in out) + shift > 86:
+        shift -= 12
+    return [(row, p + shift, n) for row, p, n in out]
+
+
+def quote_notes(sounddir, src):
+    """(row, midi, length) of 32 rows of a song's channel 1."""
+    song, pat, row0 = src
+    if isinstance(pat, str):                              # a section of compose_road.py's songs
+        from compose_road import SONGS, tune
+        notes = [(r - row0, m, n) for r, m, n in tune(SONGS[song]["sections"][pat]["lead"]) if row0 <= r < row0 + 32]
+        return [(r, m, min(n, 32 - r)) for r, m, n in notes]
+    s = uge.read(open(os.path.join(sounddir, song + ".uge"), "rb").read())
+    cells = s["patterns"][pat][row0:row0 + 32]
+    rows = [r for r, c in enumerate(cells) if c["note"] != uge.NO_NOTE]
+    return [(r, cells[r]["note"] + 36, (rows[i + 1] if i + 1 < len(rows) else 32) - r) for i, r in enumerate(rows)]
+
+
 DRUMS = {}
 for b in range(0, 8):
     DRUMS[b] = "..o.K.o...o.K.o."                        # half-time: a kick on beats 2 and 4
@@ -99,6 +164,9 @@ DRUMS[39] = "..o.K.o...o.SSSS"
 NOISE = {"K": (36, 3), "S": (38, 2), "h": (54, 1), "o": (58, 4)}  # noise note (higher = brighter), instrument
 
 
+QUOTED = {}
+
+
 def compose(outdir):
     u = uge.blank_song()
     u["name"], u["artist"] = "Road 1", "fsub"
@@ -114,7 +182,7 @@ def compose(outdir):
     u["duty"][0] = ins(0, "Stab", duty=2, volume=12, vol_dir=1, vol_change=1)
     u["duty"][1] = ins(0, "Pump", duty=2, volume=8, vol_dir=1, vol_change=3)    # a hit after each kick
     u["duty"][2] = ins(0, "Drone", duty=1, volume=5, vol_dir=1, vol_change=0)
-    u["duty"][3] = ins(0, "Lead", duty=2, volume=9, vol_dir=1, vol_change=6)      # under the pad, as recorded
+    u["duty"][3] = ins(0, "Tune", duty=2, volume=11, vol_dir=1, vol_change=5)     # the quoted tunes
     u["duty"][4] = ins(0, "Bell", duty=2, volume=8, vol_dir=1, vol_change=1)
     u["wave"][0] = ins(1, "Bass", wave_volume=1, wave=0)
     u["noise"][0] = ins(2, "Hat", volume=5, vol_dir=1, vol_change=1, length=4, length_enabled=True)
@@ -164,24 +232,22 @@ def compose(outdir):
         ch1, ch2, ch3, ch4 = blank(), blank(), blank(), blank()
         for i in range(4):
             b, r0 = first_bar + i, i * 16
-            if b < 16:                                            # intro: stabs on 1, drone on 2
+            if b < 16:                                            # intro: the stabs on 1
                 root = midi(STAB_ROOTS.split()[b % 8]) - 36
                 for s in (2, 5, 8):
                     put(ch1, r0 + s, root, 1, 0x0, 0x9F)
                     put(ch1, r0 + s + 1, None, 0, 0x0, 0x9F)
-                melody(ch2, r0, DRONE.get(b, "D5:16"), 3, arp=0xC0)
-            else:
+            else:                                                 # the pad on 2, under the tunes
                 pad = midi(PAD[b]) - 36
-                padch = ch2 if b in RIFF else ch1
                 for s in (1, 5, 9, 13):                           # just after each kick, then fading
-                    put(padch, r0 + s, pad, 2, 0x0, 0x37)
+                    put(ch2, r0 + s, pad, 2, 0x0, 0x37)
                     for k in range(1, 4):
                         if s + k < 16:
-                            put(padch, r0 + s + k, None, 0, 0x0, 0x37)
-                if b in RIFF:
-                    melody(ch1, r0, RIFF[b], 4)
-                if b in BELLS:
-                    melody(ch2, r0, BELLS[b], 5)
+                            put(ch2, r0 + s + k, None, 0, 0x0, 0x37)
+            if b in QUOTED:
+                lead = ch2 if b < 16 else ch1
+                for row, m, n in QUOTED[b]:
+                    put(lead, r0 + row, m - 36, 4)
             if b in BASS:
                 melody(ch3, r0, BASS[b], 1, offset=24)            # wave: index 0 = C1
             for s, d in enumerate(DRUMS[b]):
@@ -196,6 +262,14 @@ def compose(outdir):
         if last:                                                  # loop to the groove (order 4 = bar 16)
             ch4[ROWS - 1]["effect"], ch4[ROWS - 1]["param"] = 0xB, 4 + 1
         return tuple(pattern(c) for c in (ch1, ch2, ch3, ch4))
+
+    for b0, src in QUOTES:
+        fitted = fit(quote_notes(outdir, src), b0)
+        for k in range(2):
+            QUOTED[b0 + k] = [(r - 16 * k, m, n) for r, m, n in fitted if 16 * k <= r < 16 * k + 16]
+        print(f"  bars {b0:2d}-{b0 + 1:2d}: {src[0]:6s} " + " ".join(
+            "%s%d" % (["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"][m % 12], m // 12 - 1)
+            for _, m, _ in fitted))
 
     bars = [0, 4, 8, 12, 16, 20, 24, 28, 32, 36]
     made = [section(b, last=(b == bars[-1])) for b in bars]
