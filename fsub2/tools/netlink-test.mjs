@@ -146,8 +146,10 @@ run(1200, () => {
     const r = sym.wRivals + 2 * R_SIZE;                      // against how it really moves (a packet's age apart)
     const shown = signed(gb.rd(r + R_HI)) * 256 + gb.rd(r + R_LO) + 0x4000 * signed(gb.rd(r + R_LAPS));
     const truth = ((pos(other) - pos(gb)) << 16) >> 16;
-    if (glide[k].last !== undefined) { glide[k].n++; if (Math.abs((shown - glide[k].last) - (truth - glide[k].lastTruth)) > 4) glide[k].jerks++; }
-    glide[k].last = shown; glide[k].lastTruth = truth;
+    const at = H(gb, "hDriven"), steps = glide[k].at === undefined ? 1 : (at - glide[k].at) & 255;  // (once a picture: the original Game Boy's
+    if (!steps) continue;                                            // build drives two frames for each)
+    if (glide[k].last !== undefined) { glide[k].n++; if (Math.abs((shown - glide[k].last) - (truth - glide[k].lastTruth)) > 4 * steps) glide[k].jerks++; }
+    glide[k].last = shown; glide[k].lastTruth = truth; glide[k].at = at;
   }
   for (const gb of [A, B]) {   // frames driven (one a frame unless one was dropped), and how late a frame's work ended
     const d = H(gb, "hDriven"), k = driven[gb.name]; k[1] += (d - k[0]) & 255; k[0] = d;
@@ -163,7 +165,7 @@ check("linked, no frame dropped in 20 s on either", driven.A[1] === 1200 && driv
 check("linked through 20 s of racing", linked().join() === "1,2" && drops === 0, { linked: linked(), drops });
 check("no long gap in good packets (frames)", worstStale < 30, worstStale);
 check("packets a second each way, at least 15", rate[0] >= 15 && rate[1] >= 15, rate);
-check("the other car glides: its step on screen within 4 units of its true step, 97% of frames",
+check("the other car glides: its step on screen within 4 units a frame driven of its true step, 97% of pictures",
   glide.every((g) => g.jerks <= g.n * 0.03), glide.map((g) => `${g.jerks}/${g.n}`));
 check("each screen's other car moves", seenA.size > 20 && seenB.size > 20, [seenA.size, seenB.size]);
 const dump = (gb) => [0, 1, 2].map((r) => [0, 1, 2, 5, 9, 11, 15].map((o) => gb.rd(sym.wRivals + r * R_SIZE + o)).join(",")).join(" | ") + " remote " + [...Array(8).keys()].map((i) => gb.rd(sym.wRemote + i)).join(",");
