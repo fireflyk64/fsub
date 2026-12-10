@@ -27,5 +27,5 @@ python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$SITE" >"$OUT/http.
 HTTP_PID=$!
 trap 'kill $HTTP_PID 2>/dev/null || true' EXIT
 for _ in $(seq 50); do curl -sf "http://127.0.0.1:$PORT/" >/dev/null && break; sleep 0.2; done
-PLAYWRIGHT_DIR="$PW" SHOT_DIR="$OUT" node "$HERE/split-test.mjs" "http://localhost:$PORT/" "$SYM"
+PLAYWRIGHT_DIR="$PW" SHOT_DIR="$OUT" node "$HERE/split-test.mjs" "${SITE_URL:-http://localhost:$PORT/}" "$SYM"
 echo "screenshots: $OUT"
