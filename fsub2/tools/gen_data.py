@@ -248,8 +248,8 @@ class TileSet:
 
 
 # A track's ground is the city's picture and palettes unless its skyline says otherwise.
-GROUND_OF = {"rings": "moon"}
-GROUNDS = ("city", "moon")
+GROUND_OF = {"rings": "moon", "plains": "grass"}
+GROUNDS = ("city", "moon", "grass")
 
 
 def ground_of(track):
@@ -335,10 +335,28 @@ def moon_strip(pits):
     return out
 
 
+# Grass (GOLD WIND): a blade's colour number is one of two sets of tufts.  A tuft from its foot
+# (the near end) to its tip, which is seen against the ground behind it: the dark between two
+# tufts, stem, leaf, the tip in the light.
+GRASS_TUFTS_A = (40, 48, 36, 44, 52, 36)
+GRASS_TUFTS_B = (48, 36, 44, 40, 36, 52)
+
+
+def grass_strip(tufts, start):
+    out = []
+    for n in tufts:
+        stem, tip = n * 3 // 10, max(5, n // 5)
+        out += [3] * 5 + [2] * stem + [1] * (n - 5 - stem - tip) + [0] * tip
+    assert len(out) == 256
+    return out[-start:] + out[:-start] if start else out
+
+
 def depth_strip(style="city"):
     """256 units of city along the direction of travel -> shade of building sets A and B."""
     if style == "moon":
         return moon_strip(MOON_PITS_A), moon_strip(MOON_PITS_B)
+    if style == "grass":
+        return grass_strip(GRASS_TUFTS_A, 0), grass_strip(GRASS_TUFTS_B, 22)
     a, b = [], []
 
     def block(dst, wall, roof, street, roof_shade, seam_shade, wall_shade=2):
@@ -384,6 +402,12 @@ def palette_tables(style="city"):
             return 3 if sum(v == 3 for v in strip[i * 16 % 256:i * 16 % 256 + 16]) >= 6 else MOON_DUST
         raw["Far0"] = [(c0, 1, far(a, i), far(b, i)) for i in range(256)]
         raw["Far1"] = [(c0, 1, MOON_DUST, far(b, i)) for i in range(256)]
+    elif style == "grass":
+        # far off (16 units a step): the tuft's shade there, never the dark between two
+        def far(strip, i):
+            return min(2, strip[(i * 16 + 8) % 256])
+        raw["Far0"] = [(c0, 1, far(a, i), far(b, i)) for i in range(256)]
+        raw["Far1"] = [(c0, 1, max(1, far(a, i)), max(1, far(b, i + 1))) for i in range(256)]
     else:
         raw["Far0"] = [(3, 1, 3, 3) if i % 16 == 0 else (3, 1, 1, 2) for i in range(256)]
         raw["Far1"] = [(3, 1, 1, 2) if (i // 48) % 2 == 0 else (3, 1, 2, 3) for i in range(256)]
@@ -434,6 +458,89 @@ def flag_tables(tables):
     return rows(FAR_LINES, 32), rows(NEAR_LINES, 64)
 
 
+# ----------------------------------------------------------------------------------------
+# Grass in the wind (GOLD WIND): the cells of the ground's map that are grass and nothing
+# else, and what is written to them, a few a frame (src/main.asm GrassStep)
+# ----------------------------------------------------------------------------------------
+# A cell's blades lean right as drawn, left if the cell is mirrored.  Left alone half the cells
+# are mirrored, by no rule.  A gust is a band that crosses the map with the wind, the far rows
+# first: in its head the blades lean with the wind and are lit (the Color: palette 1), behind
+# it they spring back the other way for a moment.  Between gusts a cell here and there stirs.
+# The script goes round with the car's own gusts (src/drive.asm: a second on, a second off):
+# the band is seen coming across the far field just before the car is pushed.
+GRASS_FILES = {}
+GRASS_HEAD, GRASS_TAIL = (2, 0) if DMG else (3, 2)
+GRASS_MOST = 14 if DMG else 20        # cells written in a step at most (the rest wait a step):
+#                                       on the original Game Boy 14 cost 1,000 dots of the vertical
+#                                       blank's 4,560, of which the status bar may need 2,200
+
+
+def grass_cells():
+    """(ty, tx) of the map's cells with no pixel of the road or its kerb, in the rows shown."""
+    out = []
+    for ty in range(1, 13):
+        lo = min(max(0, row_left(m) - max(1, (m + 1) // 8) - 3) for m in range(ty * 8, ty * 8 + 8))
+        out += [(ty, tx) for tx in range(32) if tx * 8 + 8 <= lo or tx * 8 >= 256 - lo]
+    return out
+
+
+def grass_calm(ty, tx):
+    """1: the cell is mirrored when no wind is on it."""
+    return ((tx * 11 + ty * 5 + (tx * ty) // 2) * 2246822519 >> 9) & 1
+
+
+def grass_script(vals):
+    """vals[(ty, tx)] = what to write to the cell for its blades to lean (right, left, right
+    in a gust, left in a gust).  -> the two scripts (the wind to the right, to the left): for
+    each step a count, then (address low, high, value) for each cell that changes.  A script
+    ends as it began: every cell as grass_calm has it."""
+    import random
+    steps, speed, lag = (64, 0.75, 1) if DMG else (128, 0.5, 2)
+    life = int(math.ceil((32 + GRASS_HEAD + GRASS_TAIL) / speed))
+    t0 = steps - life - lag * 11 - 4
+    assert t0 > 0
+    rnd = random.Random(7)
+    cells = sorted(vals)
+    stir = {}                                         # (cell, step): it leans the other way
+    for t in range(2, steps - 14):
+        for _ in range(1 if DMG or t % 2 else 2):
+            c = rnd.choice(cells)
+            for k in range(rnd.randint(4, 6) if DMG else rnd.randint(7, 12)):
+                stir[c, t + k] = 1
+
+    def state(c, t, wind):
+        ty, tx = c
+        calm = grass_calm(ty, tx)
+        u = t - t0 - lag * (ty - 1) - (ty & 1 if not DMG else 0)
+        if 0 <= u < life:
+            back = int(u * speed) - (tx if wind > 0 else 31 - tx)
+            if 0 <= back < GRASS_HEAD:
+                return 2 if wind > 0 else 3
+            if GRASS_HEAD <= back < GRASS_HEAD + GRASS_TAIL:
+                return 1 if wind > 0 else 0
+        return calm ^ stir.get((c, t), 0)
+
+    out, most = [], 0
+    for wind in (1, -1):
+        script = bytearray()
+        now = {c: grass_calm(*c) for c in cells}
+        for t in range(1, steps + 1):                 # (step 0 of the next round is as step 0)
+            put = []
+            for c in cells[t * 37 % len(cells):] + cells[:t * 37 % len(cells)]:
+                st = state(c, t % steps, wind)
+                if st != now[c] and len(put) < 3 * GRASS_MOST:
+                    now[c] = st
+                    a = 0x9800 + c[0] * 32 + c[1]
+                    put += [a & 255, a >> 8, vals[c][st]]
+            most = max(most, len(put) // 3)
+            script += bytes([len(put) // 3]) + bytes(put)
+        assert all(now[c] == grass_calm(*c) for c in cells)
+        out.append(bytes(script))
+    print(f"gen_data: grass: {len(cells)} cells, {len(out[0])} + {len(out[1])} bytes, "
+          f"at most {most} cells a step")
+    return out
+
+
 TRK_SIZE = 9984 + 1280 + 64 + 64 + 256 + 64
 SCENERY_SETS = {0: ("city", "underpass", "water"), 1: ("fields", "underpass", "city"),
                 2: ("city", "underpass", "lava")}
@@ -444,6 +551,34 @@ SCENERY_SETS = {0: ("city", "underpass", "water"), 1: ("fields", "underpass", "c
 MOON_GREY = {31: 31, 21: 27, 10: 10, 0: 0}
 MOON_LAVA_GREY = {31: 2, 21: 27, 10: 13, 0: 31}
 MOON_LAVA = {31: (6, 1, 2), 21: (31, 17, 2), 10: (21, 6, 2), 0: (31, 28, 12)}
+
+
+# Grass (GOLD WIND): green by the hour's light; in grey darker than the road, but for the tips.
+# The last two: the blades of a cell the gust is in (the background's palette 1, GRASS_GUST).
+GRASS = {31: (24, 31, 10), 21: (9, 25, 6), 10: (3, 15, 5), 0: (1, 7, 3)}
+GRASS_GREY = {31: 27, 21: 10, 10: 5, 0: 0}
+GRASS_GUST = ((28, 31, 18), (17, 30, 10))
+# ... and at every hour but the morning the field is wheat, gold (the owner: "waving fields
+# of gold", "night should also be dark gold.  Only morning as green"); the evening's light
+# would turn gold grey, so the wheat has a dim light of its own then
+WHEAT_HOURS = ("afternoon", "sunset", "evening")
+WHEAT_NIGHT = (0.56, 0.5, 0.42)
+
+
+def field_light(look):
+    return WHEAT_NIGHT if look.get("hour") == "evening" else look["light"]
+
+WHEAT = {31: (31, 29, 13), 21: (29, 21, 5), 10: (18, 11, 3), 0: (7, 4, 1)}
+WHEAT_GUST = ((31, 31, 23), (31, 26, 10))
+GRASS_GUST_GREY = (31, 16)
+
+
+def grass_gust(look):
+    """The four bytes of the gust's two colours (grey without a look)."""
+    if not look:
+        return grey(*GRASS_GUST_GREY)
+    return b"".join(rgb(*[min(31, int(round(x * l))) for x, l in zip(c, field_light(look))])
+                    for c in (WHEAT_GUST if look.get("hour") in WHEAT_HOURS else GRASS_GUST))
 
 
 def scenery_colours(pal, kind, tint, look=None, ground="city"):
@@ -458,6 +593,9 @@ def scenery_colours(pal, kind, tint, look=None, ground="city"):
             ch = MOON_LAVA[v] if tint else (MOON_LAVA_GREY[v],) * 3
         elif ground == "moon" and kind == "city" and not tint:
             ch = (MOON_GREY[v],) * 3
+        elif ground == "grass" and kind == "fields":
+            field = WHEAT if tint and look.get("hour") in WHEAT_HOURS else GRASS
+            ch = [x * l for x, l in zip(field[v], field_light(look))] if tint else (GRASS_GREY[v],) * 3
         elif kind == "city":
             ch = city_rgb(v, look, tint) if tint else (v, v, v)
         elif kind == "underpass":
@@ -469,7 +607,7 @@ def scenery_colours(pal, kind, tint, look=None, ground="city"):
             ch = (min(31, 6 + g * 1.1), g * g / 44.0, max(0, g - 26) * 2) if tint else (3 + g * 0.85,) * 3
         else:                                         # fields
             ch = (v * 0.7 + 9, v * 0.6 + 7, v * 0.2 + 1) if tint else (12 + v * 0.6,) * 3
-        if tint and look and kind in ("water", "fields"):
+        if tint and look and kind in ("water", "fields") and ground != "grass":
             ch = [x * l for x, l in zip(ch, look["light"])]
         out += rgb(*[min(31, int(round(x))) for x in ch])
     return out
@@ -932,6 +1070,21 @@ def track_pictures_dmg(track, t, bgpal):
     # --- the ground: what is left of the two blocks it can see
     budget = (128 - n_hud) + (128 - y_sky)
     gt, cells = ground_tiles_dmg(budget, ground_of(track))
+    mirror = {}
+    if ground_of(track) == "grass":                   # a grass cell's tile mirrored is a tile too
+        for room in range(budget, 0, -1):
+            gt, cells = ground_tiles_dmg(room, "grass")
+            keys = [g.tobytes() for g in gt]
+            extra = []
+            for ty, tx in grass_cells():
+                k = np.fliplr(gt[cells[ty, tx]]).tobytes()
+                if k not in keys:
+                    keys.append(k)
+                    extra.append(np.fliplr(gt[cells[ty, tx]]).copy())
+                mirror[ty, tx] = keys.index(k)
+            if len(gt) + len(extra) <= budget:
+                gt = gt + extra
+                break
 
     def ground_no(i):
         return n_hud + i if i < 128 - n_hud else 128 + y_sky + (i - (128 - n_hud))
@@ -940,6 +1093,13 @@ def track_pictures_dmg(track, t, bgpal):
     for ty in range(14):
         for tx in range(32):
             gmap[ty * 32 + tx] = ground_no(int(cells[ty, tx]))
+    if mirror:
+        vals = {}
+        for c, m in mirror.items():
+            a, b = ground_no(int(cells[c])), ground_no(m)
+            vals[c] = (a, b, a, b)
+            gmap[c[0] * 32 + c[1]] = vals[c][grass_calm(*c)]
+        GRASS_FILES["script"] = grass_script(vals)
     zblock = z + [tile_of(g) for g in gt[:128 - n_hud]]
     yblock = sk[x_room:] + [tile_of(g) for g in gt[128 - n_hud:]]
     zblock += [bytes(16)] * (128 - len(zblock))
@@ -1008,6 +1168,13 @@ def track_pictures(track, t):
             gmap[ty * 32 + tx], gattr[ty * 32 + tx] = n, at
     assert len(ts.tiles) <= 512, len(ts.tiles)
     print(f"gen_data: {len(ts.tiles)} background tiles ({n_sky} sky)")
+    if ground_of(track) == "grass":                   # (mirrored: attribute bit 5; palette 1 in a gust)
+        vals = {}
+        for ty, tx in grass_cells():
+            b = gattr[ty * 32 + tx]
+            vals[ty, tx] = (b, b | 0x20, b | 1, b | 0x21)
+            gattr[ty * 32 + tx] = vals[ty, tx][grass_calm(ty, tx)]
+        GRASS_FILES["script"] = grass_script(vals)
     for ty in range(MAP_ROWS):                        # (over the sky picture's blank top)
         for tx in range(MAP_COLS):
             sky_map[(1 + ty) * 32 + tx] = map0 + ty * MAP_COLS + tx
@@ -1067,6 +1234,9 @@ def build():
         if ground_of(track) == "moon":                # (colour number 0 is the dust, not a street)
             bgpal = bytearray(base)
             bgpal[0:2] = grey(SHADE[MOON_DUST])
+        if ground_of(track) == "grass":               # (palette 1 is the black above the sky:
+            bgpal = bytearray(base)                   # its colours 2 and 3 are not seen there)
+            bgpal[12:16] = grass_gust(None)
         if gap_chunks(track):                         # (the course map leaves the gaps out)
             from minimap import gen_minimap
             assert gen_minimap.GAPS[t] == [(c * 256 + GAP_FROM, c * 256 + GAP_FROM + GAP_LEN)
@@ -1104,7 +1274,7 @@ def build():
         tint = TINTS[track["skyline"]]
         pages, pals = bytearray(), bytearray()
         for hour, scheme in zip(TIMES, SCHEMES[t]):
-            look = dict(scheme, light=LIGHT[hour], sky=scheme.get("sky") or SKIES[hour])
+            look = dict(scheme, light=LIGHT[hour], sky=scheme.get("sky") or SKIES[hour], hour=hour)
             for kind in SCENERY_SETS[track["palette_set"]]:
                 sp = bytearray(paldata_of[ground_of(track)])
                 for i in range(0, 256, 8):
@@ -1113,9 +1283,12 @@ def build():
             pal0 = bytearray(bgpal[:16])
             if ground_of(track) == "moon":
                 pal0[0:2] = rgb(*city_rgb(SHADE[MOON_DUST], look, tint))
+            if ground_of(track) == "grass":
+                pal0[12:16] = grass_gust(look)
             pals += bytes(pal0) + scheme_sky(bgpal, tint, look) + bytes(bgpal[40:])
         assert len(pages) == 12 * 256 and len(pals) == 4 * 64
         put(f"colours{t}.bin", pages + pals)
+    put("grass.bin", b"".join(GRASS_FILES["script"]))
     order = [8 * (1 + (n * 37) % 31) + 4 + 2 * ((n * 37) // 31 % 2) for n in range(62)]
     assert len(set(order)) == 62
     put("fade_order.bin", order)
@@ -1207,6 +1380,10 @@ def build():
         f.write(f"DEF FAR_LINES EQU {len(FAR_LINES)}\nDEF NEAR_LINES EQU {len(NEAR_LINES)}\n")
         for t, track in enumerate(tracks):            # (which ground's palette flags: BuildPal)
             f.write(f"DEF GROUND{t} EQU {GROUNDS.index(ground_of(track))}\n")
+            if ground_of(track) == "grass":
+                f.write(f"DEF GRASS_TRACK EQU {t}\n")
+        f.write(f"DEF GRASS_LEFT EQU $4000 + {len(GRASS_FILES['script'][0])}\n")
+        f.write(f"DEF GRASS_STEPS EQU {64 if DMG else 128}\n")
         if DMG:
             f.write(f"DEF D_SPLIT EQU {DMG_SPLIT}\n")
 

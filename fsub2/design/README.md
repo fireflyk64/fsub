@@ -16,6 +16,7 @@ In the game, COLOUR mode paints these greys in each track's colours for the hour
 | `art/sky_plains.png` | skyline 'plains': 256 wide, lines 0..SKY_END-1 of its picture (course-map lines blank, then stars/glow, skyline, far city band) |
 | `art/sky_rings.png` | skyline 'rings' (RING ROAD, the 60 Hz game's own): drawn by `../tools/gen_sky_rings.py`, the same layout |
 | `art/ground_moon.png` | RING ROAD's ground: `ground.png`'s road with crater lanes beside it; drawn by `../tools/gen_ground_moon.py` |
+| `art/ground_grass.png` | GOLD WIND's ground: `ground.png`'s road with tall grass beside it; drawn by `../tools/gen_ground_grass.py` |
 | `art/car_arrow.png` | ARROW: 16x16 (stored as its left half, mirrored); colours 1 white, 2 dark grey, 3 black, 0 clear |
 | `art/car_hornet.png` | HORNET: 16x16 (stored as its left half, mirrored); colours 1 white, 2 dark grey, 3 black, 0 clear |
 | `art/car_bison.png` | BISON: 16x16 (stored as its left half, mirrored); colours 1 white, 2 dark grey, 3 black, 0 clear |

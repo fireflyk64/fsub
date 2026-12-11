@@ -47,8 +47,13 @@ DEF BANK_PALF   EQU 11
 DEF BANK_FIN    EQU 12                      ; Finalize's lines and tables
 DEF BANK_PALF1  EQU 13                      ; the moon's palette flags (RING ROAD's ground)
 DEF BANK_PALN1  EQU 14
-DEF BANK_TRK    EQU 15                      ; a bank per track: road directory, tables, pictures
-DEF BANK_ROAD   EQU 20                      ; the tracks' road pictures, one after another
+DEF GRASS_POS   EQU $4000                   ; the script for a wind that pushes the car right
+DEF GRASS_NEG   EQU GRASS_LEFT              ; ... and left
+DEF BANK_PALF2  EQU 15                      ; the grass's (GOLD WIND's ground)
+DEF BANK_PALN2  EQU 16
+DEF BANK_GRASS  EQU 17                      ; ... and what the wind writes to its map (GrassStep)
+DEF BANK_TRK    EQU 18                      ; a bank per track: road directory, tables, pictures
+DEF BANK_ROAD   EQU 23                      ; the tracks' road pictures, one after another
 DEF ROADBASE0   EQU BANK_ROAD
 DEF ROADBASE1   EQU ROADBASE0 + ROAD0_BANKS
 DEF ROADBASE2   EQU ROADBASE1 + ROAD1_BANKS
@@ -987,7 +992,12 @@ ELSE
     jr z, .wait
 ENDC
 
-    call ResultTiles                        ; (first: the screen is between pictures) past the
+    ld a, BANK_GRASS                        ; (first: the screen is between pictures)
+    BANK_A
+    call GrassStep
+    ld a, BANK_TAB
+    BANK_A
+    call ResultTiles                        ; past the
     ldh a, [hFrame]                         ; flag, a tile of the place; the
     rra                                     ; status bar and the course map, a frame each
     jr c, .mapFrame
@@ -3276,6 +3286,98 @@ SECTION "palette flags far, moon", ROMX[$4000], BANK[BANK_PALF1]
 SECTION "palette flags near, moon", ROMX[$4000], BANK[BANK_PALN1]
     INCBIN "{GEN}/palflags_near_moon.bin"
 
+SECTION "palette flags far, grass", ROMX[$4000], BANK[BANK_PALF2]
+    INCBIN "{GEN}/palflags_far_grass.bin"
+
+SECTION "palette flags near, grass", ROMX[$4000], BANK[BANK_PALN2]
+    INCBIN "{GEN}/palflags_near_grass.bin"
+
+SECTION "grass in the wind", ROMX[$4000], BANK[BANK_GRASS]
+    INCBIN "{GEN}/grass.bin"
+
+; The wind in the grass (GOLD WIND; tools/gen_data.py grass_script): a few cells of the
+; ground's map are written each frame, so that their blades lean the other way (the Color:
+; the cell's attribute, mirrored or not, lit or not; the original Game Boy: its tile or that
+; tile mirrored).  The script goes round once for each of the car's gusts (src/drive.asm: the
+; game's frame count), a step a frame and never two, waiting if it is ahead; at each round's
+; start it is picked for the wind where the car is: the gust crosses the field the way it
+; pushes the car.  Called while the screen is between pictures, with this bank in.
+GrassStep:
+    ld a, [wTrack]
+    cp GRASS_TRACK
+    ret nz
+    ld hl, wGrassAt
+    ldh a, [hGameFrame]
+IF DEF(DMG)
+    srl a                                   ; (a picture is two frames there)
+ENDC
+    sub [hl]
+    and GRASS_STEPS - 1
+    cp GRASS_STEPS / 2
+    ret nc
+    ld a, [hl]
+    ld b, a
+    inc a
+    and GRASS_STEPS - 1
+    ld [hl+], a
+    ld a, b
+    or a
+    jr nz, .go
+    ld a, [wS + 2]                          ; a new round: which way does it blow here?  (as it
+    add LOW(wWind)                          ; did, where it does not)
+    ld e, a
+    ld d, HIGH(wWind)
+    ld a, [de]
+    or a
+    jr z, .same
+    ld [wGrassWind], a
+.same
+    ld a, [wGrassWind]
+    add a
+    ld de, GRASS_POS
+    jr nc, .picked
+    ld de, GRASS_NEG
+.picked
+    ld a, e
+    ld [hl+], a
+    ld [hl], d
+    dec hl
+.go
+    ld a, [hl+]
+    ld e, a
+    ld d, [hl]
+IF !DEF(DMG)
+    ld a, 1
+    ldh [rVBK], a
+ENDC
+    ld a, [de]
+    inc de
+    or a
+    jr z, .done
+    ld b, a
+.put
+    ld a, [de]
+    inc de
+    ld l, a
+    ld a, [de]
+    inc de
+    ld h, a
+    ld a, [de]
+    inc de
+    ld [hl], a
+    dec b
+    jr nz, .put
+.done
+IF !DEF(DMG)
+    xor a
+    ldh [rVBK], a
+ENDC
+    ld hl, wGrassPtr
+    ld a, e
+    ld [hl+], a
+    ld [hl], d
+    ret
+
 SECTION "forward tables", ROMX[$4000], BANK[BANK_FWD]
 FwdTables:
     INCBIN "{GEN}/fwd.bin"
@@ -3351,7 +3453,9 @@ TrackTab:                                   ; first bank of its road pictures, i
 FOR T, TRACKS                               ; the banks of its ground's palette flags
     dw ROADBASE{d:T}
     db BANK_SONG + T
-    IF GROUND{d:T}
+    IF GROUND{d:T} == 2
+        db BANK_PALF2, BANK_PALN2
+    ELIF GROUND{d:T} == 1
         db BANK_PALF1, BANK_PALN1
     ELSE
         db BANK_PALF, BANK_PALN
@@ -3400,6 +3504,9 @@ wFloat:    ds 1                             ; ... the gap's pad: the fall is slo
 wGapChunk: ds 1                             ; the chunk the gap in the road is in ($FF: none):
 wPalF:     ds 1                             ; banks of the ground's palette flags (BuildPal)
 wPalN:     ds 1
+wGrassAt:  ds 1                             ; the wind in the grass (GrassStep): its next step,
+wGrassPtr: ds 2                             ; ... where that is in the script,
+wGrassWind: ds 1                            ; ... and the wind the script was picked for
 wGaps:     ds 2                             ; ... of the track's two (FindGap), the one near the car
 wZ:        ds 2                             ; ... how high (pixels, 8.8)
 wVZ:       ds 2                             ; ... and rising how fast

@@ -140,6 +140,7 @@ curvature times the change in `wS`. The rail is read off the picture itself, on 
 | `tools/minimap/gen_tracks.py`, `tools/sync_tracks.py` | the tracks' layouts (courses, things, scenery, ice), and `design/data/tracks.json` written from them |
 | `tools/gen_sky_rings.py` | draws RING ROAD's skyline, `design/art/sky_rings.png` |
 | `tools/gen_ground_moon.py` | draws RING ROAD's ground, `design/art/ground_moon.png` |
+| `tools/gen_ground_grass.py` | draws GOLD WIND's ground, `design/art/ground_grass.png` |
 | `tools/run.cjs` | run the ROM headless in binjgb with a scripted or automatic driver |
 | `tools/ref.py` | check a run against the reference: spans and SCY/SCX of every line, bit for bit |
 | `tools/check_road.py` | accuracy of the reference against exact geometry on random car states |
@@ -423,6 +424,31 @@ is not seen.  All pits lie at the same few depths in every lane (two strips are 
 are), so they come in rows.  On the lava stretches the lanes run with lava and the pits are
 pools; in grey and on the original Game Boy the lanes stay dim there, so the road is still
 told from them.  Not judged by the owner yet.
+
+### GOLD WIND's ground: grass and wheat in the wind
+
+(The owner, 2026-12-10: "a green tall grassy appearance where the grass waves a bit.  Maybe by
+changing tile map best effort for the grass tile", then "in some times of day it should be
+waving fields of gold: wheat".)  A third ground style, `grass` (`design/art/ground_grass.png`,
+drawn by `tools/gen_ground_grass.py`).  It is not lanes run to the horizon: every cell of a
+tile row is one of two tiles of blades leaning right, finer the farther off, so the whole
+field is a few dozen tiles.  The palettes cut the blades into tufts (`grass_strip`: dark
+between two, stem, leaf, lit tip).  Green in the morning only; gold wheat at every other hour, dark gold in the evening
+(`WHEAT_HOURS`, the owner: "night should also be dark gold.  Only morning as green"); grey and the original Game Boy: dark, with pale tips.
+
+The wind (`grass_script` in `tools/gen_data.py`, `GrassStep` in `src/main.asm`): 198 cells of
+the map are grass and nothing else.  Mirrored, a cell's blades lean left; left alone half are
+mirrored.  A script of (address, value) writes, a step a frame in the vertical blank, sends
+a band across the map with the wind, far rows first: in it the blades lean with the wind and,
+on the Color, are lit (the cell takes the background's palette 1, whose colours 2 and 3 are
+free: it is the black above the sky); behind it they spring back the other way.  Between gusts
+a cell here and there stirs.  The Color writes the cell's attribute; the original Game Boy,
+which has none, the cell's tile or its mirror image (the mirrored tiles are in its set), with
+a narrower band and no lit blades.  The script goes round with the car's own gusts
+(`hGameFrame`, as `src/drive.asm`), and each round is picked for the wind where the car is: the
+band is seen coming over the far field just before the car is pushed, the same way.  At most
+20 cells a step (14 on the original Game Boy: all the writes are over 3,556 dots into the
+blank's 4,560 there, 1,738 on the Color).  Not judged by the owner yet.
 
 ## The lean (build P)
 
