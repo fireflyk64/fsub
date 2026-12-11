@@ -230,20 +230,28 @@ const keyMap={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',
       for(const t of ['pointerup','pointercancel','lostpointercapture']) b.addEventListener(t,ev=>{if(!ids.delete(ev.pointerId)) return; const wait=downAt+60-performance.now(); if(wait>0) setTimeout(set,wait); else set();});});
     // Steering: put a finger on the pad (or on the picture) and drag.  How far it has moved from
     // where it landed is the direction and how hard; the centre follows a long drag so reversing
-    // is quick.  The Game Boy has only left and right: a little way over is the key pressed some
-    // of the times the game reads it (steerPulse, once a picture), so the car turns a little;
-    // all the way over is the key held.  (Half the time turns the car about a tenth as fast as
-    // holding does: the first part of the drag is fine steering.)
-    const knob=document.getElementById('knob'), DEAD=6, REACH=60, TALL=26;
-    let steer=0, steerAcc=0, steerN=0;       // -1 .. 1; what is owed of a press; frames to the next reading
+    // is quick.  The Game Boy has only left and right, and the game turns the car by its wheel's
+    // lock (wStage: it grows while a key is held and falls away when it is let go).  So the
+    // finger asks for a lock, the more the further over it is, and the key is pressed whenever
+    // the wheel has less than that (steerPulse, each time the game reads the keys): the lock
+    // stays about where the finger put it.  All the way over is the key held.  (Pressing the
+    // key a set share of the time did not do: half the time turned the car a fourteenth as
+    // fast as holding, and the owner found the middle of the pad dead.)
+    const knob=document.getElementById('knob'), DEAD=3, REACH=60, TALL=26, LOCK0=300, LOCK=3584;
+    let steer=0, steerAcc=0, steerN=0, steerAvg=0;       // -1 .. 1; what is owed of a press; frames to the next reading
     const steerPulse=()=>{ if(steerN-->0) return; steerN=isGb?1:0;      // (that build reads the keys every other frame)
       const g=game(); let lv=Math.abs(steer), on=0;
       if(g&&g.menu) lv=lv>.15?1:0;           // (in the menu a drag is one press, held)
-      if(lv>=.97){on=1; steerAcc=0;} else if(lv>0){steerAcc+=lv; if(steerAcc>=1){steerAcc-=1; on=1;}} else steerAcc=0;
+      if(lv>=.97||!lv){on=lv?1:0; steerAcc=0;}
+      else if(sym.wStage!==undefined){ const a=sym.wStage, st=(m._emulator_read_mem(e,a)|m._emulator_read_mem(e,a+1)<<8)<<16>>16;
+        const want=LOCK0+Math.pow(lv,1.3)*(LOCK-LOCK0), has=Math.sign(steer)*st;
+        steerAvg+=(has-steerAvg)*.2;          // (one press may be more than is wanted: then wait for the average)
+        on=has<want&&steerAvg<want?1:0; }
+      else {steerAcc+=lv; if(steerAcc>=1){steerAcc-=1; on=1;}}   // (a build without the wheel's address)
       src.touch.left=on&&steer<0?1:0; src.touch.right=on&&steer>0?1:0; apply(); };
     const stickOn=el=>{ let id=null, x0=0, y0=0;
       const dirs=(dx,dy)=>{ const lv=Math.min(1,Math.max(0,(Math.abs(dx)-DEAD)/(REACH-DEAD)));
-        if(Math.sign(dx)!==Math.sign(steer)) steerAcc=0;
+        if(Math.sign(dx)!==Math.sign(steer)) steerAcc=steerAvg=0;
         steer=Math.sign(dx)*lv; if(!lv){src.touch.left=src.touch.right=0;}
         const tall=Math.abs(dy)>TALL&&Math.abs(dy)>Math.abs(dx); src.touch.up=tall&&dy<0?1:0; src.touch.down=tall&&dy>0?1:0; apply(); };
       const show=(dx,dy,on)=>{ if(el.id!=='stick') return; knob.style.opacity=on?.7:0; knob.style.transform=`translate(${dx}px,${dy}px)`; };
