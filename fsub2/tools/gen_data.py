@@ -72,6 +72,20 @@ def sky_picture(path):
                 sky[y, x] = 0 if run else 2
             if sky[y, x] == 0 and (y < 35 or y < 37 and (x + y) % 2):
                 sky[y, x] = 3
+    # the far band's backdrop (its lightest colour, in from the top line) is the dark at the
+    # skyline's feet, not a light strip under them: the darkest for a line, a line of
+    # checker, then the dark shade, and the far city stands against that
+    back = np.zeros((8, 256), dtype=bool)
+    todo = [(0, x) for x in range(256) if sky[40, x] == 0]
+    while todo:
+        y, x = todo.pop()
+        if 0 <= y < 8 and not back[y, x % 256] and sky[40 + y, x % 256] == 0:
+            back[y, x % 256] = True
+            todo += [(y + 1, x), (y - 1, x), (y, x + 1), (y, x - 1)]
+    for y in range(8):
+        for x in range(256):
+            if back[y, x]:
+                sky[40 + y, x] = 3 if y == 0 or y == 1 and (x + y) % 2 else 2
     return sky
 
 
