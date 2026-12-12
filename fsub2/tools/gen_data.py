@@ -55,6 +55,26 @@ def colour_numbers(path):
     return (255 - g + 42) // 85       # 255 -> 0, 170 -> 1, 85 -> 2, 0 -> 3
 
 
+# The glow's lines of a skyline picture (32..39) as the game shows them: the sky above passes
+# into the glow by a band half way between the two, then a line of the two in a checker, in
+# place of the white line the pictures have where sky and glow meet.  The glow's palette
+# has that half-way colour as its colour 3 (it was white: sky_joined), so what else was
+# white there, a building's lit edge, takes the buildings' shade.
+def sky_picture(path):
+    sky = colour_numbers(path)
+    for y in range(32, 40):
+        line = sky[y].copy()
+        white = [line[x % 256] == 3 for x in range(-2, 258)]          # (white[x + 2])
+        for x in range(256):
+            if line[x] == 3:                          # three or more in a row: the white line
+                run = (white[x + 1] and white[x + 3] or white[x] and white[x + 1]
+                       or white[x + 3] and white[x + 4])
+                sky[y, x] = 0 if run else 2
+            if sky[y, x] == 0 and (y < 35 or y < 37 and (x + y) % 2):
+                sky[y, x] = 3
+    return sky
+
+
 # ----------------------------------------------------------------------------------------
 # Ground rows and the span -> scroll tables
 # ----------------------------------------------------------------------------------------
@@ -646,7 +666,7 @@ VIOLET = {"city": ((31, 27, 12), (27, 9, 25), (9, 5, 24), (2, 1, 8)),
 AMBER = {"city": ((31, 30, 24), (31, 19, 3), (5, 9, 25), (1, 2, 9)),
          "sky": (((2, 3, 12), (0, 0, 4), (6, 9, 22), (31, 27, 8)),
                  ((31, 20, 8), (0, 0, 4), (8, 8, 20), (31, 31, 31)),
-                 ((25, 26, 31), (31, 19, 6), (5, 8, 22), (1, 1, 7)))}
+                 ((25, 26, 31), (19, 13, 14), (5, 8, 22), (1, 1, 7)))}   # (its lightest is the glow: sky_joined)
 EMERALD = {"city": ((28, 31, 29), (12, 27, 21), (4, 14, 15), (1, 5, 7))}
 CRIMSON = {"city": ((31, 27, 20), (31, 10, 9), (15, 3, 10), (4, 0, 4)),
            "sky": (((8, 1, 7), (2, 0, 2), (18, 4, 12), (31, 26, 14)),
@@ -697,11 +717,23 @@ def city_rgb(v, track_look, tint):
 def scheme_sky(bgpal, tint, look):
     """The sky's palettes 2..4 (24 bytes) in a scheme's colours."""
     if look and look.get("sky"):
-        return b"".join(rgb(*c) for pal in look["sky"] for c in pal)
-    sky = bytearray(tinted(bgpal[16:40], tint))
-    if look and look.get("lights"):                   # (palette 2's colour 3: the lights)
-        sky[6:8] = rgb(*look["lights"])
-    return bytes(sky)
+        sky = bytearray(b"".join(rgb(*c) for pal in look["sky"] for c in pal))
+    else:
+        sky = bytearray(tinted(bgpal[16:40], tint))
+        if look and look.get("lights"):               # (palette 2's colour 3: the lights)
+            sky[6:8] = rgb(*look["lights"])
+    return bytes(sky_joined(sky))
+
+
+def sky_joined(sky):
+    """The sky's three palettes made to meet: the glow's colour 3 is half way from the sky
+    to the glow (sky_picture's band between them; it was white), and the far band's
+    lightest is the glow (it was near white), which so runs on behind the far city down to
+    the ground."""
+    a, b = sky[0] | sky[1] << 8, sky[8] | sky[9] << 8
+    sky[14:16] = rgb(*[((a >> s & 31) + (b >> s & 31) + 1) // 2 for s in (0, 5, 10)])
+    sky[16:18] = sky[8:10]
+    return sky
 
 
 def tinted(pal, tint):
@@ -1026,11 +1058,11 @@ def track_pictures_dmg(track, t, bgpal):
             if d not in sk:
                 sk.append(d)
             map_cell.append(sk.index(d))
-    sky = colour_numbers(os.path.join(DESIGN, "art", f"sky_{track['skyline']}.png"))
+    sky = sky_picture(os.path.join(DESIGN, "art", f"sky_{track['skyline']}.png"))
     SKY_PAL = (1, 1, 2, 2, 3, 4)
     # the shades of the sky's palettes here (0 white .. 3 black): the night sky dark grey, so
     # that the black buildings stand against it; the glow at their feet light, not white
-    SKY_SHADES = {1: (3, 3, 3, 3), 2: (2, 3, 1, 0), 3: (1, 3, 2, 0)}
+    SKY_SHADES = {1: (3, 3, 3, 3), 2: (2, 3, 1, 0), 3: (1, 3, 2, 2)}   # (the glow's 3: the band under the sky)
     sky_cell = {}
     for ty in range(6):
         pal = bgpal[8 * SKY_PAL[ty]:8 * SKY_PAL[ty] + 8]
@@ -1145,7 +1177,7 @@ def track_pictures(track, t):
         pages[3][i] = (tile % MAP_COLS) * 8 + (7 - bit.bit_length() + 1)
         pages[4][i] = (tile // MAP_COLS) * 8 + row
     # --- sky map ($9C00): row 0 status bar, row 1 blank, rows 2..7 the skyline picture
-    sky = colour_numbers(os.path.join(DESIGN, "art", f"sky_{track['skyline']}.png"))
+    sky = sky_picture(os.path.join(DESIGN, "art", f"sky_{track['skyline']}.png"))
     assert sky.shape == (48, 256)
     sky_map = bytearray(32 * 32)
     sky_attr = bytearray(32 * 32)
@@ -1227,6 +1259,7 @@ def build():
     bgpal += grey(0, 16, 24, 31)                      # 5: the course map: course, marks, a car
     bgpal += grey(0, 10, 21, 31)                      # 6: the energy cells (2 and 3 recoloured)
     bgpal += grey(0, 10, 21, 31)                      # 7: status bar
+    bgpal[16:40] = sky_joined(bgpal[16:40])
     # --- a blob per track, the same layout in each (TRK_* in data.inc)
     scenery = bytearray()
     for t, track in enumerate(load_tracks()):

@@ -80,6 +80,13 @@ def main():
         for y in range(HORIZON, HGT):
             c[y, x] = 3 if y - HORIZON >= h + (x + y) % 2 else (2 if (x + 2 * y) % 4 else 3)
         c[HORIZON, x] = 3 if (x // 4) % 2 else c[HORIZON, x]
+    # in the glow's lines colour 3 is the band between sky and glow (gen_data's sky_picture),
+    # not a light: the rings and the lit flanks there take the giant's shade, the rings
+    # across the giant its dark one
+    disc = np.array([[math.hypot(x - cx, y - cy) <= r for x in range(W)] for y in range(32, HORIZON)])
+    glow = c[32:HORIZON]
+    glow[(glow == 3) & disc] = 1
+    glow[glow == 3] = 2
     c[:16] = 0
     img = Image.fromarray((255 - c * 85).astype(np.uint8), "L").convert("RGB")
     img.save(os.path.join(HERE, "..", "design", "art", "sky_rings.png"))
