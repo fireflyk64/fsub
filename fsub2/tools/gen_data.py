@@ -60,7 +60,7 @@ def colour_numbers(path):
 # place of the white line the pictures have where sky and glow meet.  The glow's palette
 # has that half-way colour as its colour 3 (it was white: sky_joined), so what else was
 # white there, a building's lit edge, takes the buildings' shade.
-def sky_picture(path):
+def sky_picture(path, stipple=False):
     sky = colour_numbers(path)
     for y in range(32, 40):
         line = sky[y].copy()
@@ -86,6 +86,11 @@ def sky_picture(path):
         for x in range(256):
             if back[y, x]:
                 sky[40 + y, x] = 3 if y == 0 or y == 1 and (x + y) % 2 else 2
+    if stipple:                                       # (OLD PORT) the houses come up out of that
+        for y, share in ((42, 2), (43, 2), (44, 3), (45, 3)):         # dark: stippled with it,
+            for x in range(256):                                      # less the further down
+                if sky[y, x] == 1 and ((x + y) % 2 if share == 2 else x % 2 and (x // 2 + y) % 2):
+                    sky[y, x] = 2
     return sky
 
 
@@ -1072,7 +1077,8 @@ def track_pictures_dmg(track, t, bgpal):
             if d not in sk:
                 sk.append(d)
             map_cell.append(sk.index(d))
-    sky = sky_picture(os.path.join(DESIGN, "art", f"sky_{track['skyline']}.png"))
+    sky = sky_picture(os.path.join(DESIGN, "art", f"sky_{track['skyline']}.png"),
+                      track["skyline"] == "oldtown")
     SKY_PAL = (1, 1, 2, 2, 3, 4)
     # the shades of the sky's palettes here (0 white .. 3 black): the night sky dark grey, so
     # that the black buildings stand against it; the glow at their feet light, not white
@@ -1191,7 +1197,8 @@ def track_pictures(track, t):
         pages[3][i] = (tile % MAP_COLS) * 8 + (7 - bit.bit_length() + 1)
         pages[4][i] = (tile // MAP_COLS) * 8 + row
     # --- sky map ($9C00): row 0 status bar, row 1 blank, rows 2..7 the skyline picture
-    sky = sky_picture(os.path.join(DESIGN, "art", f"sky_{track['skyline']}.png"))
+    sky = sky_picture(os.path.join(DESIGN, "art", f"sky_{track['skyline']}.png"),
+                      track["skyline"] == "oldtown")
     assert sky.shape == (48, 256)
     sky_map = bytearray(32 * 32)
     sky_attr = bytearray(32 * 32)
