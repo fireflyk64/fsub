@@ -221,41 +221,41 @@ whether part 2 belongs on this page under a broader title, or moves to its own p
   <details open>
     <summary>Contents</summary>
     <ol>
-      <li><a href="#what">What F-Sub is</a></li>
-      <li><a href="#picture">A static picture that appears to rush by</a></li>
-      <li><a href="#palettes">Speed from palettes (BGP)</a></li>
-      <li><a href="#scroll">Bends from scroll (SCX)</a></li>
+      <li><a href="#what">Interactive 3D gameplay on the Game Boy with F-Sub</a></li>
+      <li><a href="#picture">A static image that has the illusion of rushing towards the viewer</a></li>
+      <li><a href="#palettes">Motion from palettes (BGP)</a></li>
+      <li><a href="#scroll">Road curvature from scroll (SCX)</a></li>
       <li><a href="#sky">The skyline</a></li>
       <li><a href="#frame">One frame, scanline by scanline</a></li>
       <li><a href="#handler">The interrupt handler</a></li>
-      <li><a href="#window">The status bar is a window</a></li>
-      <li><a href="#alternate">Every-other-frame drawing</a></li>
-      <li><a href="#liveries">Simulating Liveries with palettes</a></li>
+      <li><a href="#window">The status bar window</a></li>
+      <li><a href="#alternate">Alternating frame draw</a></li>
+      <li><a href="#liveries">Drawing racer liveries using palettes</a></li>
       <li><a href="#tiles">384 tiles from a 256-tile background</a></li>
-      <li><a href="#scenery">Scenery, tunnels and fades are palette tables</a></li>
-      <li><a href="#explosion">An explosion drawn into a tile</a></li>
-      <li><a href="#link">A link cable with no interrupts</a></li>
-      <li><a href="#toolchain">Python writes the tables, bots check the budget</a></li>
+      <li><a href="#scenery">Scenery, tunnels and fades utilize palette tables</a></li>
+      <li><a href="#explosion">In F-Sub the explosion actually destroys the sprite in memory</a></li>
+      <li><a href="#link">Link cable racing</a></li>
+      <li><a href="#toolchain">Build-time generated tables in Python</a></li>
       <li><a href="#gallery">Screenshot gallery</a></li>
       <li><a href="#driving">Making it drive like F-Zero</a></li>
     </ol>
     <p class="toc-part">Part 2: real corners on the Game Boy Color</p>
     <ol>
-      <li><a href="#f2">From the Prototype to the Game Boy Color</a></li>
-      <li><a href="#f2-scy">One more register: SCY</a></li>
-      <li><a href="#f2-scan">One frame, scanline by scanline, on the Color</a></li>
-      <li><a href="#f2-first">The first Color version: the road worked out every picture</a></li>
-      <li><a href="#f2-library">Starting over: every road picture in ROM</a></li>
-      <li><a href="#f2-warp">From a stored picture to this frame's road</a></li>
-      <li><a href="#f2-layers">Putting the game back on, one part at a time</a></li>
+      <li><a href="#f2">From a Prototype to full 3D</a></li>
+      <li><a href="#f2-scy">Utilizing the vertical scroll per scanline: SCY</a></li>
+      <li><a href="#f2-scan">One frame, rendered scanline by scanline, on the Color</a></li>
+      <li><a href="#f2-first">The first Game Boy Color version: the road edges computed every frame</a></li>
+      <li><a href="#f2-library">Starting over: every road outline in ROM</a></li>
+      <li><a href="#f2-warp">How the road outlines are used to render in realtime</a></li>
+      <li><a href="#f2-layers">Adding back the gameplay</a></li>
       <li><a href="#f2-nes">How it would translate to the NES</a></li>
-      <li><a href="#f2-recipe">A recipe for your own hardware</a></li>
+      <li><a href="#f2-recipe">A recipe for future hardware</a></li>
     </ol>
   </details>
 </nav>
 
 <section id="what">
-<h2>What F-Sub is</h2>
+<h2>Interactive 3D gameplay on the Game Boy with F-Sub</h2>
 
 <p>
   I have played F-Zero since its debut on the Super Nintendo, but it always left two holes in my heart: it did not work on my Game Boy, and I could never race against real people. I would dream of plugging in a link cable to my Game Boy and challenging my friends. I recently learned the quirks of the Game Boy's Z80-like assembly language, and I was surprised by the uncommon power of the Game Boy's picture processing unit (PPU). Yet, a racing game seemed out of reach without the ability to scale or rotate the background.  Then one day I realized that an infinite road could be a single unchanging background image and that the game could change SCX, the register that sets the background's x-offset, by a different amount as each scanline was drawn, curving the road. F-Sub, my dream of an F-Zero-style racer for the original Game Boy, was no longer impossible.
@@ -279,13 +279,13 @@ The individual techniques are discussed with more nuance below.
 </section>
 
 <section id="picture">
-<h2>A static picture that appears to rush by</h2>
+<h2>A static image that has the illusion of rushing towards the viewer</h2>
 <!-- EDIT: This is the "aha" section. Tell the moment the first proof of concept (commit 4bdfaa4, the
      first fsub commit) showed the city moving while nothing in video memory changed. Analogy idea:
      a theatre set that never moves, where only the lighting changes. -->
 <figure class="wide">
   <img src="img/tilemap.png" alt="The background tilemap as color numbers, beside the screen it produces" width="1288" height="528" loading="lazy" decoding="async">
-  <figcaption>Left: everything in video memory, shown as color numbers. Right: what the screen makes of it.</figcaption>
+  <figcaption>Left: static video memory, shown as color numbers. Right: video memory as drawn to the LCD.</figcaption>
 </figure>
 <p>In the F-Sub Prototype, the background holds a single 256x144 picture (32x18 tiles). To display the illusion of driving, the only thing needed was a straight road running to a vanishing point with city blocks on either side, which seem to stream toward the camera, faster near the bottom of the screen. A simple Python script rendered the long road at build time to be saved out in the ROM.  During the whole race, only the 20 status-bar cells of the window&apos;s map are ever rewritten (and one spare sprite tile during a game-ending wreck).</p>
 <p>Instead of having the background picture store 4 shades of gray, the background stores the kind of object being painted at that part of the screen.
@@ -307,7 +307,7 @@ This gives a textured paint-by-the-numbers design for the game to render. The nu
   <li class="reuse"><strong>To reuse:</strong>  The plane may be drawn a single time in perspective and animated with per-line register writes. Since most tile-based consoles allow palette and scroll changes between scanlines, the technique may be applicable to consoles such as the Mega Drive, Master System, Game Gear and TurboGrafx-16. (The SNES and Game Boy Advance don't need it: they can rotate and scale a background in hardware.) Unfortunately, while the NES can scroll per line, it makes frequent palette changes difficult. Specifically the NES would require disabling and restoring the PPU state, and the horizontal blanking time is too short for the obvious approach.</li>
 </ul>
 
-<h3>How a port to the NES might look</h3>
+<h3>How a port to the NES could be possible</h3>
 <p>For the NES, a promising approach could be to store recolored copies of the road tile data in CHR ROM and switch copies every scanline. That way, instead of changing the palette, it could simply be a mapper write. A 512-pixel-wide road, 104 scanlines tall, requires 208 KiB of CHR ROM in total: 13 KiB for each of the 16 combinations of the two animated building colors.</p>
 <pre>
   phase[y]  = cityPalette[(distance + depth[y]) & 255]
@@ -338,7 +338,7 @@ This gives a textured paint-by-the-numbers design for the game to render. The nu
 </section>
 
 <section id="palettes">
-<h2>Speed from palettes (BGP)</h2>
+<h2>Motion from palettes (BGP)</h2>
 <!-- EDIT: An analogy helps here: paint-by-numbers where the colour key changes on every row. The
      space-time picture is the key concept; walk the reader through it slowly ("each column is a frame,
      each row a scanline..."). If the band table slows your story down, fold it into a <details>
@@ -397,19 +397,19 @@ inc e          ; ...and move on to the next line.
 </section>
 
 <section id="scroll">
-<h2>Bends from scroll (SCX)</h2>
+<h2>Road curvature from scroll (SCX)</h2>
 <!-- EDIT: Venetian blinds are a good picture for per-line scroll: every slat slides on its own.
      The corner bend has a real story behind it (commit f01cb09): "" 
      If you keep only one animation in the whole post, keep the scan animation. -->
 <figure class="wide">
   <img src="img/scan.gif" alt="The frame being drawn top to bottom, with the slice of the tilemap each line reads" width="852" height="332" loading="lazy" decoding="async">
-  <figcaption>One real frame being drawn. Left: the tilemap, lit where the screen has read it, the current line in orange. Right: the picture so far.</figcaption>
+  <figcaption>Capture from a frame during render. Left: the tilemap, lit where the screen has read from it, the current line in orange. Right: the LCD so far.</figcaption>
 </figure>
 <p>SCX is the background's horizontal scroll register. Like the palette, it is usually set once per frame; in the Prototype, every scanline gets its own value.
 The animation shows a frame as it is drawn. The left figure illustrates the tilemap, and the current line's 160-pixel slice in orange. The right figure shows the picture as it renders to the LCD.</p>
 <figure>
   <img src="img/scan-steps.png" alt="Four moments of the same frame: sky, upper ground, lower ground, status bar" width="852" height="1394" loading="lazy" decoding="async">
-  <figcaption>Four moments of the same frame.</figcaption>
+  <figcaption>Four snapshots in time of the same frame.</figcaption>
 </figure>
 <p>Stills from the same race. SCX is 24 for the sky, jumps to 98 on the first ground line, and curves back to 59 at the bottom.</p>
 <figure>
@@ -457,7 +457,7 @@ The physics only pushes the car according to the bend of the chunk it is in, but
      that comment in the code or leave it out of the post; the bullets below describe the code. -->
 <figure>
   <img src="img/sky-heading.png" alt="Three frames through a bend: the sky's slice of the map slides and wraps while the ground's stays put" width="852" height="1020" loading="lazy" decoding="async">
-  <figcaption>Three frames during a gradual curve. The cyan box is the sky's slice of the map; it slides and wraps.</figcaption>
+  <figcaption>Three frames during a gradual curve. The blue box illustrates where the distant sky image is drawn from.</figcaption>
 </figure>
 <p>The Game Boy has a single background layer, so the skyline is simply the top 40 lines of the same tilemap the road is baked into.
 It only looks like a separate concept due to the discontinuity in the SCX scroll value for those top lines.</p>
@@ -480,7 +480,7 @@ Each track loads its own skyline tiles into fixed "sky slots" and its own 40-lin
      A before and after clip of the stutter would be a great addition. -->
 <figure class="diagram">
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 622" role="img" aria-label="Interrupts run on 113 of the 154 lines in a frame; the top of the sky is free" font-size="13"><text x="24" y="30" font-size="15" font-weight="600" fill="var(--cds-text-primary)">Interrupts run on 113 of the 154 lines in a frame; the top of the sky is free</text><text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">One frame, top to bottom. Each blue tick is one run of the per-line handler.</text><g><rect x="104" y="84" width="84" height="96" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1.25"/><rect x="104" y="180" width="84" height="24" fill="var(--cds-chart-reference-tint)" stroke="var(--cds-chart-axis)" stroke-width="1.25"/><rect x="104" y="204" width="84" height="288" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1.25"/><rect x="104" y="492" width="84" height="24" fill="var(--cds-chart-reference-tint)" stroke="var(--cds-chart-axis)" stroke-width="1.25"/><rect x="104" y="516" width="84" height="30" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1.25"/><text x="146" y="136" text-anchor="middle" fill="var(--cds-text-primary)">sky</text><text x="146" y="196" text-anchor="middle" font-size="11.5" fill="var(--cds-text-primary)">horizon glow</text><text x="146" y="352" text-anchor="middle" fill="var(--cds-text-primary)">ground</text><text x="146" y="508" text-anchor="middle" font-size="11.5" fill="var(--cds-text-primary)">status bar</text><text x="146" y="535" text-anchor="middle" font-size="11.5" fill="var(--cds-text-primary)">VBlank</text></g><g font-size="11.5" text-anchor="end"><text x="94" y="93" fill="var(--cds-text-secondary)">line 0</text><text x="94" y="181" fill="var(--cds-text-secondary)">31</text><text x="94" y="213" fill="var(--cds-text-secondary)">40</text><text x="94" y="280" fill="var(--cds-text-secondary)">64</text><text x="94" y="496" fill="var(--cds-text-secondary)">136</text><text x="94" y="525" fill="var(--cds-text-secondary)">144</text><text x="94" y="548" fill="var(--cds-text-secondary)">153</text></g><g><line x1="196" x2="214" y1="178.5" y2="178.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="181.5" y2="181.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="184.5" y2="184.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="187.5" y2="187.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="190.5" y2="190.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="193.5" y2="193.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="196.5" y2="196.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="199.5" y2="199.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="202.5" y2="202.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="205.5" y2="205.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="208.5" y2="208.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="211.5" y2="211.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="214.5" y2="214.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="217.5" y2="217.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="220.5" y2="220.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="223.5" y2="223.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="226.5" y2="226.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="229.5" y2="229.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="232.5" y2="232.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="235.5" y2="235.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="238.5" y2="238.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="241.5" y2="241.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="244.5" y2="244.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="247.5" y2="247.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="250.5" y2="250.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="253.5" y2="253.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="256.5" y2="256.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="259.5" y2="259.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="262.5" y2="262.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="265.5" y2="265.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="268.5" y2="268.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="271.5" y2="271.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="274.5" y2="274.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="277.5" y2="277.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="280.5" y2="280.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="283.5" y2="283.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="286.5" y2="286.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="289.5" y2="289.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="292.5" y2="292.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="295.5" y2="295.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="298.5" y2="298.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="301.5" y2="301.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="304.5" y2="304.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="307.5" y2="307.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="310.5" y2="310.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="313.5" y2="313.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="316.5" y2="316.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="319.5" y2="319.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="322.5" y2="322.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="325.5" y2="325.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="328.5" y2="328.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="331.5" y2="331.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="334.5" y2="334.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="337.5" y2="337.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="340.5" y2="340.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="343.5" y2="343.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="346.5" y2="346.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="349.5" y2="349.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="352.5" y2="352.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="355.5" y2="355.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="358.5" y2="358.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="361.5" y2="361.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="364.5" y2="364.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="367.5" y2="367.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="370.5" y2="370.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="373.5" y2="373.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="376.5" y2="376.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="379.5" y2="379.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="382.5" y2="382.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="385.5" y2="385.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="388.5" y2="388.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="391.5" y2="391.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="394.5" y2="394.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="397.5" y2="397.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="400.5" y2="400.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="403.5" y2="403.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="406.5" y2="406.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="409.5" y2="409.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="412.5" y2="412.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="415.5" y2="415.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="418.5" y2="418.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="421.5" y2="421.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="424.5" y2="424.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="427.5" y2="427.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="430.5" y2="430.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="433.5" y2="433.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="436.5" y2="436.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="439.5" y2="439.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="442.5" y2="442.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="445.5" y2="445.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="448.5" y2="448.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="451.5" y2="451.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="454.5" y2="454.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="457.5" y2="457.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="460.5" y2="460.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="463.5" y2="463.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="466.5" y2="466.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="469.5" y2="469.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="472.5" y2="472.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="475.5" y2="475.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="478.5" y2="478.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="481.5" y2="481.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="484.5" y2="484.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="487.5" y2="487.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="490.5" y2="490.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="493.5" y2="493.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="496.5" y2="496.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="499.5" y2="499.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="502.5" y2="502.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="505.5" y2="505.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="508.5" y2="508.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="511.5" y2="511.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><line x1="196" x2="214" y1="514.5" y2="514.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"/><rect x="196" y="516" width="18" height="5" fill="var(--cds-text-primary)"/><text x="205" y="74" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)">IRQ</text><text x="146" y="74" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)">screen</text></g><g><line x1="188" y1="132" x2="262" y2="132" stroke="var(--cds-chart-axis)" stroke-width="1.25"/><line x1="218" y1="178.5" x2="262" y2="178.5" stroke="var(--cds-chart-axis)" stroke-width="1.25"/><line x1="218" y1="277.5" x2="262" y2="277.5" stroke="var(--cds-chart-axis)" stroke-width="1.25"/><line x1="218" y1="372" x2="262" y2="372" stroke="var(--cds-chart-axis)" stroke-width="1.25"/><line x1="218" y1="493.5" x2="262" y2="493.5" stroke="var(--cds-chart-axis)" stroke-width="1.25"/><line x1="218" y1="518.5" x2="262" y2="518.5" stroke="var(--cds-chart-axis)" stroke-width="1.25"/></g><g><rect x="262" y="84" width="474" height="72" rx="8" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25"/><text x="278" y="108" font-weight="600" fill="var(--cds-text-primary)">Lines 0-31: no interrupts</text><text x="278" y="124" font-size="11.5" fill="var(--cds-text-secondary)">One palette and one scroll, loaded in VBlank, serve all 32 lines.</text><text x="278" y="140" font-size="11.5" fill="var(--cds-text-secondary)">The CPU belongs to the main loop here.</text></g><g><rect x="262" y="166" width="474" height="56" rx="8" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25"/><text x="278" y="190" font-weight="600" fill="var(--cds-text-primary)">Line 31: LY = LYC interrupt</text><text x="278" y="206" font-size="11.5" fill="var(--cds-text-secondary)">Loads the values for line 32, then re-arms STAT for HBlank instead.</text></g><g><rect x="262" y="250" width="474" height="56" rx="8" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25"/><text x="278" y="274" font-weight="600" fill="var(--cds-text-primary)">Line 64: tile block switch</text><text x="278" y="290" font-size="11.5" fill="var(--cds-text-secondary)">The same handler flips one LCDC bit: tiles 0-127 now come from $9000.</text></g><g><rect x="262" y="336" width="474" height="72" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-1)" stroke-width="2"/><text x="278" y="360" font-weight="600" fill="var(--cds-text-primary)">Lines 31-143: HBlank interrupt on every line</text><text x="278" y="376" font-size="11.5" fill="var(--cds-text-primary)">Copies three bytes for the next line: BGP, SCX, OBP1.</text><text x="278" y="392" font-size="11.5" fill="var(--cds-text-primary)">54 machine cycles of the 114 in a scanline, about 35% of the CPU.</text></g><g><rect x="262" y="466" width="474" height="56" rx="8" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25"/><text x="278" y="490" font-weight="600" fill="var(--cds-text-primary)">Line 136: the status bar takes over</text><text x="278" y="506" font-size="11.5" fill="var(--cds-text-secondary)">The hardware compares LY with WY and switches layer. No code runs.</text></g><g><rect x="262" y="534" width="474" height="72" rx="8" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25"/><text x="278" y="558" font-weight="600" fill="var(--cds-text-primary)">Lines 144-153: VBlank interrupt, once</text><text x="278" y="574" font-size="11.5" fill="var(--cds-text-secondary)">Swap the line buffers, send the sprites by DMA, copy the status bar,</text><text x="278" y="590" font-size="11.5" fill="var(--cds-text-secondary)">load the three registers for line 0, arm LYC = 31.</text></g></svg>
-  <figcaption>One frame: 154 scanlines, requiring 114 handler invocations.</figcaption>
+  <figcaption>One frame in 154 scanlines, requiring 114 handler invocations.</figcaption>
 </figure>
 <p>A frame is 154 scanlines. 144 of these are drawn, and 10 of these consist of the vertical blank. Each line lasts 114 machine cycles, so the whole frame has 17,556 machine cycles for the simulation, the graphics and everything else in the game. For organization purposes, the screen is divided into zones purely based on when registers are written: sky (lines 0-39), ground (40-135), status bar (136-143).</p>
 <p>The per-line handler is the most expensive computational piece of the Prototype. Its common path is 54 cycles, nearly half a scanline. The first version ran the handler on all 144 lines, but that idea took 40% of the CPU available, leaving very little for the game itself. The Prototype bought back some time by skipping the top of the sky. Lines 0 to 31 share one palette and one scroll, so VBlank loads them once and sets up an LY = LYC interrupt for line 31; from there the handler runs on every line to the bottom of the screen.</p>
@@ -544,25 +544,25 @@ The line number is the low byte of the address, and <code>inc h</code> adds one 
 </section>
 
 <section id="window">
-<h2>The status bar is a window</h2>
+<h2>The status bar window</h2>
 <!-- EDIT: A short section; one paragraph may be enough. A light line works well here: the status bar
      is the only part of the screen that holds still. -->
 <figure>
   <img src="img/window-layers.png" alt="The background, window and sprite layers of one frame, and the composite" width="984" height="968" loading="lazy" decoding="async">
-  <figcaption>One frame taken apart: background, window, sprites, and all three together.</figcaption>
+  <figcaption>The pieces that comprise a single frame: background, window, sprites, and the final composite.</figcaption>
 </figure>
 <p>The Game Boy's "window" is a second tilemap the hardware draws over the background from a chosen line (WY) and column (WX) onward. The window has no scroll register. Starting at line 136 the LCD stops reading the road's tilemap and reads 20 tiles from the window's map instead. Its palette still comes from the line buffer.</p><p>Entries 136-143 of the BGP page hold the bar's own palette, and a new lap flashes the bar in negative for two seconds by inverting the eight bytes every 8 frames. No tile has to change for the flash: it is purely a palette effect. The status bar's 20 tiles are staged in RAM and copied over in VBlank only when something on it (place, lap, health, boosts or countdown) changes.</p>
 </section>
 
 <section id="alternate">
-<h2>Every-other-frame drawing</h2>
+<h2>Alternating frame draw</h2>
 <!-- EDIT: Make this one a confession: seven rivals at 60 Hz did not fit, so half of them stand still on
      any given frame and nobody notices. Try it on a friend: show them the game and ask whether anything
      looks choppy, then tell readers what they said. The diagram does the explaining, so your prose can
      be about the decision. -->
 <figure class="diagram">
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 452" role="img" aria-label="Half the rivals move each frame; other work is spread out or skipped" font-size="13"><text x="24" y="30" font-size="15" font-weight="600" fill="var(--cds-text-primary)">Half the rivals move each frame; other work is spread out or skipped</text><text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Eight consecutive frames, left to right. A filled cell means the job runs on that frame.</text><g><line x1="24" x2="732" y1="96" y2="96" stroke="var(--cds-chart-grid)"/><line x1="24" x2="732" y1="126" y2="126" stroke="var(--cds-chart-grid)"/><line x1="24" x2="732" y1="156" y2="156" stroke="var(--cds-chart-grid)"/><line x1="24" x2="732" y1="186" y2="186" stroke="var(--cds-chart-grid)"/><line x1="24" x2="732" y1="216" y2="216" stroke="var(--cds-chart-grid)"/><line x1="24" x2="732" y1="246" y2="246" stroke="var(--cds-chart-grid)"/><line x1="24" x2="732" y1="276" y2="276" stroke="var(--cds-chart-grid)"/><line x1="24" x2="732" y1="306" y2="306" stroke="var(--cds-chart-grid)"/><line x1="24" x2="732" y1="336" y2="336" stroke="var(--cds-chart-grid)"/><line x1="24" x2="732" y1="366" y2="366" stroke="var(--cds-chart-grid)"/><line x1="24" x2="732" y1="396" y2="396" stroke="var(--cds-chart-grid)"/></g><g font-size="11.5" text-anchor="middle"><text x="288" y="86" text-anchor="end" fill="var(--cds-text-secondary)">frame</text><text x="327" y="86" fill="var(--cds-text-secondary)">0</text><text x="381" y="86" fill="var(--cds-text-secondary)">1</text><text x="435" y="86" fill="var(--cds-text-secondary)">2</text><text x="489" y="86" fill="var(--cds-text-secondary)">3</text><text x="543" y="86" fill="var(--cds-text-secondary)">4</text><text x="597" y="86" fill="var(--cds-text-secondary)">5</text><text x="651" y="86" fill="var(--cds-text-secondary)">6</text><text x="705" y="86" fill="var(--cds-text-secondary)">7</text></g><g><rect x="303" y="99" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="357" y="99" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="411" y="99" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="465" y="99" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="519" y="99" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="573" y="99" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="627" y="99" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="681" y="99" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><text x="24" y="116" fill="var(--cds-text-primary)">Palette for the 96 ground lines</text></g><g><rect x="303" y="129" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="357" y="129" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="411" y="129" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="465" y="129" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="519" y="129" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="573" y="129" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="627" y="129" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="681" y="129" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><text x="24" y="146" fill="var(--cds-text-primary)">Rival paint on its scanlines (OBP1)</text></g><g><rect x="303" y="159" width="48" height="24" rx="4" fill="var(--cds-chart-categorical-1)" fill-opacity="0.85" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="411" y="159" width="48" height="24" rx="4" fill="var(--cds-chart-categorical-1)" fill-opacity="0.85" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="519" y="159" width="48" height="24" rx="4" fill="var(--cds-chart-categorical-1)" fill-opacity="0.85" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="627" y="159" width="48" height="24" rx="4" fill="var(--cds-chart-categorical-1)" fill-opacity="0.85" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><text x="24" y="176" font-weight="600" fill="var(--cds-text-primary)">Rivals 0, 2, 4, 6: move and redraw</text></g><g><rect x="357" y="189" width="48" height="24" rx="4" fill="var(--cds-chart-categorical-1)" fill-opacity="0.85" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="465" y="189" width="48" height="24" rx="4" fill="var(--cds-chart-categorical-1)" fill-opacity="0.85" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="573" y="189" width="48" height="24" rx="4" fill="var(--cds-chart-categorical-1)" fill-opacity="0.85" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="681" y="189" width="48" height="24" rx="4" fill="var(--cds-chart-categorical-1)" fill-opacity="0.85" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><text x="24" y="206" font-weight="600" fill="var(--cds-text-primary)">Rivals 1, 3, 5: move and redraw</text></g><g><rect x="303" y="219" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="357" y="219" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="411" y="219" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="465" y="219" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="519" y="219" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="573" y="219" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="627" y="219" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="681" y="219" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><text x="24" y="236" fill="var(--cds-text-primary)">Depth sort: compare one pair of rivals</text></g><g><rect x="303" y="249" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="357" y="249" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="411" y="249" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="465" y="249" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="519" y="249" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="573" y="249" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="627" y="249" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="681" y="249" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><text x="24" y="266" fill="var(--cds-text-primary)">Scenery: look up one distance band</text><g font-size="11.5" text-anchor="middle"><text x="327" y="265" fill="var(--cds-text-primary)">far</text><text x="381" y="265" fill="var(--cds-text-primary)">2</text><text x="435" y="265" fill="var(--cds-text-primary)">3</text><text x="489" y="265" fill="var(--cds-text-primary)">4</text><text x="543" y="265" fill="var(--cds-text-primary)">5</text><text x="597" y="265" fill="var(--cds-text-primary)">6</text><text x="651" y="265" fill="var(--cds-text-primary)">near</text><text x="705" y="265" fill="var(--cds-text-primary)">roof?</text></g></g><g><rect x="303" y="279" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><rect x="519" y="279" width="48" height="24" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5" stroke="none" stroke-width="1.25" stroke-dasharray="none"/><text x="24" y="296" fill="var(--cds-text-primary)">Wreck: new noise in the spare tile</text></g><g><rect x="303" y="309" width="48" height="24" rx="4" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25" stroke-dasharray="4 3"/><rect x="357" y="309" width="48" height="24" rx="4" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25" stroke-dasharray="4 3"/><rect x="411" y="309" width="48" height="24" rx="4" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25" stroke-dasharray="4 3"/><rect x="465" y="309" width="48" height="24" rx="4" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25" stroke-dasharray="4 3"/><rect x="519" y="309" width="48" height="24" rx="4" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25" stroke-dasharray="4 3"/><rect x="573" y="309" width="48" height="24" rx="4" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25" stroke-dasharray="4 3"/><rect x="627" y="309" width="48" height="24" rx="4" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25" stroke-dasharray="4 3"/><rect x="681" y="309" width="48" height="24" rx="4" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25" stroke-dasharray="4 3"/><text x="24" y="326" fill="var(--cds-text-primary)">Scroll for the 96 ground lines</text></g><g><rect x="303" y="339" width="48" height="24" rx="4" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25" stroke-dasharray="4 3"/><rect x="357" y="339" width="48" height="24" rx="4" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25" stroke-dasharray="4 3"/><rect x="411" y="339" width="48" height="24" rx="4" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25" stroke-dasharray="4 3"/><rect x="465" y="339" width="48" height="24" rx="4" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25" stroke-dasharray="4 3"/><rect x="519" y="339" width="48" height="24" rx="4" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25" stroke-dasharray="4 3"/><rect x="573" y="339" width="48" height="24" rx="4" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25" stroke-dasharray="4 3"/><rect x="627" y="339" width="48" height="24" rx="4" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25" stroke-dasharray="4 3"/><rect x="681" y="339" width="48" height="24" rx="4" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25" stroke-dasharray="4 3"/><text x="24" y="356" fill="var(--cds-text-primary)">Sky palette, 40 lines</text></g><g><rect x="303" y="369" width="48" height="24" rx="4" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25" stroke-dasharray="4 3"/><rect x="357" y="369" width="48" height="24" rx="4" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25" stroke-dasharray="4 3"/><rect x="411" y="369" width="48" height="24" rx="4" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25" stroke-dasharray="4 3"/><rect x="465" y="369" width="48" height="24" rx="4" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25" stroke-dasharray="4 3"/><rect x="519" y="369" width="48" height="24" rx="4" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25" stroke-dasharray="4 3"/><rect x="573" y="369" width="48" height="24" rx="4" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25" stroke-dasharray="4 3"/><rect x="627" y="369" width="48" height="24" rx="4" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25" stroke-dasharray="4 3"/><rect x="681" y="369" width="48" height="24" rx="4" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25" stroke-dasharray="4 3"/><text x="24" y="386" fill="var(--cds-text-primary)">Status bar tiles</text></g><g font-size="11.5"><rect x="24" y="414" width="24" height="16" rx="4" fill="var(--cds-chart-categorical-1)" fill-opacity="0.85"/><text x="56" y="426" fill="var(--cds-text-secondary)">rivals, on alternate frames</text><rect x="250" y="414" width="24" height="16" rx="4" fill="var(--cds-chart-muted)" fill-opacity="0.5"/><text x="282" y="426" fill="var(--cds-text-secondary)">runs on that frame</text><rect x="430" y="414" width="24" height="16" rx="4" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1.25" stroke-dasharray="4 3"/><text x="462" y="426" fill="var(--cds-text-secondary)">runs only if its inputs changed</text></g></svg>
-  <figcaption>Ten jobs over eight frames.</figcaption>
+  <figcaption>Ten jobs being completed across eight frames.</figcaption>
 </figure>
 <p>The per-line handler takes about 35% of the CPU, which leaves the main loop around 11,400 machine cycles a frame for everything else: the physics, 96 palette lookups, 96 scroll sums, seven rivals, two road objects, the status bar, the music and, in two-player mode, the link cable. Moving and drawing seven rivals 60 times a second did not fit.</p>
 <p>Instead, each rival is moved and redrawn only every other frame, covering two frames of travel in a single step. Even-numbered cars update on even frames and odd-numbered cars on odd frames, which comes down to testing bit 0 of <code>frame XOR car number</code>. This works because a sprite stays where it is in OAM, the hardware's list of sprites, until something moves it. A resting car costs nothing and simply holds its place for one more frame. The captured OAM shows it: cars 0, 2, 4 and 6 change on one frame, and cars 1, 3 and 5 on the next. It is hard to notice in play, because a rival's motion on screen comes from its speed relative to yours, which is small for most of a race.</p>
@@ -575,12 +575,12 @@ The line number is the low byte of the address, and <code>inc h</code> adds one 
 </section>
 
 <section id="liveries">
-<h2>Simulating Liveries with palettes</h2>
+<h2>Drawing racer liveries using palettes</h2>
 <!-- EDIT: Admit the trade-off openly (the wrong paint on shared scanlines). Readers trust a write-up
      more when it shows the seams. Did you pick the seven liveries by hand? Name your favourite. -->
 <figure>
   <img src="img/liveries.png" alt="Sprite pixels times a per-line sprite palette gives seven liveries; below, all the car art in the ROM" width="1080" height="736" loading="lazy" decoding="async">
-  <figcaption>Top: one car shape times a per-line sprite palette gives seven liveries. Bottom: every piece of car art in the ROM.</figcaption>
+  <figcaption>Top: one car shape combined with a per-line sprite palette allows for seven distinct liveries. Bottom: every car sprite in the cartridge ROM.</figcaption>
 </figure>
 <p>It's easier to recognize a rival the next time it passes you if it has its own paint job. The Game Boy gives sprites two palettes. The player's car uses OBP0, which stays fixed, and all seven rivals use OBP1. Since the interrupt handler can change OBP1 on every scanline, giving a rival its own paint job takes just one byte, copied onto the lines that the car occupies. Sprite color 2 stays dark gray across all seven liveries so the shadow under each car keeps its shade.</p>
 <p>You can catch this trick when two cars are side by side. OBP1 applies across the whole scanline, so any lines they share take on the same paint, even if there is a gap between the cars. The Prototype fills in the palettes from far to near so the car closest to you keeps its colors. The same trick works on the road. A boost pad or a recharge patch starts out as the same set of tiles as a dirt patch. Flickering or pulsing the palette on those lines makes the markings stand out as you approach.</p>
@@ -605,32 +605,32 @@ The line number is the low byte of the address, and <code>inc h</code> adds one 
 </section>
 
 <section id="scenery">
-<h2>Scenery, tunnels and fades are palette tables</h2>
+<h2>Scenery, tunnels and fades utilize palette tables</h2>
 <!-- EDIT: Which track is your favourite, and why? One sentence per track (Neo City, Blue Deep, Gold Wind,
      Old Port) gives readers something to picture. The music for the three newer tracks was first
      drafted by a script (tools/compose_songs.py); if you reworked them in hUGETracker, say so. -->
 <figure class="wide">
   <img src="img/scenery.png" alt="City, underpass, water and wheat fields: four looks from one ground tilemap" width="1328" height="324" loading="lazy" decoding="async">
-  <figcaption>City, underpass, water and wheat fields: four looks from one ground tilemap.</figcaption>
+  <figcaption>City, underpass, water and wheat fields: the same image can appear differently even using the same ground tilemap.</figcaption>
 </figure>
 <p>Once the city was moving, the same background could do more than a city. A roof, a ripple on the water and a row of wheat can all start out as the same color number in video memory. Each track uses the same ground tiles and tilemap, with its own skyline and a choice of 256-byte palette tables for the ground. The game divides the ground into seven bands by distance. Each band checks which stretch of track it is looking at and uses the table for that stretch. That way, you can see the water coming at the horizon while you are still driving past buildings.</p>
 <p>The tunnel entrance is a sprite that grows through three sizes as you approach it. Once you take the shortcut, the sky goes black and the same ground tiles become black walls with ribs of light sweeping past. Getting down there takes a 64-frame fade. The game switches branches halfway through while the screen is black. The darker copies of the palette tables are already stored on the following pages in ROM, so changing the page number does the fading without calculating new shades.</p>
 </section>
 
 <section id="explosion">
-<h2>An explosion drawn into a tile</h2>
+<h2>In F-Sub the explosion actually destroys the sprite in memory</h2>
 <!-- EDIT: A fun aside; keep it light and short. You could describe the sound too: the noise channel's
      "long low roar" that plays with it. -->
 <figure class="wide">
   <img src="img/explosion.png" alt="The car's sprite across the 70 frames of a wreck" width="1640" height="226" loading="lazy" decoding="async">
-  <figcaption>The 70 frames of a wreck, sampled every tenth frame.</figcaption>
+  <figcaption>Snapshots from the 70 frames of a wreck.</figcaption>
 </figure>
 <p>When the car finally wrecks, I can borrow the car's small shadow for the explosion. The game points the two halves of the car at the shadow's 8x16 sprite pattern, then overwrites its 32 bytes during VBlank. The right half is still a mirror of the left, which makes the cloud of debris symmetrical. The shadow comes back from ROM when the next race starts.</p>
 <p>The noise comes from an 8-bit shift register. Each step shifts it right and XORs it with <code>$B8</code> if the bit that fell off was a one. The game writes a fresh pattern every fourth frame. Halfway through the wreck, it ANDs each byte with a rotated copy of itself to turn off more of the pixels, so the cloud thins before it clears. The long roar comes from the Game Boy's noise channel.</p>
 </section>
 
 <section id="link">
-<h2>A link cable with no interrupts</h2>
+<h2>Link cable racing</h2>
 <!-- EDIT: Did you ever race with two real Game Boys and a cable? A photo of two linked consoles would be
      gold. If not, say it was tested with two emulated consoles (tools/linktest.c). Who did you race
      against? -->
@@ -646,7 +646,7 @@ The line number is the low byte of the address, and <code>inc h</code> adds one 
 </section>
 
 <section id="toolchain">
-<h2>Python writes the tables, bots check the budget</h2>
+<h2>Build-time generated tables in Python</h2>
 <!-- EDIT: Give the bots personalities: the masher holds the throttle and steers for the middle, the casual
      one brakes when thrown wide, the expert knows the course. Then tell one result. On the current
      build at Normal (run on 2026-10-19) the expert won on three tracks and came second on Old Port,
@@ -710,7 +710,7 @@ The line number is the low byte of the address, and <code>inc h</code> adds one 
      Numbers in the bullets were measured on that build unless they say otherwise. -->
 <section id="f2">
 <p class="kicker">Part 2</p>
-<h2>From the Prototype to the Game Boy Color</h2>
+<h2>From a Prototype to full 3D</h2>
 <!-- EDIT: Your hook. Candidates: (a) on 2026-11-30 you saw a Game Boy Color F-Zero homebrew with real
      90-degree turns and said "lets focus on GBC and making this new effect possible... it can be
      fsub2 the sequel"; (b) the first F-Sub 2 reached 30 pictures a second and then stopped getting
@@ -731,7 +731,7 @@ The line number is the low byte of the address, and <code>inc h</code> adds one 
 <aside class="box" aria-labelledby="f2-rom-box">
 <!-- EDIT: Added because it is the first question a reader asks ("why does the 60 Hz fix need all
      that ROM, and is it holding SCX/SCY?"). Keep it short; the sections below have the details. -->
-<h3 id="f2-rom-box">What is in the 8 MB ROM?</h3>
+<h3 id="f2-rom-box">The contents of the 8 MB ROM</h3>
 <p>The 8 MB ROM holds the road's outline: snapshots of where the road's left and right edges fall on the screen, one taken every 16 units along the lap, and at each of those spots one for every 3.75 degrees of heading. Each outline is two short chains of vertices, one chain for each edge of the road. A vertex is a pair of numbers, (line, x): a ground line on the screen, and the x where the road's edge crosses it. Between two vertices the edge is a straight line, so a dozen or so pairs are enough to draw both edges down all 80 ground lines. Each pair takes two bytes, so an outline is about 30 bytes, and a track's 29,696 outlines take about 1 MB.</p>
 <figure>
   <img src="img/f2-outline.png" alt="One stored outline drawn over the road it makes: seven vertices on the left edge and five on the right, each labelled with its (line, x) pair" width="1328" height="872" loading="lazy" decoding="async">
@@ -742,7 +742,7 @@ The line number is the low byte of the address, and <code>inc h</code> adds one 
 </section>
 
 <section id="f2-scy">
-<h2>One more register: SCY</h2>
+<h2>Utilizing the vertical scroll per scanline: SCY</h2>
 <!-- EDIT: An analogy that might work: a printer's type case with a road of every width in its own
      slot. Each scanline reaches into the case for the piece that fits, and slides it into place. -->
 <figure class="wide">
@@ -752,12 +752,12 @@ The line number is the low byte of the address, and <code>inc h</code> adds one 
 <p>As in the initial version, the ground is a static picture, 256 pixels wide and 112 rows tall (14 rows of tiles). Rows 0 to 103 each hold the road as seen straight on at one depth. Because of the train-track effect, where the road recedes to a point in the distance, every row holds a road of a different width. Row 104 is road from one edge of the screen to the other, and rows 105 to 111 are just ground with no road at all, which lets open ground show near the car without a road cutting through it. Like in the Prototype, the city stripes use color numbers 2 and 3.</p>
 <p>The Prototype only rewrote the palette and SCX on every line, but the Color version also rewrites SCY, the vertical scroll. That lets any line show any row of the picture, so the picture becomes a lookup table of road pieces. SCY picks the row whose road is as wide as the real road where it crosses this line, and SCX slides that row so its road sits exactly where the real road should be. The palette animates the stripes for speed and scenery, just as in the original game. In effect, a 3D plane is turned simply by choosing SCY and SCX for each of the 80 ground lines. In other words, the renderer only has to come up with a left edge and a right edge for every ground line, and that pair of edges is the road's <em>span</em> on that line.</p>
 
-<h3>The numbers behind the picture</h3>
+<h3>The significance of each row on the screen</h3>
 <!-- EDIT: This block is the maths the rest of part 2 leans on. Each bullet is one idea, with its
      formula and a worked example you can check by hand. -->
 <figure class="wide">
   <img src="img/f2-camera.png" alt="Two diagrams of the camera: from the side, the camera 104 units above the ground with the screen 160 units in front, rays to points 208 and 520 units ahead crossing the screen 80 and 32 lines below the horizon; from above, a point u across and z ahead landing at x = 80 + 160u/z" width="1200" height="480" loading="lazy" decoding="async">
-  <figcaption>The camera behind every picture, drawn to scale. The rays cross the screen exactly where the formulas say.</figcaption>
+  <figcaption>The camera behind every picture, drawn to scale. The formula calculates where rays cross the screen.</figcaption>
 </figure>
 <p>The horizon is at screen line 48. Here "ground line d" doesn't mean d lines from the top of the screen, but d lines below the horizon, so it is screen line <math><mrow><mi>LY</mi><mo>=</mo><mn>48</mn><mo>+</mo><mi mathvariant="normal" class="v">d</mi></mrow></math>. The ground on screen is <math><mrow><mi mathvariant="normal" class="v">d</mi><mo>=</mo><mn>8</mn></mrow></math> to <math><mrow><mn>87</mn></mrow></math> (screen lines 56-135).</p>
 <p>For the formulas, the camera sits 104 units above the ground, and the screen is 160 pixels wide and, in effect, 160 pixels in front of it, so the camera has a focal length of 160. A point on the ground u units to the right of the camera's axis and z units ahead lands at screen x and ground line d:</p>
@@ -779,7 +779,7 @@ The line number is the low byte of the address, and <code>inc h</code> adds one 
 </figure>
 <figure class="wide">
   <img src="img/f2-blinds.png" alt="Each ground line of one frame with the whole picture row it borrows, a plot of which row each line shows, and the screen" width="1230" height="390" loading="lazy" decoding="async">
-  <figcaption>One real frame (Neo City, a left-hander ahead). Left: every ground line with the whole row it borrows, lit where the screen shows it. Middle: which row each line shows. Right: the screen.</figcaption>
+  <figcaption>One frame (Neo City, a left-hander ahead). Left: every ground line with the row it borrows. Middle: which row each line shows. Right: the screen.</figcaption>
 </figure>
 <p>Once the game has a span for a line, <code>Finalize</code> turns it into scroll values. Each is a table lookup by the span's width, <math><mrow><mi mathvariant="normal" class="v">w</mi><mo>=</mo><mi mathvariant="normal" class="v">R</mi><mo>&#x2212;</mo><mi mathvariant="normal" class="v">L</mi></mrow></math>, and SCY is always <math><mrow><mo>(</mo><mi mathvariant="normal" class="v">m</mi><mo>&#x2212;</mo><mi>LY</mi><mo>)</mo><mtext>&#xa0;mod&#xa0;</mtext><mn>256</mn></mrow></math>, which lets the game work in plain 8-bit math. There are four cases.</p>
 <p>If both edges are on the screen, m is the row of the nearest width, and <math><mrow><mi>SCX</mi><mo>=</mo><mn>128</mn><mo>&#x2212;</mo><mi mathvariant="normal" class="v">c</mi></mrow></math> puts that row's middle on the span's middle.</p>
@@ -788,7 +788,7 @@ The line number is the low byte of the address, and <code>inc h</code> adds one 
 <p>The system has some limitations. If a turn is so sharp that both of its legs would appear on the same line, only the one nearer the player is drawn, and the other is treated as if it were off the screen. A row borrowed from a different depth than a straight road would give that line also brings its city texture with it, so the city beside an angled road can look a little strange. But cities are complicated and full of small details, so this tends to look intentional rather than like an artifact.</p>
 <figure class="wide">
   <img src="img/f2-spacetime.png" alt="A space-time image: each column a frame, each row a ground line, shaded by which picture row that line showed; a light band slides down the screen as a corner approaches" width="1000" height="556" loading="lazy" decoding="async">
-  <figcaption>The same thing over time. Each column is one frame and each row one ground line, shaded by the row it showed (dark: narrow road, light: wide). The light band is the corner's crossing: wide rows high up the screen, sliding down as the car closes in, until the car turns.</figcaption>
+  <figcaption>The same image, smeared over time. Each column is one frame and each row one ground line, shaded by the row it showed (dark: narrow road, light: wide). The light band is the corner's crossing: wide rows high up the screen, sliding down as the car closes in, until the car turns.</figcaption>
 </figure>
 <ul>
   <li class="reuse"><strong>To reuse:</strong> if one picture holds every width of something, per-line vertical scroll chooses the width and horizontal scroll chooses the position. Anything that is one span per scanline (a road, a river, a corridor floor, a beam of light) can be drawn this way from a map that never changes.</li>
@@ -796,12 +796,12 @@ The line number is the low byte of the address, and <code>inc h</code> adds one 
 </section>
 
 <section id="f2-scan">
-<h2>One frame, scanline by scanline, on the Color</h2>
+<h2>One frame, rendered scanline by scanline, on the Color</h2>
 <!-- EDIT: Invite the reader to watch the animation slowly: every step is one scanline, about 0.11 ms
      of real time, and between steps the CPU has 228 machine cycles to do everything else. -->
 <figure class="wide">
   <img src="img/f2-scan.gif" alt="A frame drawn one ground line at a time: the ground picture with the row each line reads outlined, an arrow to the screen line it lands on, and plots of each line's row, SCX and palette" width="1124" height="358" loading="lazy" decoding="async">
-  <figcaption>The Neo City frame from the borrowed-rows figure, drawn one ground line at a time. Left: the ground picture, lit where the screen has read it, with the current line's 160 pixels outlined. The arrow goes to the screen line they land on. Right: each line's row, SCX and palette. A green tick means the line loaded a new palette.</figcaption>
+  <figcaption>The Neo City frame from the figure, rendered a ground line at a time. Left: the ground picture, lit where the screen has read it. Right: each line's row, SCX and palette. A green tick means the line loaded a new palette.</figcaption>
 </figure>
 <p>To summarize, the following table shows the sections of the screen when the scene is drawn: the course map at the top, then the sky and the skyline, then the ground, and finally the status bar.</p>
 <table>
@@ -858,7 +858,7 @@ StatISR:
     <span class="c">; ... then SCY, SCX and the pointer as above: about 93 cycles</span></code></pre>
 <figure class="wide">
   <img src="img/f2-frametime.png" alt="One frame laid out as time: the LCD's lines on the left, and on the right what the CPU is doing at each moment of each line, coloured by task" width="1132" height="678" loading="lazy" decoding="async">
-  <figcaption>The heaviest of 300 frames, line by line from the start of VBlank. Each row of the right-hand block is one scanline; left to right is time within that line. The orange column is the line interrupt: it fires when the line's pixels are finished (HBlank), and on palette lines it runs nearly twice as long. Everything else fits in the gaps, and this frame's work is done by line 126.</figcaption>
+  <figcaption>The heaviest of 300 frames, line by line from the start of VBlank. Each row of the right-hand block is one scanline; left to right is time within that line. The orange column is the line interrupt: it fires when the line's pixels are finished (HBlank), and on palette lines it runs nearly twice as long. Other compute work happens in the gaps. In this example the frame is complete by line 126.</figcaption>
 </figure>
 <p>The figure shows how one frame's work is laid out in time. VBlank swaps in the line buffer that was finished the frame before. The main loop then reads the keys, drives the car, applies the race rules, moves the rivals and handles the patches on the road. After that it walks the road's chains (covered below), places the rivals on the road, turns the spans into SCY and SCX, copies in the palette flags for this distance, and runs the sound. From line 56 onward, this work proceeds in the gaps between line interrupts.</p>
 <ul>
@@ -867,7 +867,7 @@ StatISR:
 </section>
 
 <section id="f2-first">
-<h2>The first Color version: the road worked out every picture</h2>
+<h2>The first Game Boy Color version: the road edges computed every frame</h2>
 <!-- EDIT: The story of the 30 Hz build. Your bar for it was "a-grade perf material with smooth play
      and no weird twitchy hitches or visual glitches". The worst glitch was the far road flipping
      between "sweeps round the corner" and "flat stub" on alternate pictures. Then the turning point:
@@ -876,7 +876,7 @@ StatISR:
 <p>The first Color version worked out the road while the game ran. The course is 64 chunks of 256 units, and each chunk has a bend level: level L turns the road <math><mrow><mi mathvariant="normal" class="v">L</mi><mo>&#xd7;</mo><mn>90</mn><mo lspace="0" rspace="0">/</mo><mn>16</mn></mrow></math> degrees over the chunk. The car tracked its distance along the lap, its offset across the road and its angular facing. For every picture, the game walked the course's center line in the camera's coordinate frame, starting just behind the car. It put a vertex at each end of a corner and every 64 units through one (farther out it spaced them more widely), up to nine in all. At each vertex it projected both road edges, a point on the left edge and a point on the right, like a cross-bar the width of the road. Two neighboring vertices therefore give four points on the screen, and the piece of road between them is the four-sided shape those points enclose. The game walked the two sides of each shape down the screen to get a left and a right x on every line they crossed, and <code>Finalize</code> turned those spans into SCY and SCX.</p>
 <figure class="wide">
   <img src="img/f2-quads.png" alt="A made-up corner drawn twice: from above, centre-line vertices with cross-bars to the road's edges and the piece of road between two of them shaded; on the screen, the same points projected, the shaded piece four-sided, and one line's span across it" width="1200" height="560" loading="lazy" decoding="async">
-  <figcaption>How the first Color version drew the road, on a made-up corner. Each vertex is a point on the center line with a cross-bar to the road's two edges. The road between two vertices (shaded) is four-sided, both on the ground and on the screen, and each line it crosses gets a span from its two sides.</figcaption>
+  <figcaption>How the first Color version drew the road. Each vertex is a point on the center line with a cross-bar to the road's two edges. The road between two vertices (shaded) is four-sided, both on the ground and on the screen, and each line it crosses gets a span from its two sides.</figcaption>
 </figure>
 <p>Doing these computations at run time cost about 11,000 cycles plus about 3,500 per vertex. That exceeded the budget to run at 60 Hz, so the road was forced to run at 30 Hz. A bend drawn all the way to the horizon required nine vertices, but there was only CPU time for four or five, so the far road was approximated. This caused visual glitches where the road changed shape from one picture to the next. Additionally, near the camera, the technique broke down at more than about 55 degrees off the road, so the player's vehicle was kept to a strict cone, within 49 degrees of the road.</p>
 <p>This design needed most of each 30th of a second just to draw the scene, so every picture showed the car as it had been two frames before the picture went up. To hide that delay, when a picture went up, its lines were slid sideways by however much the car had turned since, a simple change to SCX that approximated the exact math.</p>
@@ -908,7 +908,7 @@ StatISR:
 </section>
 
 <section id="f2-library">
-<h2>Starting over: every road picture in ROM</h2>
+<h2>Starting over: every road outline in ROM</h2>
 <!-- EDIT: The aha here is "ROM is free". An 8 MB cartridge is the largest MBC5 supports, and in 1998 it
      would have been an expensive cartridge; in an emulator or on a flash cart it costs nothing. -->
 <p>Since the math required so much of the frame time, it was time to return to the drawing board and look for values that could be precomputed per track. A rendered road picture depends on where the car is along the lap (denoted s), how far it is across the road (denoted a), and which way it is facing (denoted θ). There was not enough ROM to store a 3D lookup table of every combination. However, sliding sideways turns out to be an exact, cheap change to a picture, so that dimension can be left out, which makes a large lookup table for the other two realistic. Specifically, if the camera moves a units to its right, every ground point's u becomes <math><mrow><mi mathvariant="normal" class="v">u</mi><mo>&#x2212;</mo><mi mathvariant="normal" class="v">a</mi></mrow></math>, so</p>
@@ -937,7 +937,7 @@ StatISR:
 </section>
 
 <section id="f2-warp">
-<h2>From a stored picture to this frame's road</h2>
+<h2>How the road outlines are used to render in realtime</h2>
 <!-- EDIT: This is the section to slow down in. A reader who wants to build one needs the four steps
      and the idea that each is "exact or nearly so" for a small move. -->
 <figure class="wide">
@@ -978,7 +978,7 @@ StatISR:
 </section>
 
 <section id="f2-layers">
-<h2>Putting the game back on, one part at a time</h2>
+<h2>Adding back the gameplay</h2>
 <!-- EDIT: Your order and your calls: rivals first, then sounds, then patches, then tracks, handling and
      the status bar; link play and the tunnel parked ("keep focused on the key gameplay needs to make
      the single player game amazing"); COLOUR off by default; OLD PORT keeps all six barriers ("since
@@ -1026,7 +1026,7 @@ StatISR:
 </section>
 
 <section id="f2-recipe">
-<h2>A recipe for your own hardware</h2>
+<h2>A recipe for future hardware</h2>
 <!-- EDIT: Close part 2 with an invitation: the generator, the reference renderer and the capture
      scripts are all in the repo; a port to another machine starts by running tools/gen_road.py. -->
 
