@@ -16,7 +16,7 @@ html,body{margin:0;background:#111;color:#ddd;font:14px sans-serif;text-align:ce
 :root{--bz:9px}
 #screens{flex:1;display:flex;gap:calc(2*var(--bz) + 18px);align-items:center;justify-content:center;width:100%;min-height:0}
 .seat{display:flex;flex-direction:column;align-items:center;gap:calc(var(--bz) + 8px)}
-canvas{image-rendering:pixelated;aspect-ratio:160/144;background:#3e414c;flex:none;border-radius:3px;
+canvas{image-rendering:pixelated;aspect-ratio:160/144;background:#3e414c;flex:none;   /* (square corners: rounding makes the browser mask two large moving pictures) */
   width:min(calc(50vw - 2*var(--bz) - 22px),calc((100dvh - 44px - 76px - 2*var(--bz))*160/144));
   box-shadow:0 0 0 var(--bz) #3e414c,0 0 0 calc(var(--bz) + 1px) #2a2c33,0 6px 22px calc(var(--bz) - 2px) rgba(0,0,0,.65)}
 body.classic canvas{box-shadow:none;border-radius:0;background:#000}

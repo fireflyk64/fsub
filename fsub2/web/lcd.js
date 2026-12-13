@@ -15,7 +15,9 @@
 //     about three, so what moves leaves a trail and what flickers looks half-lit, as it did;
 //   * glass: a little light on the top left, and a shadow under the bezel's edge.
 // The ghosting runs once per emulated frame (a 160 x 144 pass, ping-ponged between two
-// textures); the rest once per displayed frame, at the canvas's own resolution.
+// textures); the rest once per displayed frame, at the canvas's own resolution: two reads of
+// the picture for each of the canvas's pixels with the gaps drawn, one without (the split
+// page draws two large screens, and five reads a pixel made it drop pictures).
 //
 // The skins: "lcd" all of that; "smooth" the same without the gaps between the dots (no
 // one-pixel lines); "classic" the plain pixels in the emulator's own colours.  Without WebGL
@@ -66,29 +68,31 @@ uniform vec3 paper, ink;
 uniform float grid, shadow, glass, wash;
 varying vec2 uv;
 const vec2 GB = vec2(160.0, 144.0);
-vec3 at(vec2 cell) {            // a dot's colour, as the screen shows it
-  vec3 c = texture2D(dark, (cell + 0.5) / GB).rgb;
+vec3 tone(vec3 c) {             // a dot's colour, as the screen shows it
   c = mix(c, vec3(dot(c, vec3(0.299, 0.587, 0.114))), wash);
   return ink + (paper - ink) * c;
 }
 float lum(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 void main() {
   vec2 p = uv * GB, cell = floor(p), f = p - cell;
-  vec3 d = at(cell);
+  vec3 d = tone(texture2D(dark, (cell + 0.5) / GB).rgb);     // (a texel's centre: its own colour)
   // The dots and the gaps between them (antialiased over one canvas pixel).
   float px = GB.x / size.x;
   float show = grid * (1.0 - smoothstep(0.25, 0.45, px));
   float gap = 0.055 * show, h = 0.5 * px;
   vec2 lo = smoothstep(vec2(gap - h), vec2(gap + h), f);
   vec2 hi = 1.0 - smoothstep(vec2(1.0 - gap - h), vec2(1.0 - gap + h), f);
-  float cover = mix(1.0, lo.x * lo.y * hi.x * hi.y, show);
-  // The shadow the dots cast on the backing: their darkness, softened, a little down-right.
-  vec2 q = p - vec2(0.62, 0.72), qc = floor(q), qf = q - qc;
-  vec3 sc = mix(mix(at(qc), at(qc + vec2(1.0, 0.0)), qf.x), mix(at(qc + vec2(0.0, 1.0)), at(qc + vec2(1.0, 1.0)), qf.x), qf.y);
-  // Between the dots: the backing, in the colour of the dots around it and darker (and darker
-  // still under dark dots: their shadow).
-  vec3 back = mix(d, sc, 0.5 * shadow) * (0.74 - 0.1 * shadow * (1.0 - lum(sc) / max(lum(paper), 0.01)));
-  vec3 col = mix(back, d, cover);
+  vec3 col = d;
+  if (show > 0.0) {             // (no gaps, nothing between the dots to draw: one read a pixel)
+    float cover = lo.x * lo.y * hi.x * hi.y;
+    // The shadow the dots cast on the backing: their darkness, softened, a little down-right
+    // (the four dots around that point, mixed: the texture is read between its texels).
+    vec3 sc = tone(texture2D(dark, (p - vec2(0.62, 0.72) + 0.5) / GB).rgb);
+    // Between the dots: the backing, in the colour of the dots around it and darker (and
+    // darker still under dark dots: their shadow).
+    vec3 back = mix(d, sc, 0.5 * shadow) * (0.74 - 0.1 * shadow * (1.0 - lum(sc) / max(lum(paper), 0.01)));
+    col = mix(back, d, mix(1.0, cover, show));
+  }
   // The glass: light from the top left, and the bezel's edge shading the screen a little.
   vec2 e = min(uv, 1.0 - uv);
   float rim = smoothstep(0.0, 0.018, e.x) * smoothstep(0.0, 0.02, e.y);
@@ -115,9 +119,9 @@ function webglScreen(canvas, gl, look) {
       const u = {}; for (const n of ["frame", "prev", "rate", "dark", "size", "paper", "ink", "grid", "shadow", "glass", "wash"]) u[n] = gl.getUniformLocation(pr, n);
       return { pr, u };
     };
-    const texture = () => {
+    const texture = (filter = gl.NEAREST) => {
       const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
-      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, filter], [gl.TEXTURE_MAG_FILTER, filter], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
       return t;
     };
@@ -125,7 +129,7 @@ function webglScreen(canvas, gl, look) {
     gl.bindBuffer(gl.ARRAY_BUFFER, quad);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    const ghosts = [texture(), texture()];
+    const ghosts = [texture(gl.LINEAR), texture(gl.LINEAR)];   // (read between texels for the shadow)
     const fbs = ghosts.map((t) => { const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return fb; });
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
