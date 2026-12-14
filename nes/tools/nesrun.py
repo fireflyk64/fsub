@@ -88,6 +88,24 @@ class Nes:
     def _state(self, port, device, index, ident):
         return (self.pad >> ident) & 1 if port == 0 and device == 1 else 0
 
+    def labels(self, path):
+        """Read ld65's label file: self.sym[name] = address."""
+        self.sym = {}
+        for line in open(path):
+            p = line.split()
+            if len(p) == 3 and p[0] == "al":
+                self.sym[p[2].lstrip(".")] = int(p[1], 16)
+        return self.sym
+
+    def peek(self, name, n=1, off=0):
+        a = self.sym[name] + off
+        return self.ram[a] if n == 1 else bytes(self.ram[a:a + n])
+
+    def poke(self, name, *values, off=0):
+        a = self.sym[name] + off
+        for i, v in enumerate(values):
+            self.ram[a + i] = v & 255
+
     def run(self, frames=1):
         for _ in range(frames):
             self.lib.retro_run()

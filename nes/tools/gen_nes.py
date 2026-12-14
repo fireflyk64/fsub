@@ -1,134 +1,231 @@
 #!/usr/bin/env python3
-"""NES data from the Game Boy game's own (fsub2/tools): the ground's tiles, recoloured once
-for each pair of stripe shades, its nametable, and a recorded drive as per-line records.
+"""Everything the cartridge holds that is not code: build/data.prg (whole 8 KB banks),
+build/chr.bin (4 KB pages), build/gen.inc (where each thing is), build/layout.json (the same
+for the tools).
 
-usage: gen_nes.py [RUN_DIR [FIRST [COUNT [STEP]]]]
-  RUN_DIR  a run of the Game Boy Color ROM (fsub2: node tools/run.cjs 2400 "wall:0-2400" DIR):
-           its states.json holds every frame's line buffer.  COUNT pictures from frame FIRST,
-           every STEP frames (2: 30 a second), become the demo the ROM plays, and are kept in
-           demo/drive.bin (241 bytes a picture), which is what is read when no RUN_DIR is given.
-writes build/ground.chr, build/ground.nam, build/demo.bin, build/gen.inc, build/expect.json
+usage: gen_nes.py [OUTDIR]          (run gen_road.py for each track first)
 """
 import json
 import os
 import sys
 
+import numpy as np
+
+import nesfin as F
+import nesground as NG
+import nesroad as R
+
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
-sys.path.insert(0, os.path.join(ROOT, "..", "fsub2", "tools"))
-os.environ.pop("DMG", None)
-import gen_data                                     # noqa: E402
-from common import D_TOP, D_END, HORIZON_Y          # noqa: E402
+OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "build")
+BANK = 8192
+TRACKS = R.gb.load_tracks()
 
-BUILD = os.path.join(ROOT, "build")
-BANDS = 2                   # the picture's 14 tile rows in bands of 7: a band's tiles fit a table
-BAND_ROWS = 7
-COMBOS = 16                 # shade of buildings A (0..3) * 4 + shade of buildings B
-VIEW_X = 48                 # screen x of the Game Boy's column 0 (its 160 columns centred)
-PIC_BYTES = 4 * (D_END - D_TOP)
-BUF = 1 + 3 * (D_END - D_TOP)        # a Color line buffer: its start byte and 80 records
+FWD_ROW = 4 * R.FWD_N               # a row: YL, YH, LINE, G
+FWD_PER_BANK = BANK // FWD_ROW
+ROT_PER_BANK = 8                    # pairs of sub-steps a bank: two ROTD and a ROTC each
 
 
-def tile_planes(px8):
-    """8x8 colour numbers -> the NES's 16 bytes (plane 0 rows, plane 1 rows)."""
-    p0 = bytes(sum(((px8[y][x] & 1) << (7 - x)) for x in range(8)) for y in range(8))
-    p1 = bytes(sum(((px8[y][x] >> 1) << (7 - x)) for x in range(8)) for y in range(8))
-    return p0 + p1
+class Rom:
+    def __init__(self):
+        self.banks = []
+        self.inc = []
+        self.layout = {}
+
+    def add(self, name, data):
+        """A run of whole banks; -> the first one's number."""
+        assert len(data) % BANK == 0, (name, len(data))
+        n = len(self.banks)
+        for i in range(0, len(data), BANK):
+            self.banks.append(bytes(data[i:i + BANK]))
+        self.const(f"BANK_{name}", n)
+        return n
+
+    def const(self, name, value):
+        self.inc.append(f"{name} = {value}")
+        self.layout[name] = value
 
 
-def recolour(a, b):
-    """Picture colour number -> shade, for a line whose buildings are shades a and b.  The
-    NES palette's entry n is shade 3 - n (entry 0, the backdrop, black), so the pixel is 3 - shade."""
-    return (0, 2, 3 - a, 3 - b)
+class Bank:
+    """One bank being filled; things in it get an address from base."""
+
+    def __init__(self, rom, base):
+        self.rom, self.base, self.data = rom, base, bytearray()
+
+    def put(self, name, data, align=1):
+        while len(self.data) % align:
+            self.data.append(0xFF)
+        addr = self.base + len(self.data)
+        if name:
+            self.rom.const(name, f"${addr:04X}")
+            self.rom.layout[name] = addr
+        self.data += bytes(data)
+        assert len(self.data) <= BANK, (name, len(self.data))
+        return addr
+
+    def done(self):
+        return bytes(self.data).ljust(BANK, b"\xff")
 
 
-def ground(style="city"):
-    px = gen_data.ground_pixels(style)              # 112 x 256 colour numbers
-    nam = bytearray(960 + 64)                       # tile numbers; attributes all palette 0
-    bands = []
-    for band in range(BANDS):
-        tiles, index = [], {}
-        for ty in range(band * BAND_ROWS, (band + 1) * BAND_ROWS):
-            for tx in range(32):
-                t = tuple(tuple(int(v) for v in px[ty * 8 + y][tx * 8:tx * 8 + 8]) for y in range(8))
-                if t not in index:
-                    index[t] = len(tiles)
-                    tiles.append(t)
-                nam[ty * 32 + tx] = index[t]
-        assert len(tiles) <= 256, (band, len(tiles))
-        bands.append(tiles)
-    chr_ = bytearray()
-    for band in range(BANDS):
-        for combo in range(COMBOS):
-            m = recolour(combo >> 2, combo & 3)
-            bank = bytearray()
-            for t in bands[band]:
-                bank += tile_planes([[m[v] for v in row] for row in t])
-            chr_ += bank.ljust(4096, b"\0")
-    return px, bytes(nam), bytes(chr_), [len(b) for b in bands]
+def lo(v):
+    return bytes(x & 255 for x in v)
 
 
-def records(buf, pals):
-    """A Color line buffer (flag, SCY, SCX a line) -> the NES's records and what each line shows.
-    A record: the row for $2005, the x for $2005, the low byte for $2006, the 4 KB tile bank."""
-    out, lines = bytearray(), []
-    pal = pals[0]
-    for i in range(D_END - D_TOP):
-        flag, scy, scx = buf[1 + 3 * i:4 + 3 * i]
-        if flag:
-            pal = pals[(flag & 0xF8) // 8 - 1]
-        m = (scy + HORIZON_Y + D_TOP + i) & 255     # the picture's row: SCY is relative to LY
-        assert m < 112, m
-        x = (scx - VIEW_X) & 255
-        combo = pal[2] * 4 + pal[3]
-        assert pal[0] == 3 and pal[1] == 1, pal
-        out += bytes((m, x, ((m & 0x38) << 2) | (x >> 3), (m >> 3) // BAND_ROWS * COMBOS + combo))
-        lines.append((m, scx, combo))
-    # (stored a plane at a time: every line's row, then every x, low byte, bank)
-    return b"".join(bytes(out[k::4]) for k in range(4)), lines
+def hi(v):
+    return bytes((x >> 8) & 255 for x in v)
+
+
+def roads(rom):
+    first, dirs = [], []
+    for t in range(len(TRACKS)):
+        data = open(os.path.join(OUT, f"road{t}.bin"), "rb").read()
+        first.append(rom.add(f"ROAD{t}", data))
+        dirs.append(open(os.path.join(OUT, f"road{t}_dir.bin"), "rb").read())
+    return first, dirs
+
+
+def fwd_banks(rom):
+    data = bytearray()
+    for ti in range(R.FWD_LEVELS):
+        if ti % FWD_PER_BANK == 0 and ti:
+            data = bytearray(bytes(data).ljust(-(-len(data) // BANK) * BANK, b"\xff"))
+        y, g = R.FWDY[ti], R.FWDG[ti]
+        data += lo(y) + hi(y) + bytes(min(v >> 3, 127) for v in y) + bytes(g)
+    data = bytes(data).ljust(-(-len(data) // BANK) * BANK, b"\xff")
+    rom.add("FWD", data)
+    rom.const("FWD_N", R.FWD_N)
+    rom.const("FWD_LEVELS", R.FWD_LEVELS)
+    # by ti: the row's bank (from BANK_FWD) and address at $A000
+    return (bytes(ti // FWD_PER_BANK for ti in range(R.FWD_LEVELS)),
+            [0xA000 + (ti % FWD_PER_BANK) * FWD_ROW for ti in range(R.FWD_LEVELS)])
+
+
+def rot_banks(rom):
+    data = bytearray()
+    for pi in range(R.SUBS // 2):
+        data += bytes(R.ROTD[2 * pi]) + bytes(R.ROTD[2 * pi + 1]) + bytes(R.ROTC[pi])
+        if pi % ROT_PER_BANK == ROT_PER_BANK - 1:
+            data = bytearray(bytes(data).ljust(-(-len(data) // BANK) * BANK, b"\xff"))
+    data = bytes(data).ljust(-(-len(data) // BANK) * BANK, b"\xff")
+    rom.add("ROT", data)
+    rom.const("SUBS", R.SUBS)
+
+
+def style_banks(rom):
+    """For each style of ground: a bank of its far stripes and its Finalize tables (at $A000),
+    two of its near stripes (at $8000: distances 0..127, 128..255; a row is 64 bytes)."""
+    for si, style in enumerate(F.STYLES):
+        g = F.ground(style)
+        roww, xb, none = g.fin
+        b = Bank(rom, 0xA000)
+        pre = "" if si == 0 else None       # (the same addresses in every style's bank)
+
+        def put(name, data, align=1):
+            a = b.put(name if si == 0 else None, data, align)
+            if si:
+                assert a == rom.layout[name], name
+            return a
+        put("FarRows", b"".join(bytes(r).ljust(16, b"\0") for r in g.far), 256)
+        put("RowW", bytes(roww), 256)
+        put("RowXB", bytes(v & 255 for v in xb), 256)
+        base = lambda m: g.page0 + len(g.pairs) * g.band_of[m // 8]
+        put("RowBase", bytes(base(m) for m in range(240)), 256)
+        put("RowLo", bytes((m & 0x38) << 2 for m in range(240)))
+        for side in "lr":
+            recs = [F.record(g, m, x, 0) for m, x in none[side]]
+            for k, field in enumerate(("NT", "Row", "X", "Lo", "Base")):
+                put(f"None{side.upper()}{field}", bytes(r[k] for r in recs))
+        full = F.record(g, F.FULL_ROW, 0, 0)
+        put("FullRec", bytes(full))
+        rom.add(f"STYLE{si}", b.done())
+        near = b"".join(bytes(r).ljust(64, b"\0") for r in g.near)
+        rom.add(f"NEAR{si}", near)
+    rom.const("FAR_N", F.FAR_N)
+    rom.const("NEAR_N", F.NEAR_N)
+
+
+def rtab_bank(rom, fwd_bank, fwd_addr):
+    b = Bank(rom, 0xC000)
+    b.put("CosTab", bytes(R.COS), 256)
+    b.put("SinATab", bytes(R.SINA), 256)
+    b.put("AdjmRom", b"".join(bytes(r) for r in R.ADJM), 256)
+    b.put("RecipLoRom", lo(R.RECIP), 256)
+    b.put("RecipHiRom", hi(R.RECIP), 256)
+    n = R.CELLS * R.CELL_STEPS
+    b.put("DivCell", bytes(i // R.CELL_STEPS for i in range(n)))
+    b.put("ModCell", bytes(i % R.CELL_STEPS for i in range(n)))
+    b.put("FwdBank", fwd_bank)
+    b.put("FwdLo", lo(fwd_addr))
+    b.put("FwdHi", hi(fwd_addr))
+    rom.add("RTAB", b.done())
+    rom.const("ADJM_SIZE", (R.C_RANGE + 1) * 128)
+    rom.const("CELLS", R.CELLS)
+    rom.const("CELL_STEPS", R.CELL_STEPS)
+    rom.const("CELL_BIAS", R.CELL_BIAS)
+    rom.const("T_MAX", R.T_MAX)
+    rom.const("FWD_BIAS2", 2 * R.FWD_BIAS)
+    rom.const("XH_START", R.XH_BASE + 1024 - 128)
+
+
+def track_banks(rom, road_first, dirs):
+    """A bank for each track (at $A000): where its road pictures are, its bends."""
+    for t, track in enumerate(TRACKS):
+        b = Bank(rom, 0xA000)
+        name = lambda s: s if t == 0 else None
+        b.put(name("TrkRoadBank"), bytes(road_first[t] + dirs[t][i] for i in range(0, 768, 3)), 256)
+        b.put(name("TrkRoadLo"), dirs[t][1::3], 256)
+        b.put(name("TrkRoadHi"), dirs[t][2::3], 256)
+        levels = R.gb.chunk_levels(track)
+        b.put(name("TrkCurve3"), bytes((3 * lv) & 255 for lv in levels), 256)
+        b.put(name("TrkStyle"), bytes([F.STYLES.index(F.style_of(track))]))
+        rom.add(f"TRK{t}", b.done())
+    rom.const("TRACKS", len(TRACKS))
+
+
+def chr_pages(rom):
+    pages = []
+    for style in F.STYLES:
+        g = F.ground(style)
+        assert g.page0 == len(pages)
+        pages += g.pages()
+    rom.const("CHR_GROUND_PAGES", len(pages))
+    rom.const("CHR_BLANK", len(pages))
+    pages.append(bytes(4096))
+    return pages
+
+
+def ground_maps(rom):
+    """The ground's two nametables for each style, in banks at $8000 (2 KB a style)."""
+    b = Bank(rom, 0x8000)
+    for si, style in enumerate(F.STYLES):
+        a, c = F.ground(style).nametables()
+        b.put(f"GroundMap{si}", a + c)
+    rom.add("MAPS", b.done())
 
 
 def main():
-    run = sys.argv[1] if len(sys.argv) > 1 else None
-    first = int(sys.argv[2]) if len(sys.argv) > 2 else 240
-    count = int(sys.argv[3]) if len(sys.argv) > 3 else 400
-    step = int(sys.argv[4]) if len(sys.argv) > 4 else 2
-    os.makedirs(BUILD, exist_ok=True)
-    px, nam, chr_, counts = ground()
-    with open(os.path.join(BUILD, "ground.chr"), "wb") as f:
-        f.write(chr_)
-    with open(os.path.join(BUILD, "ground.nam"), "wb") as f:
-        f.write(nam)
-    tables, paldata = gen_data.palette_tables()
-    shade_of = {v: i for i, v in enumerate(gen_data.SHADE)}
-    pals = [tuple(shade_of[paldata[8 + 8 * n + 2 * c] & 31] for c in range(4)) for n in range((len(paldata.rstrip(b"\0")) + 7) // 8 - 1)]
-    keep = os.path.join(ROOT, "demo", "drive.bin")
-    if run:
-        with open(os.path.join(run, "states.json")) as f:
-            states = json.load(f)
-        bufs = [bytes(st["buf"][:BUF]) for st in states[first:first + count * step:step]]
-        with open(keep, "wb") as f:
-            f.write(b"".join(bufs))
-    else:
-        data = open(keep, "rb").read()
-        bufs = [data[i:i + BUF] for i in range(0, len(data), BUF)]
-    demo, expect = bytearray(), []
-    for buf in bufs:
-        rec, lines = records(buf, pals)
-        demo += rec
-        if len(demo) % 8192 + PIC_BYTES > 8192:     # (a picture never straddles two 8 KB banks)
-            demo += bytes(8192 - len(demo) % 8192)
-        expect.append(lines)
-    with open(os.path.join(BUILD, "expect.json"), "w") as f:
-        json.dump({"px": [[int(v) for v in row] for row in px], "pictures": expect, "view_x": VIEW_X}, f)
-    per_bank = 8192 // PIC_BYTES
-    demo += bytes(-len(demo) % 8192)
-    with open(os.path.join(BUILD, "demo.bin"), "wb") as f:
-        f.write(demo)
-    with open(os.path.join(BUILD, "gen.inc"), "w") as f:
-        f.write(f"; made by tools/gen_nes.py\nGROUND_LINES = {D_END - D_TOP}\nPIC_BYTES = {PIC_BYTES}\n"
-                f"DEMO_PICS = {len(expect)}\nPICS_PER_BANK = {per_bank}\nDEMO_BANKS = {len(demo) // 8192}\nCHR_BANKS_4K = {len(chr_) // 4096}\n")
-    print(f"ground: {counts} tiles a band, {len(chr_) // 1024} KB of tiles; demo: {len(expect)} pictures, {len(demo)} bytes")
+    os.makedirs(OUT, exist_ok=True)
+    rom = Rom()
+    road_first, dirs = roads(rom)
+    fwd_bank, fwd_addr = fwd_banks(rom)
+    rot_banks(rom)
+    style_banks(rom)
+    rtab_bank(rom, fwd_bank, fwd_addr)
+    track_banks(rom, road_first, dirs)
+    ground_maps(rom)
+    pages = chr_pages(rom)
+    rom.const("DATA_BANKS", len(rom.banks))
+    for k, v in (("D_TOP", R.D_TOP), ("D_END", R.D_END), ("D_STORE", R.D_STORE), ("S_STEP", R.S_STEP),
+                 ("LINES", F.LINES), ("FULL_ROW", F.FULL_ROW)):
+        rom.const(k, v)
+    with open(os.path.join(OUT, "data.prg"), "wb") as f:
+        f.write(b"".join(rom.banks))
+    with open(os.path.join(OUT, "chr.bin"), "wb") as f:
+        f.write(b"".join(pages))
+    with open(os.path.join(OUT, "gen.inc"), "w") as f:
+        f.write("; generated by tools/gen_nes.py\n" + "\n".join(rom.inc) + "\n")
+    with open(os.path.join(OUT, "layout.json"), "w") as f:
+        json.dump(rom.layout, f, indent=1)
+    print(f"gen_nes: {len(rom.banks)} data banks ({len(rom.banks) * 8} KB), {len(pages)} CHR pages ({len(pages) * 4} KB)")
 
 
 if __name__ == "__main__":

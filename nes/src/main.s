@@ -1,435 +1,578 @@
-; fsub for the NES (MMC5).  So far: the ground's raster kernel, playing a recorded drive of the
-; Game Boy Color game (tools/gen_nes.py).  README.md has the design.
-;
-; The ground is the Game Boy's own picture, a road of every width, one row a depth, in one
-; nametable.  For each of the 80 ground lines the kernel sets, in the horizontal blank before
-; it: which row of that picture the line shows and where (the split X/Y scroll: $2006, $2005,
-; $2005, $2006) and which recoloured copy of the tiles it is drawn from (one MMC5 write: the
-; stripes, in place of the Color's palette write).  The background is shown only for the 160
-; columns the Game Boy has ($2001, twice a line): what the picture holds beyond them was
-; never meant to be seen.
+; fsub for the NES (MMC5): the frame, the interrupts, the cartridge's set-up.
+; See ../README.md.
 
 .include "gen.inc"
+.include "defs.inc"
 
-PPUCTRL   = $2000
-PPUMASK   = $2001
-PPUSTATUS = $2002
-OAMADDR   = $2003
-PPUSCROLL = $2005
-PPUADDR   = $2006
-PPUDATA   = $2007
-OAMDMA    = $4014
-MMC5_PRGMODE = $5100
-MMC5_CHRMODE = $5101
-MMC5_RAMP1   = $5102
-MMC5_RAMP2   = $5103
-MMC5_EXRAM   = $5104
-MMC5_NTMAP   = $5105
-MMC5_PRG8    = $5114            ; the 8 KB at $8000 ($80 | bank: ROM)
-MMC5_SPR0    = $5123            ; sprites' 4 KB at $0000
-MMC5_SPR1    = $5127            ; ... and at $1000
-MMC5_BG      = $512B            ; the background's 4 KB
-MMC5_CHRHI   = $5130
-MMC5_SPLIT   = $5200
-MMC5_IRQLINE = $5203
-MMC5_IRQ     = $5204
-
-MASK_OFF  = %00010000           ; sprites only (rendering stays on: the PPU keeps counting)
-MASK_ON   = %00011010           ; ... and the background, its left column too
-CTRL      = %10100000           ; NMI on, sprites 8x16 (the MMC5 then keeps their tiles apart
-                                ; from the background's), background tiles at $0000
-
-GROUND_Y  = 104                 ; first ground scanline (the Game Boy's line 56, its 144 centred)
-IRQ_LINE  = GROUND_Y - 4        ; the first interrupt; the second, a line on, starts the kernel
-.ifndef K_DELAY
-K_DELAY   = 37                  ; from the second interrupt to the kernel: 5 cycles a unit
-.endif
-.ifndef K_FINE
-K_FINE    = 1                   ; ... and single cycles (0..4)
-.endif
-.ifndef K_ON
-K_ON      = 0                   ; cycles the background's switching on is put back (0..2)
-.endif
-
-; a picture's buffer: two pages
-B_ROW  = $00                    ; 81 rows (the last unused: the kernel's last pass reads it)
-B_X    = $58
-B_LO   = $B0
-B_BANK = $100
+; work RAM at $6000: tables copied out of the ROM at the start (they are wanted while the
+; banks they came in are switched away), then variables
+Adjm     = $6000            ; ADJM[|c|][line], 128 bytes a row
+RecipLo  = $7500
+RecipHi  = $7600
 
 .segment "ZEROPAGE"
-pRow:   .res 2                  ; the picture on the screen
-pX:     .res 2
-pLo:    .res 2
-pBank:  .res 2
-irqVec: .res 2
-frac:   .res 1                  ; the kernel's thirds of a cycle
-frames: .res 1                  ; frames since reset
-ready:  .res 1                  ; the back buffer holds a new picture
-front:  .res 1                  ; high byte of the buffer on the screen
-shown:  .res 2                  ; the demo picture on the screen
-pic:    .res 2                  ; ... and the one being read
-bank:   .res 1                  ; its bank
-inBank: .res 1                  ; ... and how many of the bank's it is
-src:    .res 2
-dst:    .res 2
-since:  .res 1                  ; frames the picture has been up
-dummy:  .res 1
+dummy:   .res 1
+frames:  .res 1             ; counts vertical blanks
+since:   .res 1             ; ... since the picture on the screen went up
+steps:   .res 1             ; frames the last picture stood: the game's steps for the next
+ready:   .res 1             ; the back buffer is a whole picture: show it
+back:    .res 1             ; which buffer is being drawn into (0: A, 1: B)
+splitI:  .res 1             ; the next record the line interrupt hands to the screen
+irqA:    .res 1
+pNT:     .res 2             ; the front buffer's five arrays
+pRow:    .res 2
+pX:      .res 2
+pLo:     .res 2
+pBank:   .res 2
+oamPage: .res 1             ; the sprites on the screen: the page of their copy
+topBank: .res 1             ; the tiles of the top of the screen (the course map)
+pad:     .res 1             ; the controller: A B Select Start Up Down Left Right
+padNew:  .res 1
+idle:    .res 2             ; turns of the wait for the vertical blank: the time to spare
+trkBank: .res 1
+trkStyle: .res 1
+tMode:   .res 1             ; test: draw only what tReq asks for
+tReq:    .res 1
+tDone:   .res 1
+tIdle:   .res 2
+src:     .res 2
+dst:     .res 2
+wS:      .res 3             ; the car: along the lap, 16.8 (as the Game Boy's wS)
+wA:      .res 2             ; ... across, 8.8
+wTheta:  .res 3             ; ... its heading against the road, 8.16
+wTrack:  .res 1
+
+.segment "OAM"
+oamA:    .res 256
+oamB:    .res 256
 
 .segment "BSS"
-oam:    .res 256                ; $0300
-bufA:   .res 512                ; $0400
-bufB:   .res 512                ; $0600
+bufA:    .res 5 * RECS      ; the records: nt, row, x, lo, bank (RECS of each)
+bufB:    .res 5 * RECS
+wCurve3: .res 64            ; 3 x each chunk's bend
 
-.macro DELAY n                  ; n cycles exactly (n >= 2), nothing changed but the flags
-    .if (n) .mod 2 = 1
-        bit dummy
-        .repeat ((n) - 3) / 2
-            nop
-        .endrepeat
-    .else
-        .repeat (n) / 2
-            nop
-        .endrepeat
-    .endif
-.endmacro
+HUD_ROW = 88                ; the status bar's first row of pixels in the third nametable
+
+.include "road.s"
 
 .segment "CODE"
-; ---------------------------------------------------------------------------------------
-; The kernel.  Entered in the scanline before the first ground line with Y = 0; a pass is
-; one scanline, 113 2/3 cycles: 114, 114, 113 by the carry of frac.
-;   dot  ~45   background on            (the Game Boy's column 0 is at screen x 48)
-;        ~210  background off
-;        ~258  x                        ($2005: fine x at once)
-;        ~270  t to v                   ($2006: the next line starts there)
-;        ~312  tiles                    (after the last fetch of this line, before the next's)
-.align 256
-Kernel:
-KLine:
-    lda (pBank), y              ; 5   the line now set: its tiles
-    sta MMC5_BG                 ; 4
-    iny                         ; 2
-    lda frac                    ; 3   a third of a cycle a line
-    clc                         ; 2
-    adc #171                    ; 2
-    sta frac                    ; 3
-    bcs @third                  ; 2 2/3
-@third:
-    DELAY 3 + K_ON
-    lda #MASK_ON                ; 2
-    sta PPUMASK                 ; 4
-KSetup:
-    lda #0                      ; 2   nametable 0
-    sta PPUADDR                 ; 4   (t only)
-    lda (pRow), y               ; 5
-    sta PPUSCROLL               ; 4   the row (t only)
-    lda (pX), y                 ; 5
-    tax                         ; 2
-    DELAY 28 - K_ON
-    lda #MASK_OFF               ; 2
-    sta PPUMASK                 ; 4
-    lda (pLo), y                ; 5
-    DELAY 7
-    stx PPUSCROLL               ; 4
-    sta PPUADDR                 ; 4
-    cpy #GROUND_LINES           ; 2
-    bne KLine                   ; 3
-    rts
-.assert >Kernel = >*, error, "the kernel crosses a page"
 
-; ---------------------------------------------------------------------------------------
-Irq:
-    jmp (irqVec)
+; ----------------------------------------------------------------------------------------
+; The line interrupt: hand the next record to the screen.  It comes at the start of the
+; scanline before the one the record is for; the last three writes fall in that line's
+; horizontal blank (IRQ_DELAY moves them: tools/sweep.py).
+; ----------------------------------------------------------------------------------------
+.ifndef IRQ_DELAY
+IRQ_DELAY = 12
+.endif
 
-; The first interrupt comes when the instruction it found is over, 0 to 6 cycles late.  It
-; asks for another a scanline on and waits for it in two-cycle instructions, so that one is
-; late by a cycle at most.
-Irq1:
+.proc Irq
     pha
     txa
     pha
     tya
     pha
-    bit MMC5_IRQ                ; (acknowledged)
-    lda #IRQ_LINE + 1
+    bit MMC5_IRQSTAT
+    ldy splitI
+    lda (pNT), y
+    sta PPUADDR
+    lda (pRow), y
+    sta PPUSCROLL
+    lda (pX), y
+    tax
+    lda (pBank), y
+    sta irqA
+    lda (pLo), y
+    tay
+    lda irqA
+    .if ::IRQ_DELAY >= 2
+        DELAY ::IRQ_DELAY
+    .endif
+    sta MMC5_BG
+    stx PPUSCROLL
+    sty PPUADDR
+    ldy splitI
+    lda IrqLine + 1, y
     sta MMC5_IRQLINE
-    lda #<Irq2
-    sta irqVec
-    lda #>Irq2
-    sta irqVec + 1
-    cli
-    .repeat 80
-        nop
-    .endrepeat
-    jmp IrqOut                  ; (never: the second did not come)
-Irq2:
-    pla                         ; (its own return: the first's is what we leave by)
-    pla
-    pla
-    bit MMC5_IRQ
-    lda #<Irq1
-    sta irqVec
-    lda #>Irq1
-    sta irqVec + 1
-    lda #0
-    sta frac
-    ldx #K_DELAY
-@wait:
-    dex
-    bne @wait
-    DELAY 2 + K_FINE                ; (K_DELAY may not be 0)
-    ldy #0
-    jsr KSetup
-IrqOut:
+    inc splitI
     pla
     tay
     pla
     tax
     pla
     rti
+.endproc
 
-; ---------------------------------------------------------------------------------------
-Nmi:
+IrqLine:
+    .byte SKY_Y - 1
+    .repeat LINES, i
+        .byte GROUND_Y - 1 + 2 * i
+    .endrepeat
+    .byte HUD_Y - 1, 0
+
+; ----------------------------------------------------------------------------------------
+; The vertical blank
+; ----------------------------------------------------------------------------------------
+.proc Nmi
     pha
     txa
     pha
     tya
     pha
-    lda #0
-    sta OAMADDR
-    lda #>oam
-    sta OAMDMA
     inc frames
     inc since
-    lda ready                   ; a new picture, and the old one up two frames: change over
-    beq @same
+    lda ready
+    beq @show
     lda since
-    cmp #2
-    bcc @same
-    lda front
-    eor #>bufA ^ >bufB
-    jsr Show
-    lda pic
-    sta shown
-    lda pic + 1
-    sta shown + 1
+    cmp #PIC_FRAMES
+    bcc @show
+    sta steps
     lda #0
     sta ready
     sta since
-@same:
-    lda #MASK_OFF
-    sta PPUMASK
-    lda #CTRL
+    lda back                                ; the buffer drawn into goes up
+    jsr SetFront
+    lda back
+    eor #1
+    sta back
+@show:
+    lda #0
+    sta OAMADDR
+    lda oamPage
+    sta OAMDMA
+    lda #%10100010                          ; interrupt on, 8x16 sprites, the third nametable
     sta PPUCTRL
-    lda #IRQ_LINE
+    bit PPUSTATUS
+    lda #0
+    sta PPUSCROLL
+    sta PPUSCROLL
+    lda topBank
+    sta MMC5_BG
+    lda #0
+    sta splitI
+    lda IrqLine
     sta MMC5_IRQLINE
     lda #$80
-    sta MMC5_IRQ
+    sta MMC5_IRQSTAT
+    lda #%00011110                          ; background and sprites, no clipping
+    sta PPUMASK
     pla
     tay
     pla
     tax
     pla
     rti
+.endproc
 
-Show:                           ; the buffer whose high byte is A is the one on the screen
-    sta front
+; A = the buffer (0, 1) the interrupts are to read
+.proc SetFront
+    tax
+    lda FrontLo, x
+    sta pNT
+    lda FrontHi, x
+    sta pNT + 1
+    clc
+    lda pNT
+    adc #RECS
+    sta pRow
+    lda pNT + 1
+    adc #0
     sta pRow + 1
+    clc
+    lda pRow
+    adc #RECS
+    sta pX
+    lda pRow + 1
+    adc #0
     sta pX + 1
+    clc
+    lda pX
+    adc #RECS
+    sta pLo
+    lda pX + 1
+    adc #0
     sta pLo + 1
     clc
-    adc #1
-    sta pBank + 1
-    lda #B_ROW
-    sta pRow
-    lda #B_X
-    sta pX
-    lda #B_LO
-    sta pLo
-    lda #<B_BANK
+    lda pLo
+    adc #RECS
     sta pBank
+    lda pLo + 1
+    adc #0
+    sta pBank + 1
+    lda OamPages, x
+    sta oamPage
     rts
+.endproc
 
-; ---------------------------------------------------------------------------------------
-Reset:
+FrontLo: .byte <bufA, <bufB
+FrontHi: .byte >bufA, >bufB
+OamPages: .byte >oamA, >oamB
+
+; ----------------------------------------------------------------------------------------
+; Reset
+; ----------------------------------------------------------------------------------------
+.proc Reset
     sei
     cld
     ldx #$FF
     txs
-    inx
-    stx PPUCTRL
-    stx PPUMASK
-    stx $4010
-    lda #$40
-    sta $4017
-    lda #3
-    sta MMC5_PRGMODE            ; four 8 KB banks
-    lda #1
-    sta MMC5_CHRMODE            ; 4 KB pages
-    lda #2
-    sta MMC5_RAMP1
-    lda #1
-    sta MMC5_RAMP2
     lda #0
-    sta MMC5_EXRAM
-    sta MMC5_NTMAP              ; one nametable everywhere: the picture wraps at 256, as the
-    sta MMC5_SPLIT              ; Game Boy's does
+    sta PPUCTRL
+    sta PPUMASK
+    sta APUSTATUS
+    lda #$40
+    sta JOY2                                ; no interrupt from the sound's frame counter
+    lda #3
+    sta MMC5_PRGMODE                        ; four 8 KB banks
+    lda #1
+    sta MMC5_CHRMODE                        ; 4 KB pages
+    lda #2
+    sta MMC5_RAMPROT1
+    lda #1
+    sta MMC5_RAMPROT2                       ; work RAM may be written
+    lda #0
+    sta MMC5_RAMBANK
     sta MMC5_CHRHI
-    sta MMC5_IRQ
+    sta MMC5_IRQSTAT
+    sta $5200                               ; no split screen of the MMC5's own
+    lda #2
+    sta MMC5_EXMODE                         ; its extra RAM: plain RAM while it is filled
+    lda #%10100100                          ; nametables: the two of the console side by
+    sta MMC5_NTMAP                          ; side (the ground), the extra RAM under both
+    lda #$FF
+    sta MMC5_PRGE
+    bit PPUSTATUS
+:   bit PPUSTATUS
+    bpl :-
+:   bit PPUSTATUS
+    bpl :-
+
+    ; RAM
+    lda #0
+    tax
+:   sta $00, x
+    sta $0200, x
+    sta $0300, x
+    sta $0400, x
+    sta $0500, x
+    sta $0600, x
+    sta $0700, x
+    inx
+    bne :-
+    lda #$F0                                ; sprites off the screen
+:   sta oamA, x
+    sta oamB, x
+    inx
+    bne :-
+    lda #0                                  ; the extra RAM: tile 0, palette 0
+    tax
+:   sta EXRAM, x
+    sta EXRAM + $100, x
+    sta EXRAM + $200, x
+    sta EXRAM + $300, x
+    inx
+    bne :-
+
+    ; the tables kept in work RAM
+    BANKC BANK_RTAB
+    lda #<AdjmRom
+    sta src
+    lda #>AdjmRom
+    sta src + 1
+    lda #<Adjm
+    sta dst
+    lda #>Adjm
+    sta dst + 1
+    ldx #>(ADJM_SIZE + 255)
+    jsr CopyPages
+    ldx #0
+:   lda RecipLoRom, x
+    sta RecipLo, x
+    lda RecipHiRom, x
+    sta RecipHi, x
+    inx
+    bne :-
+
+    lda #CHR_BLANK
     sta MMC5_SPR0
     sta MMC5_SPR1
-    sta MMC5_BG
-    bit PPUSTATUS
-@v1:
-    bit PPUSTATUS
-    bpl @v1
-    txa                         ; (X = 0)
-@clear:
-    sta $00, x
-    sta $100, x
-    sta $200, x
-    sta $400, x
-    sta $500, x
-    sta $600, x
-    sta $700, x
-    inx
-    bne @clear
-    lda #$F8
-@hide:
-    sta oam, x
-    inx
-    bne @hide
-@v2:
-    bit PPUSTATUS
-    bpl @v2
+    sta topBank
 
-    lda #$20                    ; the ground's nametable
+    ; palettes: the ground's four greys (entry n is shade 3 - n)
+    lda #$3F
     sta PPUADDR
     lda #$00
     sta PPUADDR
-    lda #<GroundMap
-    sta src
-    lda #>GroundMap
-    sta src + 1
-    ldx #4
-    ldy #0
-@map:
-    lda (src), y
-    sta PPUDATA
-    iny
-    bne @map
-    inc src + 1
-    dex
-    bne @map
-    lda #$3F                    ; palettes: black, dark, light, white
-    sta PPUADDR
-    stx PPUADDR
-@pal:
-    lda Greys, x
+    ldx #0
+:   lda Greys, x
     sta PPUDATA
     inx
     cpx #32
-    bne @pal
+    bne :-
 
-    lda #<Irq1
-    sta irqVec
-    lda #>Irq1
-    sta irqVec + 1
-    lda #>bufA
-    jsr Show
+    lda wTrack
+    jsr LoadTrack
+
     lda #0
-    sta src
-    lda #$80
-    sta src + 1
-    sta bank
-    sta MMC5_PRG8
-    jsr Load                    ; the first picture, into the buffer not on the screen
-    lda #CTRL
+    sta MMC5_EXMODE                         ; the extra RAM is a nametable now
+    lda #0
+    sta back
+    jsr DrawPicture
+    lda #1
+    sta back
+    jsr DrawPicture
+    lda #0
+    jsr SetFront
+    lda #1
+    sta back
+    lda #%10100010
     sta PPUCTRL
     cli
-
-; The demo: a picture every second frame.
-Main:
-    lda ready
-    bne Main
-    inc pic
-    bne @n
-    inc pic + 1
-@n:
-    lda pic
-    cmp #<DEMO_PICS
-    lda pic + 1
-    sbc #>DEMO_PICS
-    bcc @next
-    lda #0                      ; round again
-    sta pic
-    sta pic + 1
-    sta inBank
-    sta src
-    lda #$80
-    sta src + 1
-    sta bank
-    sta MMC5_PRG8
-    bne @load
-@next:
-    inc inBank
-    lda inBank
-    cmp #PICS_PER_BANK
-    bcc @load
-    lda #0
-    sta inBank
-    sta src
-    lda #$80
-    sta src + 1
-    inc bank
-    lda bank
-    sta MMC5_PRG8
-@load:
-    jsr Load
     jmp Main
+.endproc
 
-; Copy the picture at src (four planes of 80: rows, x, low bytes, banks) into the buffer not
-; on the screen; src moves on to the next.
-Load:
-    lda front
-    eor #>bufA ^ >bufB
-    sta dst + 1
-    lda #B_ROW
-    jsr @plane
-    lda #B_X
-    jsr @plane
-    lda #B_LO
-    jsr @plane
-    inc dst + 1
-    lda #<B_BANK
-    jsr @plane
-    lda #1
-    sta ready
-    rts
-@plane:
-    sta dst
-    ldy #GROUND_LINES - 1
-@copy:
-    lda (src), y
-    sta (dst), y
-    dey
-    bpl @copy
-    lda src
-    clc
-    adc #GROUND_LINES
-    sta src
-    bcc @done
-    inc src + 1
-@done:
-    rts
-
-.segment "RODATA"
 Greys:
     .repeat 8
         .byte $0F, $00, $10, $30
     .endrepeat
-GroundMap:
-    .incbin "ground.nam"
+
+; copy X pages from (src) to (dst)
+.proc CopyPages
+    ldy #0
+:   lda (src), y
+    sta (dst), y
+    iny
+    bne :-
+    inc src + 1
+    inc dst + 1
+    dex
+    bne :-
+    rts
+.endproc
+
+; ----------------------------------------------------------------------------------------
+; A = the track: its bank, its bends, its ground's picture (the screen must be off)
+; ----------------------------------------------------------------------------------------
+.proc LoadTrack
+    cmp #TRACKS
+    bcc :+
+    lda #0
+:   sta wTrack
+    clc
+    adc #BANK_TRK0
+    sta trkBank
+    ora #$80
+    sta MMC5_PRGA
+    ldx #63
+:   lda TrkCurve3, x
+    sta wCurve3, x
+    dex
+    bpl :-
+    lda TrkStyle
+    sta trkStyle
+    ; the ground's two nametables
+    BANK8 BANK_MAPS
+    lda trkStyle
+    asl a
+    asl a
+    asl a                                   ; 2 KB a style
+    clc
+    adc #>GroundMap0
+    sta src + 1
+    lda #0
+    sta src
+    bit PPUSTATUS
+    lda #$20
+    sta PPUADDR
+    lda #$00
+    sta PPUADDR
+    ldx #8
+    ldy #0
+:   lda (src), y
+    sta PPUDATA
+    iny
+    bne :-
+    inc src + 1
+    dex
+    bne :-
+    rts
+.endproc
+
+; ----------------------------------------------------------------------------------------
+; One picture into the back buffer
+; ----------------------------------------------------------------------------------------
+.macro EDGE_RECS buf
+    lda #8
+    sta buf
+    sta buf + RECS - 1
+    lda #SKY_Y
+    sta buf + RECS
+    lda #HUD_ROW
+    sta buf + 2 * RECS - 1
+    lda #0
+    sta buf + 2 * RECS
+    sta buf + 3 * RECS - 1
+    lda #(SKY_Y & $38) << 2
+    sta buf + 3 * RECS
+    lda #(HUD_ROW & $38) << 2
+    sta buf + 4 * RECS - 1
+    lda topBank
+    sta buf + 4 * RECS
+    sta buf + 5 * RECS - 1
+.endmacro
+
+.proc DrawPicture
+    jsr RenderRoad
+    jsr Finalize
+    ; the sky's record and the status bar's (both in the third nametable)
+    lda back
+    bne :+
+    EDGE_RECS bufA
+    rts
+:   EDGE_RECS bufB
+    rts
+.endproc
+
+
+; ----------------------------------------------------------------------------------------
+; The main loop: a picture, then wait for it to go up
+; ----------------------------------------------------------------------------------------
+.proc Main
+    lda #0
+    sta idle
+    sta idle + 1
+@wait:                                      ; (14 cycles a turn)
+    inc idle
+    bne :+
+    inc idle + 1
+:   lda ready
+    bne @wait
+    lda tMode
+    beq @play
+    lda tReq                                ; test: the state is put in from outside
+    beq @wait
+    lda #0
+    sta tReq
+    lda wTrack
+    clc
+    adc #BANK_TRK0
+    cmp trkBank
+    beq @draw
+    jsr NewTrack
+    jmp @draw
+@play:
+    jsr ReadPad
+    jsr FreeDrive
+@draw:
+    lda idle
+    sta tIdle
+    lda idle + 1
+    sta tIdle + 1
+    jsr DrawPicture
+    inc tDone
+    lda #1
+    sta ready
+    jmp Main
+.endproc
+
+; another track: the screen off while its ground is loaded
+.proc NewTrack
+    lda frames                              ; from the next vertical blank
+:   cmp frames
+    beq :-
+    lda #0
+    sta PPUCTRL
+    sta PPUMASK
+    sta MMC5_IRQSTAT
+    lda wTrack
+    jsr LoadTrack
+    lda #%10100010
+    sta PPUCTRL
+    rts
+.endproc
+
+.proc ReadPad
+    lda pad
+    pha
+    lda #1
+    sta JOY1
+    sta pad
+    lsr a
+    sta JOY1
+:   lda JOY1
+    lsr a
+    rol pad
+    bcc :-
+    pla
+    eor #$FF
+    and pad
+    sta padNew
+    rts
+.endproc
+
+; Until the car's own handling is in: along the middle of the road at a steady speed;
+; left and right move across, B and A turn the view, Select the next track.
+.proc FreeDrive
+    lda pad
+    and #$08                                ; Up: go
+    beq :+
+    clc
+    lda wS + 1
+    adc #12
+    sta wS + 1
+    bcc :+
+    inc wS + 2
+    lda wS + 2
+    and #63
+    sta wS + 2
+:   lda pad
+    and #$02
+    beq :+
+    sec
+    lda wA
+    sbc #0
+    sta wA
+    lda wA + 1
+    sbc #2
+    sta wA + 1
+:   lda pad
+    and #$01
+    beq :+
+    clc
+    lda wA + 1
+    adc #2
+    sta wA + 1
+:   lda pad
+    and #$40                                ; B: turn left
+    beq :+
+    sec
+    lda wTheta + 1
+    sbc #$40
+    sta wTheta + 1
+    bcs :+
+    dec wTheta + 2
+:   lda pad
+    and #$80                                ; A: turn right
+    beq :+
+    clc
+    lda wTheta + 1
+    adc #$40
+    sta wTheta + 1
+    bcc :+
+    inc wTheta + 2
+:   lda padNew
+    and #$20
+    beq :+
+    inc wTrack
+    lda wTrack
+    cmp #TRACKS
+    bcc @new
+    lda #0
+    sta wTrack
+@new:
+    jsr NewTrack
+:   rts
+.endproc
 
 .segment "VECTORS"
     .word Nmi, Reset, Irq

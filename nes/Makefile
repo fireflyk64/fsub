@@ -1,26 +1,30 @@
-# fsub for the NES: make -> build/fsub.nes (so far: the ground's raster kernel playing a
-# recorded drive of the Game Boy Color game; see README.md)
-#   make RUN=dir demo   take the demo from another run of the Game Boy Color game
-#             (tools/gen_nes.py; the one kept is demo/drive.bin)
-#   CA65, LD65  the cc65 assembler and linker
-#   AFLAGS="-D K_DELAY=n -D K_FINE=n"   move the kernel's writes (tools/sweep.py)
+# fsub for the NES: make -> build/fsub.nes (see README.md)
+#   CA65, LD65  the cc65 assembler and linker;  PY  a python3 with numpy and Pillow
+#   make roads  the road pictures again (after tools/nesroad.py or nesroadgen.py change)
 TOOLS ?= $(HOME)/dev/nes-tools
 CA65  ?= $(TOOLS)/cc65/bin/ca65
 LD65  ?= $(TOOLS)/cc65/bin/ld65
 PY    ?= python3
 OUT   ?= build
+SRC   = src/main.s src/road.s src/defs.inc
+GEN   = tools/gen_nes.py tools/nesfin.py tools/nesground.py tools/nesroad.py
+ROADS = build/road0.bin build/road1.bin build/road2.bin build/road3.bin build/road4.bin
 
 all: $(OUT)/fsub.nes
-build/gen.inc: tools/gen_nes.py demo/drive.bin
+build/road%.bin: tools/gen_road.py tools/nesroad.py tools/nesroadgen.py
+	@mkdir -p build
+	$(PY) tools/gen_road.py $*
+.PRECIOUS: build/road%.bin
+roads: $(ROADS)
+build/gen.inc: $(GEN) $(ROADS)
 	$(PY) tools/gen_nes.py
-demo:
-	$(PY) tools/gen_nes.py $(RUN)
-$(OUT)/main.o: src/main.s build/gen.inc
+$(OUT)/main.o: $(SRC) build/gen.inc
 	@mkdir -p $(OUT)
-	$(CA65) -g $(AFLAGS) -I build --bin-include-dir build -o $@ -l $(OUT)/main.lst src/main.s
-$(OUT)/code.bin: $(OUT)/main.o nes.cfg
+	$(CA65) -g $(AFLAGS) -I build -I src -o $@ -l $(OUT)/main.lst src/main.s
+$(OUT)/fixed.bin: $(OUT)/main.o nes.cfg
 	$(LD65) -C nes.cfg -o $@ -m $(OUT)/fsub.map -Ln $(OUT)/fsub.lbl $(OUT)/main.o
-$(OUT)/fsub.nes: $(OUT)/code.bin build/gen.inc tools/pack.py
-	$(PY) tools/pack.py $@ $(OUT)/code.bin build/demo.bin build/ground.chr
+$(OUT)/fsub.nes: $(OUT)/fixed.bin build/gen.inc tools/pack.py
+	$(PY) tools/pack.py $@ build/data.prg build/chr.bin $(OUT)/fixed.bin
 clean:
 	rm -rf build
+.PHONY: all roads clean

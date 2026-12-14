@@ -1,0 +1,240 @@
+"""From the road's two edges on each line to what the screen is told: the ground's tiles in
+bands, the scroll records, the stripes.  The tables, and the 6502's Finalize integer for
+integer (after fsub2/tools/gen_data.py's finalize, palette_tables, flag_tables).
+
+A record, for one pair of scanlines:
+    nt    $2006's first write: the nametable (0 or 4: the left or right half of the picture)
+    row   $2005: the picture's row the first scanline shows (the second shows the next row)
+    x     $2005: the low eight bits of where the row sits
+    lo    $2006's second write: (row & $38) << 2 | x >> 3
+    bank  $512B: the 4 KB page of tiles: the band the row's tiles are in, and the stripes
+"""
+import os
+import sys
+
+import numpy as np
+
+import nesground as NG
+from nesroad import D_END, D_TOP, H, XO_OFF, gb
+
+sys.path.insert(0, os.path.join(NG.FSUB2, "tools"))
+os.environ.setdefault("PIC_MAX", "40")
+import gen_data as GD  # noqa: E402  (the Game Boy's own strips of city, moon and grass)
+
+LINES = D_END - D_TOP               # 64
+STYLES = ("city", "moon", "grass")
+ROW_W = [NG.W - 2 * NG.row_left(m) for m in range(NG.ROWS)]
+ROW_MAX = 236                       # the last row a line is given (the next two are all road)
+FULL_ROW = NG.FULL_ROW
+
+
+# ----------------------------------------------------------------------------------------
+# Tiles: the picture's 30 rows of tiles in bands of 256 tiles at most; a line's page is its
+# band's, in the colours of its stripes
+# ----------------------------------------------------------------------------------------
+def tile_bytes(px):
+    """An 8 x 8 block of values 0..3 -> 16 bytes, the NES's two planes."""
+    lo = bytes(int("".join(str(v & 1) for v in row), 2) for row in px)
+    hi = bytes(int("".join(str(v >> 1) for v in row), 2) for row in px)
+    return lo + hi
+
+
+class Ground:
+    """One style's picture cut into tiles: .bands (first tile row of each), .tiles (per band,
+    256 blocks of colour numbers), .map (30 x 64 tile numbers), .band_of (per tile row)."""
+
+    def __init__(self, style):
+        self.style = style
+        px = NG.picture(style)
+        self.px = px
+        rows = [[px[ty * 8:ty * 8 + 8, tx * 8:tx * 8 + 8] for tx in range(64)] for ty in range(30)]
+        self.bands, self.tiles, self.band_of = [], [], []
+        self.map = np.zeros((30, 64), dtype=int)
+        index = None
+        for ty in range(30):
+            keys = [c.tobytes() for c in rows[ty]]
+            if index is None or len(set(index) | set(keys)) > 256:
+                index = {}
+                self.bands.append(ty)
+                self.tiles.append([])
+            for tx, k in enumerate(keys):
+                if k not in index:
+                    index[k] = len(index)
+                    self.tiles[-1].append(rows[ty][tx])
+                self.map[ty, tx] = index[k]
+            self.band_of.append(len(self.bands) - 1)
+        # the strips of the two sets of buildings (or pits, or tufts) and the pairs of shades
+        # a line can have
+        tabs, _data = GD.palette_tables(style)
+        a, b = GD.depth_strip(style)
+        self.c0 = GD.MOON_DUST if style == "moon" else 3
+        self.raw = raw_tables(style)
+        pairs = sorted({e for t in self.raw.values() for e in t})
+        self.pairs = pairs
+        self.pair_index = {p: i for i, p in enumerate(pairs)}
+
+    def bad_row(self, m):
+        """A row whose next row is in another band: a pair of scanlines cannot start on it."""
+        return m % 8 == 7 and m // 8 + 1 < 30 and self.band_of[m // 8 + 1] != self.band_of[m // 8]
+
+    def pages(self):
+        """The 4 KB pages: for each band, for each pair of shades, its tiles in those shades.
+        A pixel's value is the palette entry: entry n is shade 3 - n (0 the darkest)."""
+        out = []
+        for tiles in self.tiles:
+            for (sa, sb) in self.pairs:
+                lut = np.array([3 - self.c0, 2, 3 - sa, 3 - sb])
+                page = b"".join(tile_bytes(lut[t]) for t in tiles)
+                out.append(page.ljust(4096, b"\0"))
+        return out
+
+    def nametables(self):
+        """The two nametables (left and right half), 960 bytes of tiles + 64 of attributes."""
+        return [bytes(self.map[:, h * 32:h * 32 + 32].flatten().tolist()) + bytes(64) for h in (0, 1)]
+
+
+def raw_tables(style):
+    """The Game Boy's six tables of a line's shades by distance: name -> 256 (shade A, shade B)."""
+    a, b = GD.depth_strip(style)
+    raw = {}
+    for name, win in (("Near0", 1), ("Near1", 5), ("Near2", 11), ("Near3", 21)):
+        sa, sb = GD.smooth(a, win), GD.smooth(b, win)
+        raw[name] = [(sa[i], sb[i]) for i in range(256)]
+    if style == "moon":
+        def far(strip, i):
+            return 3 if sum(v == 3 for v in strip[i * 16 % 256:i * 16 % 256 + 16]) >= 6 else GD.MOON_DUST
+        raw["Far0"] = [(far(a, i), far(b, i)) for i in range(256)]
+        raw["Far1"] = [(GD.MOON_DUST, far(b, i)) for i in range(256)]
+    elif style == "grass":
+        def far(strip, i):
+            return min(2, strip[(i * 16 + 8) % 256])
+        raw["Far0"] = [(far(a, i), far(b, i)) for i in range(256)]
+        raw["Far1"] = [(max(1, far(a, i)), max(1, far(b, i + 1))) for i in range(256)]
+    else:
+        raw["Far0"] = [(3, 3) if i % 16 == 0 else (1, 2) for i in range(256)]
+        raw["Far1"] = [(1, 2) if (i // 48) % 2 == 0 else (2, 3) for i in range(256)]
+    return raw
+
+
+# The Game Boy's bands of lines (first, last, table, coarse) on this screen's lines (a line
+# here is 1.25 of its)
+BANDS = [(6, 9, "Far1", True), (10, 20, "Far0", True), (21, 28, "Near3", False),
+         (29, 39, "Near2", False), (40, 55, "Near1", False), (56, 69, "Near0", False)]
+FAR_LINES = [d for lo, hi, _n, coarse in BANDS if coarse for d in range(lo, hi + 1)]
+NEAR_LINES = [d for lo, hi, _n, coarse in BANDS if not coarse for d in range(lo, hi + 1)]
+FAR_N, NEAR_N = len(FAR_LINES), len(NEAR_LINES)      # 15, 49
+
+
+def stripe_rows(g):
+    """For every distance driven: the index of the pair of shades of every line.  Far lines go
+    by distance / 16, near lines by distance.  -> (256 rows of FAR_N, 256 rows of NEAR_N)."""
+    band = {d: (name, coarse) for lo, hi, name, coarse in BANDS for d in range(lo, hi + 1)}
+
+    def rows(lines):
+        out = []
+        for pos in range(256):
+            row = []
+            for d in lines:
+                name, coarse = band[d]
+                z = int(H / d + 0.5)
+                row.append(g.pair_index[g.raw[name][(((z >> 4) if coarse else z) + pos) & 255]])
+            out.append(row)
+        return out
+
+    return rows(FAR_LINES), rows(NEAR_LINES)
+
+
+# ----------------------------------------------------------------------------------------
+# Spans -> records
+# ----------------------------------------------------------------------------------------
+def finalize_tables(g):
+    """ROWW[w], XB[w] by the road's width on the line (0..511): the row whose road is nearest
+    that wide, and 256 - half that row's road; then for each line the record of a line with no
+    road on it, the road off the left and off the right."""
+    ok = [m for m in range(ROW_MAX + 1) if not g.bad_row(m)]
+    roww, xb = [], []
+    for w in range(512):
+        m = min(ok, key=lambda i: (abs(ROW_W[i] - w), i))
+        roww.append(m)
+        xb.append(256 - ROW_W[m] // 2)
+    none = {"l": [], "r": []}
+    for d in range(D_TOP, D_END):
+        m = 2 * d - 1
+        if g.bad_row(m):
+            m -= 1
+        vl = NG.void_left(m)                              # the dark strip's first pixel
+        gap = max(0, min(2 + d // 3, vl - 128))
+        none["l"].append((m, (NG.W - vl + gap) & 511))    # the road just off the left edge
+        none["r"].append((m, (vl - gap - 256) & 511))     # ... off the right
+    return roww, xb, none
+
+
+def record(g, m, x, combo):
+    return (4 if x & 256 else 0, m, x & 255, ((m & 0x38) << 2) | ((x & 255) >> 3),
+            g.page0 + 16 * 0 + len(g.pairs) * g.band_of[m // 8] + combo)
+
+
+def finalize(g, left, right, combos):
+    """Spans (16-bit x by line) and each line's pair of shades -> 64 records.  The assembly's
+    Finalize, integer for integer."""
+    roww, xb, none = g.fin
+    out = []
+    for i, d in enumerate(range(D_TOP, D_END)):
+        l, r = left[d], right[d]
+        lh, rh = l >> 8, r >> 8
+        kind = None
+        if lh < 3:
+            if rh >= 4:
+                m, x = FULL_ROW, 0
+            elif rh < 3:
+                m, x = none["l"][i]
+            else:
+                w = min(r - l, 511)
+                m = roww[w]
+                x = (256 + (256 - xb[w]) - (r & 255)) & 511
+        elif lh >= 4:
+            m, x = none["r"][i]
+        elif r <= l:
+            m, x = none["r"][i]
+        else:
+            w = min(r - l, 511)
+            m = roww[w]
+            x = (xb[w] - (l & 255)) & 511
+        out.append(record(g, m, x, combos[i]))
+    return out
+
+
+_grounds = {}
+
+
+def ground(style):
+    """The style's Ground with its tables (.fin, .far, .near) and its first page (.page0)."""
+    if style not in _grounds:
+        page = 0
+        for s in STYLES:
+            g = Ground(s)
+            g.page0 = page
+            page += len(g.bands) * len(g.pairs)
+            g.fin = finalize_tables(g)
+            g.far, g.near = stripe_rows(g)
+            _grounds[s] = g
+    return _grounds[style]
+
+
+GROUND_OF = GD.GROUND_OF
+
+
+def style_of(track):
+    return GROUND_OF.get(track["skyline"], "city")
+
+
+def combos(g, pos_far, pos_near):
+    """The index of the pair of shades of each of the 64 lines, for the frame's two phases."""
+    return g.far[pos_far & 255] + g.near[pos_near & 255]
+
+
+if __name__ == "__main__":
+    for s in STYLES:
+        g = ground(s)
+        print(s, "bands at tile rows", g.bands, [len(t) for t in g.tiles], "pairs", len(g.pairs),
+              "pages", len(g.bands) * len(g.pairs), "from", g.page0)

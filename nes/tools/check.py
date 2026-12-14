@@ -1,101 +1,132 @@
 #!/usr/bin/env python3
-"""Check the ROM's ground against what the Game Boy Color shows, pixel for pixel.
+"""Check the ROM's road against the reference, bit for bit: for car states put into its RAM
+(the test mode), the spans of both edges on every line and all 64 scroll records; then the
+picture itself, each ground scanline against the ground's map shown as its record says.
 
-usage: check.py [ROM [FRAMES]]      (default build/fsub.nes, 300 frames)
-Runs the ROM in Mesen and, every frame, draws the picture the ROM says is up (its `shown`)
-from the Game Boy's line buffer (build/expect.json: row, SCX and stripe shades of each line)
-and compares the 80 ground lines.  Reports the lines that differ inside the Game Boy's 160
-columns, and where the background's edges fell (the $2001 writes).
+usage: ref.py [ROM] [N] [TRACK]        (random states; or STATES=file.json with a list of
+                                        [s, a, theta] as the Game Boy's wS, wA, wTheta >> 8)
 """
 import json
 import os
+import pickle
+import random
 import sys
 
 import numpy as np
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import nesfin as F
+import nesroad as R
 from nesrun import Nes
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-BUILD = os.path.join(os.path.dirname(HERE), "build")
-GROUND_Y, LINES, EDGE = 104, 80, 8          # EDGE: columns either side of each end of the window, where
-#                                             the background's switching on and off may fall
+GROUND_Y = 88
+GREY = {(0, 0, 0): 0}
 
 
-def labels(path):
-    out = {}
-    for line in open(path):
-        _, addr, name = line.split()
-        out[name.lstrip(".")] = int(addr, 16)
-    return out
+def expect(pics, levels, g, S, A, THETA):
+    p = R.frame_params(S, A, THETA, 3 * levels[(S >> 16) & 63])
+    left, right = R.render_spans(pics[p["si"]][p["cell"]], p)
+    combos = F.combos(g, (S >> 12) & 255, (S >> 8) & 255)
+    return p, left, right, F.finalize(g, left, right, combos)
 
 
-def expected(ex, lines):
-    """-> the 80 lines as the window should show them (black outside it), and the same rows
-    all the way across (what is there to see if the background is on too early or too late)."""
-    px = np.array(ex["px"])
-    out = np.zeros((LINES, 256), dtype=int)
-    wide = np.zeros((LINES, 256), dtype=int)
-    x0 = ex["view_x"]
-    cols = np.arange(256)
-    for i, (m, scx, combo) in enumerate(lines):
-        lut = np.array((0, 2, 3 - (combo >> 2), 3 - (combo & 3)))
-        wide[i] = lut[px[m][(cols - x0 + scx) & 255]]
-        out[i, x0:x0 + 160] = wide[i, x0:x0 + 160]
-    return out, wide
-
-
-def check(rom, frames, quiet=False):
-    ex = json.load(open(os.path.join(BUILD, "expect.json")))
-    lab = labels(os.path.splitext(rom)[0] + ".lbl")
+def main():
+    rom = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "build", "fsub.nes")
+    n = int(sys.argv[2]) if len(sys.argv) > 2 else 200
+    t = int(sys.argv[3]) if len(sys.argv) > 3 else 0
+    build = os.path.dirname(os.path.abspath(rom))
+    track = R.gb.load_tracks()[t]
+    levels = R.gb.chunk_levels(track)
+    g = F.ground(F.style_of(track))
+    with open(os.path.join(HERE, "..", "build", f"road{t}.pkl"), "rb") as f:
+        _stamp, pics = pickle.load(f)
     nes = Nes(rom)
-    x0 = ex["view_x"]
-    bad_frames = bad_lines = bad_scroll = checked = 0
-    lefts, rights = {}, {}
-    seen = set()
+    sym = nes.labels(os.path.join(build, "fsub.lbl"))
     nes.run(10)
-    for f in range(frames):
-        shown = nes.ram[lab["shown"]] | nes.ram[lab["shown"] + 1] << 8
-        nes.run()
-        after = nes.ram[lab["shown"]] | nes.ram[lab["shown"] + 1] << 8
-        if after != shown:
-            continue                                # (the frame the picture changed in: either)
-        grey = nes.frame[GROUND_Y:GROUND_Y + LINES].astype(int).sum(axis=2)
-        levels = np.searchsorted(np.array([100, 350, 650]), grey)       # black, dark, light, white
-        want, wide = expected(ex, ex["pictures"][shown])
-        # inside the window: the Game Boy's picture; outside: black; in between: either
-        diff = (levels[:, x0:x0 + 160] != want[:, x0:x0 + 160]).any(axis=1)
-        outside = levels.copy()
-        outside[:, x0 - EDGE:x0 + 160 + EDGE] = 0
-        diff |= outside.any(axis=1)
-        wrong = ((levels != 0) & (levels != wide)).any(axis=1)        # lit, and not this row there
-        wrong |= (levels[:, x0 + 24:x0 + 136] != want[:, x0 + 24:x0 + 136]).any(axis=1)
-        bad_scroll += int(wrong.sum())              # (the scroll or the tiles, wherever the window is)
-        diff |= wrong
-        # where the window's ends are, on lines that are lit all round them
-        for i in range(LINES):
-            lit = np.nonzero(levels[i])[0]
-            if len(lit) and wide[i, x0 - 12:x0 + 12].all():
-                lefts[int(lit[0])] = lefts.get(int(lit[0]), 0) + 1
-            if len(lit) and wide[i, x0 + 148:x0 + 172].all():
-                rights[int(lit[-1])] = rights.get(int(lit[-1]), 0) + 1
-        checked += 1
-        seen.add(shown)
-        if diff.any():
-            bad_frames += 1
-            bad_lines += int(diff.sum())
-            if bad_frames <= 3 and not quiet:
-                rows = np.nonzero(diff)[0]
-                print(f"frame {f} picture {shown}: {len(rows)} lines differ, first {rows[:6]}")
-    return dict(checked=checked, pictures=len(seen), bad_frames=bad_frames, bad_lines=bad_lines, bad_scroll=bad_scroll,
-                left=dict(sorted(lefts.items())), right=dict(sorted(rights.items())))
+    rnd = random.Random(5 + t)
+    if os.environ.get("STATES"):
+        states = json.load(open(os.environ["STATES"]))[:n]
+    else:
+        states = [(rnd.randrange(R.LAP * 256), rnd.randrange(-11000, 11000),
+                   rnd.randrange(-R.THETA_MAX * 256, R.THETA_MAX * 256)) for _ in range(n)]
+    nes.poke("tMode", 1)
+    nes.poke("wTrack", t)
+    bad = badpix = 0
+    idle = []
+    px = g.px
+    for k, (S, A, THETA) in enumerate(states):
+        nes.poke("wS", S, S >> 8, S >> 16)
+        nes.poke("wA", A, A >> 8)
+        nes.poke("wTheta", 0, THETA, THETA >> 8)
+        done = nes.peek("tDone")
+        nes.poke("tReq", 1)
+        for _ in range(12):
+            nes.run()
+            if nes.peek("tDone") != done and not nes.peek("ready"):
+                break
+        else:
+            print("the ROM did not draw state", k)
+            return 1
+        nes.run()                                    # (the frame after the buffer went up)
+        idle.append(nes.peek("tIdle") | nes.peek("tIdle", off=1) << 8)
+        p, left, right, recs = expect(pics, levels, g, S, A, THETA)
+        errs = []
+        got_p = (nes.peek("rSi"), nes.peek("rCell"), nes.peek("rSub"), nes.peek("rFwd"),
+                 nes.peek("rKa") | nes.peek("rKa", off=1) << 8, nes.peek("rNeg") >> 7,
+                 (nes.peek("rBase") | nes.peek("rBase", off=1) << 8) - sym_const["XH_START"])
+        want_p = (p["si"], p["cell"], p["sub"], p["ti"], p["ka"], int(p["neg"]) if p["ka"] else got_p[5], p["xadj"])
+        if got_p != want_p:
+            errs.append(f"params {got_p} want {want_p}")
+        ll, lh, rl, rh = (nes.peek(nm, 64) for nm in ("spanLL", "spanLH", "spanRL", "spanRH"))
+        for i in range(64):
+            d = i + R.D_TOP
+            got = (ll[i] | lh[i] << 8, rl[i] | rh[i] << 8)
+            if got != (left[d], right[d]):
+                errs.append(f"span line {d}: got {got} want {(left[d], right[d])}")
+                break
+        buf = "bufA" if nes.peek("back") else "bufB"            # (the one that went up)
+        raw = nes.peek(buf, 5 * 66)
+        got_recs = [tuple(raw[f * 66 + 1 + i] for f in range(5)) for i in range(64)]
+        for i in range(64):
+            if got_recs[i] != recs[i]:
+                errs.append(f"record {i}: got {got_recs[i]} want {recs[i]}")
+                break
+        # the picture: scanline GROUND_Y + 2 i shows row m from x, the next one row m + 1
+        frame = nes.frame
+        wrong = 0
+        for i, (nt, m, x8, lo, bank) in enumerate(recs):
+            x = x8 | (256 if nt else 0)
+            combo = bank - g.page0 - len(g.pairs) * g.band_of[m // 8]
+            sa, sb = g.pairs[combo]
+            lut = np.array([3 - g.c0, 2, 3 - sa, 3 - sb])
+            for k2 in range(2):
+                row = lut[px[m + k2, (np.arange(256) + x) % 512]]
+                line = frame[GROUND_Y + 2 * i + k2]
+                got = GREYS[line[:, 0]]
+                if (got != row).any():
+                    wrong += 1
+                    if not errs:
+                        cols = np.nonzero(got != row)[0]
+                        errs.append(f"picture line {GROUND_Y + 2 * i + k2} (record {i}, row {m + k2}): "
+                                    f"{len(cols)} px differ, first at x {cols[0]}")
+        badpix += wrong > 0
+        if errs:
+            bad += 1
+            if bad <= 6:
+                print(f"state {k}: s={S / 256:.1f} a={A / 256:.2f} theta={THETA / 256:.2f}: " + "; ".join(errs[:3]))
+    idle = np.array(idle)
+    print(f"ref: {len(states)} states on track {t}, {bad} differ ({badpix} by their picture); "
+          f"time to spare in two frames: {idle.mean() * 14:.0f} cycles on average, {idle.min() * 14} at least")
+    return 1 if bad else 0
+
+
+sym_const = json.load(open(os.path.join(HERE, "..", "build", "layout.json")))
+# the four greys of the test palette ($0F, $00, $10, $30) as the emulator shows them -> entry
+GREYS = np.full(256, 9)
+for lo_, hi_, n_ in ((0, 40, 0), (80, 130, 1), (150, 200, 2), (230, 256, 3)):
+    GREYS[lo_:hi_] = n_
 
 
 if __name__ == "__main__":
-    rom = sys.argv[1] if len(sys.argv) > 1 else os.path.join(BUILD, "fsub.nes")
-    r = check(rom, int(sys.argv[2]) if len(sys.argv) > 2 else 300, quiet="-q" in sys.argv)
-    if "-q" in sys.argv:
-        print(json.dumps(r))
-        sys.exit(0)
-    print(f"check: {r['checked']} frames of {r['pictures']} pictures, {r['bad_frames']} differ ({r['bad_lines']} lines; {r['bad_scroll']} by their scroll or tiles)")
-    print(f"  first lit column: {r['left']}\n  last lit column:  {r['right']}")
-    sys.exit(1 if r["bad_frames"] else 0)
+    sys.exit(main())
