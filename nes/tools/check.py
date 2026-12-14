@@ -43,7 +43,7 @@ def main():
         _stamp, pics = pickle.load(f)
     nes = Nes(rom)
     sym = nes.labels(os.path.join(build, "fsub.lbl"))
-    nes.run(10)
+    nes.start(wTrack=t)
     rnd = random.Random(5 + t)
     if os.environ.get("STATES"):
         states = json.load(open(os.environ["STATES"]))[:n]

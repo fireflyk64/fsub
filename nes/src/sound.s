@@ -6,3 +6,6 @@
     rts
 .endproc
 
+.proc MusicOff
+    rts
+.endproc

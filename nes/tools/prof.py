@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""How much of a picture's two frames is left over: the ROM driven along a track (Up held),
+"""How much of a picture's two frames is left over: the ROM driven along a track (the gas held),
 the turns of its wait for the vertical blank read for each picture.
-usage: prof.py [ROM] [FRAMES] [TRACK] [PAD]     (PAD: libretro bits, default 16 = Up)"""
+usage: prof.py [ROM] [FRAMES] [TRACK] [PAD]     (PAD: libretro bits, default 1 = B, the gas)"""
 import os
 import sys
 
@@ -15,12 +15,8 @@ rom = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "build", "f
 frames = int(sys.argv[2]) if len(sys.argv) > 2 else 1200
 nes = Nes(rom)
 nes.labels(os.path.join(os.path.dirname(os.path.abspath(rom)), "fsub.lbl"))
-nes.run(10)
-if len(sys.argv) > 3:
-    nes.poke("wTrack", int(sys.argv[3]))
-    nes.pad = 4
-    nes.run(4)
-nes.pad = int(sys.argv[4]) if len(sys.argv) > 4 else 16
+nes.start(wTrack=int(sys.argv[3]) if len(sys.argv) > 3 else 0)
+nes.pad = int(sys.argv[4]) if len(sys.argv) > 4 else 1
 idle, stood = [], []
 last = nes.peek("tDone")
 since = 0

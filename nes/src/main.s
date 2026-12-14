@@ -18,6 +18,11 @@ steps:   .res 1             ; frames the last picture stood: the game's steps fo
 ready:   .res 1             ; the back buffer is a whole picture: show it
 back:    .res 1             ; which buffer is being drawn into (0: A, 1: B)
 splitI:  .res 1             ; the next record the line interrupt hands to the screen
+nmiOn:   .res 1             ; the vertical blank's interrupt is on
+inMenu:  .res 1             ; no race on the screen: no line interrupts, no sprites
+xqN:     .res 1             ; cells waiting in xq*
+xqBusy:  .res 1             ; ... being added to: the vertical blank leaves them
+xqP:     .res 2
 irqA:    .res 1
 pNT:     .res 2             ; the front buffer's five arrays
 pRow:    .res 2
@@ -46,7 +51,7 @@ tNew:    .res 1
 tSteps:  .res 1
 src:     .res 2
 dst:     .res 2
-wTrack:  .res 1
+zpGame:                     ; (a race's start clears the zero page from here)
 
 .segment "OAM"
 oamA:    .res 256
@@ -57,16 +62,23 @@ bufA:    .res 5 * RECS      ; the records: nt, row, x, lo, bank (RECS of each)
 bufB:    .res 5 * RECS
 
 .segment "WBSS"
+wTrack:  .res 1             ; the menu's lines, in its order (kept from race to race)
+wCar:    .res 1
+wLevel:  .res 1
+wMode:   .res 1
+wEngine: .res 1
+wColour: .res 1
+wMenuRow: .res 1
+hRand:   .res 1
+wKeptEnd:                   ; (a race's start clears work RAM from here)
+xqLo:    .res 48            ; cells of the third nametable for the vertical blank to write:
+xqHi:    .res 48            ; the address in the extra RAM, the tile
+xqVal:   .res 48
 wCurve3: .res 64            ; the track's tables, copied from its bank, all by chunk: 3 x the
 wPaceTab: .res 64           ; bend, the field's pace, what lies on the road, the crosswind,
 wThings: .res 64            ; the scenery (bit 7: ice)
 wWind:   .res 64
 wScenery: .res 64
-wCar:    .res 1             ; the menu's lines (kept from race to race)
-wLevel:  .res 1
-wMode:   .res 1
-wEngine: .res 1
-wColour: .res 1
 
 .include "road.s"
 .include "sprites.s"
@@ -162,6 +174,24 @@ IrqLine:
     sta OAMADDR
     lda oamPage
     sta OAMDMA
+    lda xqBusy                              ; cells of the third nametable to write
+    bne @noCells
+    ldx xqN
+    beq @noCells
+    lda #2
+    sta MMC5_EXMODE
+    ldy #0
+:   lda xqLo - 1, x
+    sta xqP
+    lda xqHi - 1, x
+    sta xqP + 1
+    lda xqVal - 1, x
+    sta (xqP), y
+    dex
+    bne :-
+    stx xqN
+    stx MMC5_EXMODE
+@noCells:
     lda #%10100010                          ; interrupt on, 8x16 sprites, the third nametable
     sta PPUCTRL
     bit PPUSTATUS
@@ -170,6 +200,8 @@ IrqLine:
     sta PPUSCROLL
     lda topBank
     sta MMC5_BG
+    lda inMenu
+    bne @menu
     lda #0
     sta splitI
     lda IrqLine
@@ -178,6 +210,11 @@ IrqLine:
     sta MMC5_IRQSTAT
     lda #%00011110                          ; background and sprites, no clipping
     sta PPUMASK
+    bne @shown
+@menu:
+    lda #%00001010                          ; the background alone
+    sta PPUMASK
+@shown:
     pla
     tay
     pla
@@ -309,22 +346,13 @@ OamPages: .byte >oamA, >oamB
     sta MMC5_SPR0
     sta MMC5_SPR1
 
-    lda wTrack
-    jsr LoadTrack
-    lda #0
-    sta back
-    jsr DrawPicture
-    lda #1
-    sta back
-    jsr DrawPicture
-    lda #0
-    jsr SetFront
-    lda #1
-    sta back
-    lda #%10100010
-    sta PPUCTRL
+    lda #>oamA
+    sta oamPage
+    lda #1                                  ; RIVALS: ROOKIE to begin with
+    sta wLevel
+    jsr MapGame
     cli
-    jmp Main
+    jmp Menu
 .endproc
 
 ; copy X pages from (src) to (dst)
@@ -533,7 +561,12 @@ OamPages: .byte >oamA, >oamB
     sta hStepsN
     jsr ReadKeys
     jsr MapGame
-    jsr GameSteps
+    lda hKeys                               ; Select and Start together: the menu
+    and #PADF_SELECT | PADF_START
+    cmp #PADF_SELECT | PADF_START
+    bne :+
+    jmp Menu
+:   jsr GameSteps
 @draw:
     lda idle
     sta tIdle
@@ -577,6 +610,119 @@ OamPages: .byte >oamA, >oamB
     rts
 .endproc
 
+; A = a tile for the cell of the third nametable at (dst): the next vertical blank writes it
+.proc XPut
+    pha
+    lda #1
+    sta xqBusy
+    ldx xqN
+    cpx #48
+    bcs @full                               ; (more than a blank can take: wait for it)
+    pla
+    sta xqVal, x
+    lda dst
+    sta xqLo, x
+    lda dst + 1
+    sta xqHi, x
+    inc xqN
+    lda #0
+    sta xqBusy
+    rts
+@full:
+    lda #0
+    sta xqBusy
+    jsr WaitFrame
+    pla
+    jmp XPut
+.endproc
+
+; wait for the next vertical blank to have been
+.proc WaitFrame
+    lda frames
+:   cmp frames
+    beq :-
+    rts
+.endproc
+
+; the screen off (from the next vertical blank), no interrupts from it
+.proc ScreenOff
+    lda nmiOn
+    beq :+
+    jsr WaitFrame
+:   lda #0
+    sta nmiOn
+    sta PPUCTRL
+    sta PPUMASK
+    sta MMC5_IRQSTAT
+    sta ready
+    sta xqN
+    rts
+.endproc
+
+.proc ScreenOn
+    lda #1
+    sta nmiOn
+    lda #%10100010
+    sta PPUCTRL
+    rts
+.endproc
+
+; A race from its start: the track, the car, the field (the menu's lines say which).
+.proc StartRace
+    ldx #$FF
+    txs
+    jsr ScreenOff
+    lda #0                                  ; the game's RAM, but for the menu's lines
+    ldx #<zpGame
+:   sta $00, x
+    inx
+    bne :-
+    ldx #$9F
+:   sta $0100, x
+    dex
+    cpx #$FF
+    bne :-
+    lda #<wKeptEnd
+    sta dst
+    lda #>wKeptEnd
+    sta dst + 1
+    ldy #0
+    lda #0
+:   sta (dst), y
+    iny
+    bne :-
+    inc dst + 1
+    ldx dst + 1
+    cpx #$80
+    bne :-
+    lda #$FF
+    sta hKeys
+    lda wTrack
+    jsr LoadTrack
+    jsr MapGame
+    lda wCar                                ; the player's car: its page of the sprites' tiles
+    and #3
+    clc
+    adc #CHR_SPRITES
+    sta MMC5_SPR0
+    sta MMC5_SPR1
+    jsr RaceInit
+    lda #0
+    sta back
+    jsr DrawPicture
+    lda #1
+    sta back
+    jsr DrawPicture
+    lda #0
+    jsr SetFront
+    lda #1
+    sta back
+    lda #0
+    sta inMenu
+    jsr ScreenOn
+    jmp Main
+.endproc
+
 ; the game's three banks at $8000-$DFFF
 .proc MapGame
     BANK8 BANK_GAME
@@ -587,18 +733,10 @@ OamPages: .byte >oamA, >oamB
 
 ; another track: the screen off while its ground is loaded
 .proc NewTrack
-    lda frames                              ; from the next vertical blank
-:   cmp frames
-    beq :-
-    lda #0
-    sta PPUCTRL
-    sta PPUMASK
-    sta MMC5_IRQSTAT
+    jsr ScreenOff
     lda wTrack
     jsr LoadTrack
-    lda #%10100010
-    sta PPUCTRL
-    rts
+    jmp ScreenOn
 .endproc
 
 ; The controller -> hKeys, hNewKeys (the Game Boy's bits: PADF_*)

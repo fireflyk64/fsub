@@ -114,6 +114,16 @@ class Nes:
         for i, v in enumerate(values):
             mem[a + i] = v & 255
 
+    def start(self, **menu):
+        """From power-on: through the menu into a race (wTrack=..., wCar=..., wLevel=... first)."""
+        self.run(20)
+        for name, v in menu.items():
+            self.poke(name, v)
+        self.pad = 1 << 3
+        self.run(3)
+        self.pad = 0
+        self.run(30)
+
     def run(self, frames=1):
         for _ in range(frames):
             self.lib.retro_run()
