@@ -135,7 +135,7 @@ summary{font-weight:bold;padding:8px 0} p{margin:.5em 0} a{color:#8af}
 <details id="help"><summary>How to play</summary>
 <p><b>Touch:</b> drag left or right on the picture or the steering pad to steer (drag up or down to move in the menu); GAS, BRAKE and BOOST are under the other thumb. GAS also starts from the menu.</p>
 <p><b>Menu:</b> ↑↓ pick a line, ←→ change it, Enter (or X / Z) starts. Four tracks: Neo City, Blue Deep (the ocean), Gold Wind (a crosswind over the wheat) and Old Port (corners close together, and two hairpins); five strengths of rival, or none (a time trial); race, practice (no laps, no damage), two-player link, or <b>learn</b> (a race against the rivals in which you are never ranked out: for learning a track). Four cars: <b>ARROW</b> the all-rounder; <b>HORNET</b> quick off the mark, grippy and nimble, but hits hurt it more; <b>BISON</b> tough (hits hurt it half as much) but heavier to steer; <b>COMET</b> the fastest, slow to get there, and it slides.</p>
-<p><b>Keys:</b> ←→ steer · X / Space = accelerate · Z or ↓ = brake (with ←→ and the gas, a lean: it turns quicker, without braking) · ↑ = boost (one per lap); in the air ↑ noses down and ↓ noses up · Shift = engine sound on/off · after a race, Enter = go again and Shift = menu · Enter + Shift together = menu · F = fullscreen · L = the screen's skin · G = the guide · gamepads supported (bottom/left face button or right shoulder = accelerate, right/top face button or left shoulder = brake)</p>
+<p><b>Keys:</b> ←→ steer · ↑ (or X / Space) = accelerate · ↓ or Z = brake (with ←→ and the gas, a lean: it turns quicker, without braking) · Enter = boost (one per lap); in the air Enter noses down and ↓ noses up · Shift = engine sound on/off · after a race, Enter = go again and Shift = menu · Enter + Shift together = menu · F = fullscreen · L = the screen's skin · G = the guide · gamepads supported (bottom/left face button or right shoulder = accelerate, right/top face button or left shoulder = brake)</p>
 <p>Each track is a fixed lap of straights and corners, the same every time, so you can learn it: a corner shows as a bend on the horizon a couple of seconds before you reach it. The car is yours to steer: the d-pad turns it (and the view swings with it), it straightens up when you let go, and a bend never throws you about. Instead a bend is a choice of line, and your speed makes it: the faster you are, the further from its inside the first half of a bend lets you go (flat out, only its outer third; on a boost, only the strip by the outer rail; slow, the whole road), and past that line you are only eased back out to it, never thrown. The inside is the short way round, by a lot; the outside is the long way (banked: it gives some speed back). From half way round, any speed may take the inside. And braking before a bend (the last chunk and a half before it: you see it coming on the horizon) charges a boost, a hairpin twice as fast, that goes off when you are back on the gas; coasting keeps it. So: brake before the bend, just in time to get down to its speed (6 for a hairpin, 6.5 for a gentle one), coast round the inside, and back on the gas from half way: slow in, fast out. Brake too early and you only lose time. Off the gas the car barely slows, and the brakes take the edge off but never stop you (and they cut a boost short). What is on the road shows up a good second before you reach it. Hit the rail and you glance off it, turned back along the road with the wheel straight, in your hands again (a hard hit takes them for a moment): it slows you and costs health, and at zero the car is gone. Mind the rail, and the two pulsing patches on the left after the start line are the pit: brake down to a crawl over them and they give back about 60% of what you have lost, a little under top speed about half, flat out a third, boosting a sixth (slow down to come out healthier, or blast through to win). Dirt (rough dark patches) slows you to a crawl, and halves your steering. Striped roadblocks are barriers (a hit costs health and knocks you aside); grey patches with flickering arrows are boost pads (cross the middle for the full boost); grey ramps with a dark rim (the tunnel mouth's shape, no arrows) are jumps: drive straight onto one and you fly, with a full boost forward; miss it and nothing happens. There is no steering in the air, so an angle carries you across the road, and the road can turn under you while you fly: nose down (↑) to come down sooner before a bend, nose up (↓) to land gently. Every patch acts just where it is drawn. A mistake lets a rival pounce.</p>
 <p><b>The finish:</b> past the line your car speeds off up the road while the rivals cruise by, and your place (or OUT) is painted onto the road ahead for them to drive through. Your time, best lap and any record are in the line above the picture.</p>
 <p><b>Records and your ghost:</b> each track keeps your best lap and best race in this browser, for each car (the menu shows them). Press <b>GHOST</b> and your best race on the track in that car comes back as the other car, frame for frame: the page sets MODE to LINK for it, so press GAS and race yourself (RIVALS NONE for just the two of you). Against the rivals you must also be in a place by the end of each lap (7th, then 5th; over five laps 7th, 6th, 5th, 4th), or you are OUT: your place blinks while you are behind it (not in MODE LEARN, where you race them and are never put out).</p>
@@ -203,6 +203,29 @@ const keyMap={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',
     const KEYS=['up','down','left','right','A','B','select','start'];
     const src={kb:{},touch:{},pad:{},auto:{}}, cur={};   // (auto: the page's own presses, link.js autoCall)
     const apply=()=>{for(const k of KEYS){const v=!!(src.kb[k]||src.touch[k]||src.pad[k]||src.auto[k]); if(cur[k]!==v){cur[k]=v;m['_set_joyp_'+k](e,v?1:0);}}};
+    // The keyboard.  In a race the up arrow is the gas and Enter the boost (the Game Boy's Up: in
+    // the air, the nose down), as on the split-screen page: players here press the up arrow to
+    // go.  The cartridge is as it was; only what the page presses changes, by where the game is
+    // (wInMenu, wState).  Start does nothing while racing but with Select (the menu), so Enter
+    // is free then; in the menu and once a race is over it is Start, though not for a second
+    // after the end (a boost pressed at the flag would start the race again).  The other keys
+    // are as ever.  (A build that does not say where it is has the Game Boy's keys: keyMap.)
+    const held={}, SHIFTS=['ShiftLeft','ShiftRight'], raceKeys=sym.wInMenu!==undefined&&sym.wState!==undefined;
+    const phase=()=>!raceKeys?'':m._emulator_read_mem(e,sym.wInMenu)===1?'menu':m._emulator_read_mem(e,sym.wState)<2?'race':'over';   // (wState: 0 racing, 1 the grid, 2 past the flag, 3 out)
+    let phaseWas='', overAt=0;
+    const roleOf=c=>{const p=phase(), shift=SHIFTS.some(k=>k in held);
+      if(c==='ArrowUp'&&(p==='race'||p==='over')) return 'B';
+      if(c==='Enter'&&!shift&&p==='race') return 'up';
+      if(c==='Enter'&&!shift&&p==='over'&&(phaseWas!=='over'||performance.now()-overAt<1000)) return null;
+      return keyMap[c];};
+    const keysSet=()=>{src.kb={}; for(const c in held) if(held[c]) src.kb[held[c]]=1; apply();};
+    // From the menu to a race an up arrow already down becomes the gas.  Coming back, whatever is
+    // down does nothing until it is pressed again: no line moves, and no race starts.
+    const phaseStep=()=>{const p=phase(); if(p===phaseWas) return;
+      if(p==='menu') for(const c in held) held[c]=null;
+      else if(phaseWas==='menu'&&held.ArrowUp) held.ArrowUp='B';
+      if(p==='over') overAt=performance.now();
+      phaseWas=p; keysSet();};
     const wrap=document.getElementById('wrap');
     const toggleFS=()=>{ try{ if(document.fullscreenElement||document.webkitFullscreenElement){(document.exitFullscreen||document.webkitExitFullscreen).call(document);}
       else{const f=wrap.requestFullscreen||wrap.webkitRequestFullscreen; if(f) f.call(wrap); else say('No fullscreen here: add the page to your home screen instead',4000);} }catch(err){} };
@@ -215,8 +238,12 @@ const keyMap={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',
     addEventListener('keydown',ev=>{ac.resume(); if(typing(ev)) return; if(ev.code==='KeyF'&&!ev.repeat){toggleFS();ev.preventDefault();return;}
       if(ev.code==='KeyL'&&!ev.repeat){nextLook(); ev.preventDefault(); return;}
       if(ev.code==='KeyG'&&!ev.repeat){toggleGuide(); ev.preventDefault(); return;}
-      const k=keyMap[ev.code];if(k){src.kb[k]=1;apply();ev.preventDefault();}});
-    addEventListener('keyup',ev=>{const k=keyMap[ev.code];if(k&&src.kb[k]){src.kb[k]=0;apply();ev.preventDefault();}});
+      if(!(ev.code in keyMap)) return; ev.preventDefault();
+      if(ev.repeat&&ev.code in held) return;          // (a key keeps what it was pressed as)
+      held[ev.code]=roleOf(ev.code);
+      if(SHIFTS.includes(ev.code)&&held.Enter) held.Enter='start';   // (Enter and Shift, in either order: the menu)
+      keysSet();});
+    addEventListener('keyup',ev=>{if(!(ev.code in held)) return; delete held[ev.code]; keysSet(); ev.preventDefault();});
     // Touch.  Nothing here may select text, open a menu, scroll or zoom.
     for(const t of ['contextmenu','selectstart','dragstart','gesturestart']) wrap.addEventListener(t,ev=>ev.preventDefault());
     // (Links and the buttons that act on a click, LOBBY, SKIN, FULL, still take a tap: cancelling
@@ -280,7 +307,7 @@ const keyMap={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',
     const NOSOUND='Sound is off: tap or press a key';
     const HINTS=matchMedia('(pointer: coarse)').matches
       ? {menu:'Menu: drag up or down to pick a line, left or right to change it; GAS starts', race:'Drag left or right to steer; hold GAS; BRAKE slows you; BOOST once a lap'}
-      : {menu:'X or Enter starts', race:'←→ steer · X or Space: gas · Z or ↓: brake · ↑ boost · Enter+Shift: menu'};
+      : {menu:'X or Enter starts', race:raceKeys?'←→ steer · ↑ gas · ↓ brake · Enter: boost · Enter+Shift: menu':'←→ steer · X or Space: gas · Z or ↓: brake · ↑ boost · Enter+Shift: menu'};
     const showMsg=()=>{const now=performance.now(); let t, act=false;
       if(now<noteUntil) t=note; else if(raceLine){t=raceLine; act=true;} else if(endLine){t=endLine; act=true;} else if(played&&ac.state!=='running') t=NOSOUND;
       else if(ghostLine) t=ghostLine;
@@ -305,7 +332,7 @@ const keyMap={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',
     const linkStep=f=>{try{f();}catch(err){if(linkErrors++<5) console.error('link:',err);}};
     const runUntil=t=>{for(;;){const until=cable.plugged?Math.min(t,ticks()+SLICE):t, ev=m._emulator_run_until_f64(e,until);
       if(ev&EV_SERIAL) linkStep(()=>cable.serial());
-      if(ev&EV_FRAME){screen.frame(fb); steerPulse(); onGameFrame();}
+      if(ev&EV_FRAME){screen.frame(fb); phaseStep(); steerPulse(); onGameFrame();}
       if(ev&EV_AUDIO) pushAudio();
       if(ev&EV_TICKS){linkStep(()=>cable.tick()); if(until>=t) break;}}};
     // Where our Game Boy is: in the menu (and whether MODE is LINK), or racing alone.  The first
