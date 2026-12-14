@@ -27,10 +27,12 @@
 ; Effects: of hUGEDriver's sixteen the five songs use two, Bxx (position jump) and Fxx (set
 ; speed), and those are here; gen_music.py stops at any other.
 ;
-; Time: MusFrame runs inside the vertical blank's interrupt, interrupts held off: at most
-; about 1,100 cycles (a new pattern and a note on all four channels), 420 on average, long
-; before the first line interrupt (6,800 cycles after the blank starts).  It never uses the
-; MMC5's multiplier.
+; Time: MusFrame runs inside the vertical blank's interrupt, after its screen work, with
+; interrupts held off (as the 6502 leaves them in a handler).  Measured (tools/check_music.py
+; cost, all five songs whole): 600 to 780 cycles a frame on average, 1,660 at most with a
+; song, the engine's note and an effect starting; 2,830 in the one frame a song starts.  With
+; the Nmi's own 700 that is done long before the first line interrupt (scanline 39, 6,800
+; cycles after the blank starts).  It never uses the MMC5's multiplier.
 
 .include "music.inc"
 

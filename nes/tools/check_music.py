@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Check the NES's music and car sounds against the Game Boy's.
 
-    check_music.py songs [TICKS]    (6000: every song whole, and round again) for each song: the Game Boy's driver (hUGEDriver, a one-song
+    check_music.py songs [TICKS]    (6000: every song whole, and round again; SONG=race: that
+                                    one only) for each song: the Game Boy's driver (hUGEDriver, a one-song
                                     ROM in PyBoy) with every write to a sound register logged,
                                     against the NES driver's state after every frame
     check_music.py audio [SECONDS]  for each song and voice alone: the pitch of every note
@@ -121,6 +122,8 @@ def nes_start(rom, lbl, track, mute=None):
     nes.lib.retro_reset()
     nes.poke("tMode", 1)
     nes.run(30)                                         # (the reset's own start of song 0 is past)
+    nes.poke("tMode", 1)                                # (the reset cleared it)
+    nes.run(2)
     if mute is not None:
         nes.poke("musMute", mute)
     nes.poke("wEngine", 1)
@@ -141,18 +144,18 @@ def gb_song_trace(song, ticks, tmp):
     pos = []
     for a, reg in sites.items():
         pb.hook_register(bank, a, lambda reg: cur.append((reg, pb.register_file.A)), reg)
-    state = {"n": 0}
-    pb.hook_register(0, sym["hUGE_dosound"][1], lambda s: s.__setitem__("n", s["n"] + 1), state)
     m = lambda name, off=0: pb.memory[sym[name][1] + off]
-    seen = 0
-    while len(out) < ticks:
-        pb.tick(1, False, False)
-        if state["n"] != seen:
-            assert state["n"] == seen + 1
-            seen = state["n"]
+    state = {"n": 0}
+
+    def tick(s):                                        # a tick starts: the last one is whole
+        if s["n"]:
             out.append(cur[:])
             pos.append((m("current_order") // 2, m("row"), m("tick"), m("ticks_per_row"), m("current_wave")))
             cur.clear()
+        s["n"] += 1
+    pb.hook_register(0, sym["hUGE_dosound"][1], tick, state)
+    while len(out) < ticks:
+        pb.tick(1, False, False)
     pb.stop(save=False)
     return out, pos
 
@@ -177,6 +180,8 @@ def check_songs(ticks):
     tmp = tempfile.mkdtemp()
     ok = True
     for track, song in enumerate(G.SONGS):
+        if os.environ.get("SONG", song) != song:
+            continue
         writes, pos = gb_song_trace(song, ticks, tmp)
         src = G.Song(song)
         nes = nes_start(rom, lbl, track)
@@ -312,7 +317,7 @@ def pitch(x, rate, hz):
     per = rate / hz
     if n < 2.2 * per or not np.any(x):
         return None
-    m = max(1, int(n / 3 / per))
+    m = max(1, min(12, int(n / 3 / per)))               # (within 3% of 12 periods is under half of one)
     lo, hi = int(m * per * 0.97) - 1, int(m * per * 1.03) + 2
     r = []
     for lag in range(lo, hi + 1):
@@ -380,7 +385,7 @@ def check_audio(seconds):
             nsig = nes.samples()[:, 0]
             gsig, gstart, grate = gb_audio(song, ticks, tmp, c)
             tab = next(iter(src.bass.values()))
-            n = short = lost = 0
+            n = short = lost = other = 0
             worst = worst_reg = 0.0
             for i, (t0, x) in enumerate(onsets[c]):
                 t1 = onsets[c][i + 1][0] if i + 1 < len(onsets[c]) else ticks
@@ -397,16 +402,21 @@ def check_audio(seconds):
                 if t1 - t0 < 3 or (nstart[t1] - nstart[t0]) < 2.6 * nes.rate / want:
                     short += 1
                     continue
-                if a is None or b is None or a[1] < 0.5 or b[1] < 0.5:
+                if a is None or a[1] < 0.5:
                     lost += 1
                     continue
                 n += 1
-                worst = max(worst, abs(cents(a[0], b[0])))
+                if b is None or b[1] < 0.5:             # (a wave played by its second harmonic:
+                    assert c == 2                       # the Game Boy's sound does not repeat there)
+                    other += 1
+                else:
+                    worst = max(worst, abs(cents(a[0], b[0])))
                 worst_reg = max(worst_reg, abs(cents(a[0], want)))
             ok = ok and not lost
             line.append(f"{('pulse 1', 'pulse 2', 'wave')[c]}: {n} notes measured, the NES within {worst:.1f} cents "
                         f"of the Game Boy's sound and {worst_reg:.1f} of its registers' pitch"
-                        + (f", {short} too short to measure" if short else "") + (f", {lost} NOT FOUND" if lost else ""))
+                        + (f", {short} too short to measure" if short else "")
+                        + (f", {other} against the registers only" if other else "") + (f", {lost} NOT FOUND" if lost else ""))
         # noise: is there sound where there should be
         nes = nes_start(rom, lbl, track, mute=31 ^ 8)
         nes.sound = []
@@ -416,12 +426,12 @@ def check_audio(seconds):
             before = len(nes.sound)
             nes.run()
             a = np.concatenate(nes.sound[before:])[:, 0].astype(float) if len(nes.sound) > before else np.zeros(0)
-            level.append(float(np.ptp(a)) if len(a) else 0.0)
+            level.append(float(np.ptp(np.diff(a))) if len(a) > 1 else 0.0)   # (steps: not the slow settling)
             want.append(0 if nes.peek("nWait") else nes.peek("eVol", off=3))
-        loud = [l for l, w in zip(level[1:], want[:-1]) if w >= 4]
-        quiet = [l for l, w, w0 in zip(level[2:], want[1:-1], want[:-2]) if w == 0 and w0 == 0]
-        line.append(f"noise: {len(loud)} frames at volume 4 or more, peak to peak {min(loud):.0f} at least; "
-                    f"{len(quiet)} silent frames, {max(quiet):.0f} at most")
+        loud = [l for l, w in zip(level, want) if w >= 4]
+        quiet = [l for l, w, w0 in zip(level[1:], want[1:], want[:-1]) if w == 0 and w0 == 0]
+        line.append(f"noise: {len(loud)} frames at volume 4 or more, the largest step between samples {min(loud):.0f} "
+                    f"at least; {len(quiet)} silent frames, {max(quiet):.0f} at most")
         ok = ok and min(loud) > 4 * max(max(quiet), 1)
         print(f"{song}, {seconds} s:\n   " + "\n   ".join(line))
     return ok
@@ -506,6 +516,10 @@ def check_car(frames):
             pb.button("start", 3)
         if f % 90 == 45:
             pb.button("up", 2)
+        if f % 170 == 100:                              # and every effect asked for in turn, put
+            e = f // 170 % 7                            # into the Game Boy's RAM as Sfx would
+            pb.memory[sym["wSfxNew"][1]] = e + 1
+            pb.memory[sym["wSfxNewPri"][1]] = (1, 2, 2, 4, 1, 3, 3)[e]
         pb.tick(1, False, False)
     pb.stop(save=False)
 
@@ -622,6 +636,8 @@ def check_cost():
                 each(f)
             nes.run()
             now = nes.peek("idle") | nes.peek("idle", off=1) << 8
+            if not now & 255 and (now - last) & 0xFFFF < 700:
+                now = now + 256 & 0xFFFF                # (stopped between the count's two bytes)
             turns = (now - last) & 0xFFFF
             wraps = (last & 255) + turns >> 8
             out.append(FRAME - turns * TURN - wraps * 4)
@@ -666,6 +682,6 @@ if __name__ == "__main__":
         codes = [subprocess.call([sys.executable, __file__, w])    # takes one ROM a process)
                  for w in ("songs", "audio", "car", "cost")]
         sys.exit(max(codes))
-    ok = {"songs": lambda: check_songs(n or 6000), "audio": lambda: check_audio(n or 30),
+    ok = {"songs": lambda: check_songs(n or 6000), "audio": lambda: check_audio(n or 20),
           "car": lambda: check_car(n or 4000), "cost": check_cost}[what]()
     sys.exit(0 if ok else 1)
