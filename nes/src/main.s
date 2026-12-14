@@ -618,11 +618,11 @@ OamPages: .byte >oamA, >oamB
     sta tIdle + 1
     jsr DrawPicture
     jsr MapGame
+    jsr OamBegin
+    lda tMode                               ; (the road's check wants the ground alone, in
+    bne :+                                  ; the palette it began with)
     jsr SceneStep
     jsr IceStep
-    jsr OamBegin
-    lda tMode                               ; (the road's check wants the ground alone)
-    bne :+
     lda #128
     sta shX
     lda #0
