@@ -666,35 +666,21 @@ spanRH:  .res LINES
     adc #BANK_FWD | $80
     pha
 
-    ; the turn's tables: 8 pairs of sub-steps a bank, 768 bytes a pair
-    lda rSub
-    lsr a
-    lsr a
-    lsr a
-    lsr a
-    clc
-    adc #BANK_ROT | $80
-    sta MMC5_PRGC                           ; (the tables at $C000 are done with)
-    pla
-    sta MMC5_PRGA
-    lda rSub
-    lsr a
-    and #7
-    sta rT0
-    asl a
-    adc rT0                                 ; x 3 (carry clear)
-    adc #$C0
+    ; the turn's tables (and ADJM with them), at $C000 once the tables there are done with
+    ldx rSub
+    lda RotDHi, x
     sta rotD + 1
-    adc #2
+    lda RotCHi, x
     sta rotC + 1
-    lda rSub
-    and #1
-    clc
-    adc rotD + 1
-    sta rotD + 1
     lda #0
     sta rotD
     sta rotC
+    lda RotBank, x
+    clc
+    adc #BANK_ROT | $80
+    sta MMC5_PRGC
+    pla
+    sta MMC5_PRGA
 
 .ifdef NOCHAIN
     rts

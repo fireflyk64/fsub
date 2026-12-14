@@ -96,7 +96,7 @@ def sub_delta(j):
     return ((j + 0.5) / SUBS * 2 - 1) * (CELL_STEPS / 2) * STEP_RAD
 
 
-C_RANGE = 40
+C_RANGE = 31            # (more only far off the screen: 32 rows of ADJM are half a bank)
 # A vertex's x in half pixels, xh = 2 xo = 4 xs + XH_BASE.  Until the turn's move is added it
 # is kept 128 less (the turn's table is stored + 128), and the tables go by
 # idx = (xh - 128 - 512) >> 3, 0..255: x = -446 .. 574

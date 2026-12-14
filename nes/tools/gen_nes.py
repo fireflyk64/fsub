@@ -22,7 +22,8 @@ TRACKS = R.gb.load_tracks()
 
 FWD_ROW = 4 * R.FWD_N               # a row: YL, YH, LINE, G
 FWD_PER_BANK = BANK // FWD_ROW
-ROT_PER_BANK = 8                    # pairs of sub-steps a bank: two ROTD and a ROTC each
+ROT_PER_BANK = 5                    # pairs of sub-steps a bank: two ROTD and a ROTC each; then ADJM
+ADJM_AT = 0xC000 + ROT_PER_BANK * 768
 
 
 class Rom:
@@ -100,14 +101,24 @@ def fwd_banks(rom):
 
 
 def rot_banks(rom):
+    """The turn's tables (at $C000): 5 pairs of sub-steps a bank, and ADJM in every one."""
+    adjm = b"".join(bytes(r) for r in R.ADJM)
+    assert len(adjm) == 4096
     data = bytearray()
-    for pi in range(R.SUBS // 2):
-        data += bytes(R.ROTD[2 * pi]) + bytes(R.ROTD[2 * pi + 1]) + bytes(R.ROTC[pi])
-        if pi % ROT_PER_BANK == ROT_PER_BANK - 1:
-            data = bytearray(bytes(data).ljust(-(-len(data) // BANK) * BANK, b"\xff"))
-    data = bytes(data).ljust(-(-len(data) // BANK) * BANK, b"\xff")
-    rom.add("ROT", data)
+    for first in range(0, R.SUBS // 2, ROT_PER_BANK):
+        bank = bytearray()
+        for pi in range(first, min(first + ROT_PER_BANK, R.SUBS // 2)):
+            bank += bytes(R.ROTD[2 * pi]) + bytes(R.ROTD[2 * pi + 1]) + bytes(R.ROTC[pi])
+        data += bytes(bank).ljust(ROT_PER_BANK * 768, b"\xff") + adjm
+        data = bytearray(bytes(data).ljust(-(-len(data) // BANK) * BANK, b"\xff"))
+    rom.add("ROT", bytes(data))
     rom.const("SUBS", R.SUBS)
+    rom.const("Adjm", f"${ADJM_AT:04X}")
+    # by sub-step: its bank (from BANK_ROT), the high byte of its ROTD and of its ROTC
+    pair = lambda j: (j >> 1) % ROT_PER_BANK
+    return (bytes((j >> 1) // ROT_PER_BANK for j in range(R.SUBS)),
+            bytes(0xC0 + 3 * pair(j) + (j & 1) for j in range(R.SUBS)),
+            bytes(0xC0 + 3 * pair(j) + 2 for j in range(R.SUBS)))
 
 
 def style_banks(rom):
@@ -143,11 +154,13 @@ def style_banks(rom):
     rom.const("NEAR_N", F.NEAR_N)
 
 
-def rtab_bank(rom, fwd_bank, fwd_addr):
+def rtab_bank(rom, fwd_bank, fwd_addr, rot):
     b = Bank(rom, 0xC000)
     b.put("CosTab", bytes(R.COS), 256)
     b.put("SinATab", bytes(R.SINA), 256)
-    b.put("AdjmRom", b"".join(bytes(r) for r in R.ADJM), 256)
+    b.put("RotBank", rot[0])
+    b.put("RotDHi", rot[1])
+    b.put("RotCHi", rot[2])
     b.put("RecipLoRom", lo(R.RECIP), 256)
     b.put("RecipHiRom", hi(R.RECIP), 256)
     n = R.CELLS * R.CELL_STEPS
@@ -157,7 +170,6 @@ def rtab_bank(rom, fwd_bank, fwd_addr):
     b.put("FwdLo", lo(fwd_addr))
     b.put("FwdHi", hi(fwd_addr))
     rom.add("RTAB", b.done())
-    rom.const("ADJM_SIZE", (R.C_RANGE + 1) * 128)
     rom.const("CELLS", R.CELLS)
     rom.const("CELL_STEPS", R.CELL_STEPS)
     rom.const("CELL_BIAS", R.CELL_BIAS)
@@ -207,9 +219,9 @@ def main():
     rom = Rom()
     road_first, dirs = roads(rom)
     fwd_bank, fwd_addr = fwd_banks(rom)
-    rot_banks(rom)
+    rot = rot_banks(rom)
     style_banks(rom)
-    rtab_bank(rom, fwd_bank, fwd_addr)
+    rtab_bank(rom, fwd_bank, fwd_addr, rot)
     track_banks(rom, road_first, dirs)
     ground_maps(rom)
     pages = chr_pages(rom)

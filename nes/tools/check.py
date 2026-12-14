@@ -52,6 +52,7 @@ def main():
                    rnd.randrange(-R.THETA_MAX * 256, R.THETA_MAX * 256)) for _ in range(n)]
     nes.poke("tMode", 1)
     nes.poke("wTrack", t)
+    nes.run(6)                                      # (a picture begun before that is done with)
     bad = badpix = 0
     idle = []
     px = g.px

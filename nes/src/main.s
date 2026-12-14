@@ -4,11 +4,10 @@
 .include "gen.inc"
 .include "defs.inc"
 
-; work RAM at $6000: tables copied out of the ROM at the start (they are wanted while the
-; banks they came in are switched away), then variables
-Adjm     = $6000            ; ADJM[|c|][line], 128 bytes a row
-RecipLo  = $7500
-RecipHi  = $7600
+; work RAM at $6000: a table copied out of the ROM at the start (it is wanted while the
+; bank it came in is switched away), then variables
+RecipLo  = $6000            ; 2^18 / n
+RecipHi  = $6100
 
 .segment "ZEROPAGE"
 dummy:   .res 1
@@ -273,18 +272,8 @@ OamPages: .byte >oamA, >oamB
     inx
     bne :-
 
-    ; the tables kept in work RAM
+    ; the table kept in work RAM
     BANKC BANK_RTAB
-    lda #<AdjmRom
-    sta src
-    lda #>AdjmRom
-    sta src + 1
-    lda #<Adjm
-    sta dst
-    lda #>Adjm
-    sta dst + 1
-    ldx #>(ADJM_SIZE + 255)
-    jsr CopyPages
     ldx #0
 :   lda RecipLoRom, x
     sta RecipLo, x
