@@ -207,7 +207,11 @@ def build():
     for y, xs in enumerate(((1,), (0, 1, 2), (0, 2))):
         for x in xs:
             mk[y, x] = 1
-    sh.shape("SH_MARK", [(-1, 2, sh.cell(mk), 0, 0)])
+    mark_cell = sh.cell(mk)
+    sh.shape("SH_MARK", [(-1, 2, mark_cell, 0, 0)])
+    dot = np.zeros((16, 8), dtype=int)                # a rival on the course map: a pixel (two wide)
+    dot[0, 0:2] = 1
+    sh.consts = {"SPR_DOT": 2 * sh.cell(dot)}
     # the place past the flag: 1ST .. 8TH, three 16 x 16 glyphs each (fsub2's result_glyphs)
     res = GD.result_glyphs()
     for place in range(8):
@@ -248,6 +252,8 @@ def main():
     for i, (name, _p) in enumerate(sh.shapes):
         if name:
             lines.append(f"{name} = {i}")
+    for k, v in sh.consts.items():
+        lines.append(f"{k} = {v}")
     lines.append(f"SH_COUNT = {len(sh.shapes)}")
     lines.append("ShapeTab:")
     for i in range(len(sh.shapes)):

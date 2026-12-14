@@ -93,6 +93,7 @@ wScenery: .res 64
 .include "music.s"
 .include "menu.s"
 .include "scene.s"
+.include "bar.s"
 
 .segment "CODE"
 
@@ -490,6 +491,19 @@ OamPages: .byte >oamA, >oamB
     jsr CopyPages
     lda #0
     sta MMC5_EXMODE
+    lda wTrack                              ; the course map's places by step: 512 bytes
+    asl a                                   ; a track, x then y (the bank is still in)
+    clc
+    adc #>MapXY
+    sta src + 1
+    lda #<MapXY
+    sta src
+    lda #<wMapX
+    sta dst
+    lda #>wMapX
+    sta dst + 1
+    ldx #2
+    jsr CopyPages
     lda wTrack
     clc
     adc #CHR_TOP0
@@ -653,7 +667,9 @@ OamPages: .byte >oamA, >oamB
     cmp #PADF_SELECT | PADF_START
     bne :+
     jmp Menu
-:   jsr GameSteps
+:   jsr UpdateHud
+    jsr UpdateMap
+    jsr GameSteps
 @draw:
     lda idle
     sta tIdle

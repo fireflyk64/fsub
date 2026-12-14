@@ -900,7 +900,9 @@ TinHi: .byte >tRivIn, >(tRivIn + TIN_SIZE), >(tRivIn + 2 * TIN_SIZE), >(tRivIn +
     bne :+
     jsr Player
 :   jsr FinishCar
-    jsr Shadow
+    jsr PlaceObjects                        ; (objects.s: the shadow, what lies on the road, the map's mark)
+    jsr MapDots
+    jsr PlaceResult
     jmp OamEnd
 .endproc
 
