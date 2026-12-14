@@ -45,7 +45,8 @@ trkBank: .res 1
 trkStyle: .res 1
 tMode:   .res 1             ; test: 1 draw only what tReq asks for (tools/check.py);
 tReq:    .res 1             ;   2 make tSteps of the game's steps with tKeys held, tNew new
-tDone:   .res 1             ;   down, and draw nothing (the logic against the Game Boy's)
+tDone:   .res 1             ;   down, and draw nothing (the logic against the Game Boy's);
+                            ;   tSteps 0: InitCar, the car as a race starts
 tIdle:   .res 2
 tKeys:   .res 1
 tNew:    .res 1
@@ -594,8 +595,12 @@ OamPages: .byte >oamA, >oamB
     sta hSteps
     sta hStepsN
     jsr MapGame
-    jsr GameSteps
-    inc tDone
+    lda tSteps                              ; (no steps: the car as a race starts, for wCar)
+    bne :+
+    jsr InitCar
+    jmp :++
+:   jsr GameSteps
+:   inc tDone
     jmp Main
 @play:
     lda steps
@@ -621,6 +626,7 @@ OamPages: .byte >oamA, >oamB
     jsr OamBegin
     lda tMode                               ; (the road's check wants the ground alone, in
     bne :+                                  ; the palette it began with)
+    jsr SkyStep
     jsr SceneStep
     jsr IceStep
     lda #128

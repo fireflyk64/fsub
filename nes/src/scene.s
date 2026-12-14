@@ -117,3 +117,49 @@ ICE_PICTURES  = 8
 
 IceTab:                                     ; (tools/gen_screen.py ICE_STEPS)
     .byte $10, $3D, $30, $30, $10, $3D, $3C, $31
+
+; The sky's scroll.  The car keeps wSky in the Game Boy's pixels; this screen's are 1.6 to
+; one of those, so what wSky moved by since the last picture is added 1 5/8 times over
+; (no jump where wSky wraps round).
+.segment "WBSS"
+skyWas:  .res 2
+skyAcc:  .res 2
+
+.segment "GAME"
+.proc SkyStep
+    sec
+    lda wSky
+    sbc skyWas
+    sta src
+    lda wSky + 1
+    sbc skyWas + 1
+    sta src + 1
+    lda wSky
+    sta skyWas
+    lda wSky + 1
+    sta skyWas + 1
+    jsr @add                                ; x 1
+    jsr @half
+    jsr @add                                ; + 1/2
+    jsr @half
+    jsr @half
+    jsr @add                                ; + 1/8
+    lda skyAcc + 1
+    sta hSkyX
+    rts
+@half:
+    lda src + 1
+    cmp #$80
+    ror src + 1
+    ror src
+    rts
+@add:
+    clc
+    lda skyAcc
+    adc src
+    sta skyAcc
+    lda skyAcc + 1
+    adc src + 1
+    sta skyAcc + 1
+    rts
+.endproc
