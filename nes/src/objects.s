@@ -735,7 +735,8 @@ road:
 ; A race is set up: which chunks have a gap's pad (wGaps: two at most, $FF for none; eight
 ; chunks apart or more, tools/gen_data.py gap_chunks, so that one is in sight at a time).
 ; (The Game Boy clears all its RAM before a race; here each module clears its own: this one's
-; here.  The energy is set after it: Reset in main.s, as the Game Boy's Start.)
+; here.  The energy is set after it: Reset in main.s, as the Game Boy's Start.  It ends in
+; PickGap, which reads wS: the car's place is to be set before, as the Game Boy's is: 0.)
 .proc FindGap
     ldx #objVarsEnd - objVars - 1
     lda #0
