@@ -387,7 +387,7 @@ CarStats:
     cmp #THETA_MAX
     bcc @ok
     lda #THETA_MAX
-    bne @set
+    bne @set                                 ; (always)
 @neg:
     cmp #<-THETA_MAX
     bcs @ok
@@ -1013,7 +1013,7 @@ CarStats:
     beq @onGround                           ; left the ground: its path comes round to its nose
     lda #GRIP_AIR                           ; only slowly
     ldx #0
-    beq @grip
+    beq @grip                                 ; (always)
 @onGround:
     lda wIce
     beq @noIce
@@ -1025,7 +1025,7 @@ CarStats:
     lda #GRIP_ICE
     bcs @grip
     lda #GRIP_ICE_SLOW
-    bne @grip
+    bne @grip                                 ; (always)
 @noIce:
     sec
     lda dH
@@ -1044,7 +1044,7 @@ CarStats:
     lda wDirt
     beq :+
     lda #GRIP_DIRT
-    bne @grip
+    bne @grip                                 ; (always)
 :   lda wSpeed + 1
     cmp #>GRIP_SLOW_BELOW
     lda #GRIP_LOOSE
@@ -1172,7 +1172,7 @@ CarStats:
     cmp #16
     bcc :+                                  ; (going backwards a hair, at a standstill: none)
     lda #0
-    beq @u8
+    beq @u8                                 ; (always)
 :   NIBBLES wU + 1, wU
 @u8:
     sta hU8
@@ -1200,7 +1200,7 @@ CarStats:
     tya
     bmi :+
     lda #0
-    beq :++
+    beq :++                                 ; (always)
 :   lda #$FF
 :   adc wS + 2
     and #$3F
@@ -1257,7 +1257,7 @@ CarStats:
     cmp #16
     bcc :+
     lda #0
-    beq @ds8
+    beq @ds8                                 ; (always)
 :   NIBBLES wDs + 1, wDs
 @ds8:
     sta MMC5_MULA                           ; ds * 16 * |3 level|: times 16 is 8.16 steps
@@ -1447,7 +1447,7 @@ CarStats:
     bcc @inRange                            ; angle: and never let it near 128, where the
     lda #RAIL_AT + 16                       ; byte would wrap to the other side of the road)
     sta dL
-    bne @hit
+    bne @hit                                 ; (always)
 @inRange:
     sta MMC5_MULA
     lda DrvCos, x
@@ -1575,7 +1575,7 @@ CarStats:
     cmp #32
     bcc :+
     lda #255
-    bne @squared
+    bne @squared                                 ; (always)
 :   asl a
     asl a
     asl a

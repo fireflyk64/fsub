@@ -22,6 +22,9 @@ Drive, and the tables (build/drive_tabs.inc) and the track's bends and wind with
 
 usage: check_drive.py [--rom ROM] [--frames N] [--drivers auto,weave,wall,rand]
                       [--tracks 0,1,2,3,4] [--cars 0,1,2,3] [--script S] [-j JOBS] [-v]
+       check_drive.py --cover ...   the same with a copy of the ROM whose drive.s is marked at
+                      every label and after every conditional branch: which were never gone
+                      through by these races is listed (so a race can be made that does)
        check_drive.py --cost NODRIVE.nes ...   what a step of Drive costs: the main loop's idle
                       turns after each step, against a ROM built with Drive empty
                       (make OUT=dir AFLAGS=-DNODRIVE)
@@ -31,6 +34,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -110,7 +114,7 @@ def sfx_model(tr, i, asked):
     return new, newpri
 
 
-def one(rom, steps_path, verbose=False, cost=False):
+def one(rom, steps_path, verbose=False, cost=False, cover=0):
     from nesrun import Nes
     tr = Steps(steps_path)
     menu = tr.info["menu"]
@@ -118,7 +122,30 @@ def one(rom, steps_path, verbose=False, cost=False):
     sym = nes.labels(os.path.join(os.path.dirname(os.path.abspath(rom)), "fsub.lbl"))
     out = {"steps": tr.n, "diffs": 0, "by_name": {}, "between": {}, "first": [], "setup": [], "idle": []}
 
+    ncov = cover
+    hit = bytearray(ncov)
+    turn = [0]
+
     def request():
+        done = nes.peek("tDone")
+        if ncov:                                        # (a store of any value: two patterns in turn,
+            turn[0] ^= 1                                # so one that happens to store the pattern shows
+            pat = bytes([0xA5 if turn[0] else 0x5A]) * ncov     # the next time)
+            a = sym["cov"] - 0x6000
+            nes.wram[a:a + ncov] = list(pat)
+        nes.poke("tReq", 1)
+        for k in range(8):
+            nes.run()
+            if nes.peek("tDone") != done:
+                if ncov:
+                    got = bytes(nes.wram[a:a + ncov])
+                    for j in range(ncov):
+                        if got[j] != pat[j]:
+                            hit[j] = 1
+                return k
+        raise RuntimeError("the ROM did not answer")
+
+    def request_plain():
         done = nes.peek("tDone")
         nes.poke("tReq", 1)
         for k in range(8):
@@ -132,7 +159,7 @@ def one(rom, steps_path, verbose=False, cost=False):
     nes.poke("tMode", 1)
     nes.poke("wTrack", menu["TRACK"])
     nes.run(6)
-    request()
+    request_plain()
     nes.run(4)
     nes.poke("tMode", 2)
     nes.run(2)
@@ -210,6 +237,7 @@ def one(rom, steps_path, verbose=False, cost=False):
             out["by_name"][name] = out["by_name"].get(name, 0) + 1
             if len(out["first"]) < (40 if verbose else 6):
                 out["first"].append(f"step {i} (frame {tr.frame(i)}): {name} {got} want {want}")
+    out["hit"] = list(hit)
     out["end"] = (f"s={tr.get(tr.n - 1, 1, 'wS', 3) / 256:.0f} top speed "
                   f"{max(tr.get(k, 1, 'wSpeed', 2) for k in range(tr.n)) / 256:.2f}, "
                   f"{sum(1 for k in range(tr.n) if tr.get(k, 1, 'wWall'))} steps at the rail, "
@@ -220,6 +248,77 @@ def one(rom, steps_path, verbose=False, cost=False):
     return out
 
 
+BRANCHES = {"bcc": "jcc", "bcs": "jcs", "beq": "jeq", "bne": "jne", "bmi": "jmi", "bpl": "jpl",
+            "bvc": "jvc", "bvs": "jvs"}
+
+
+def cover_build(work):
+    """A copy of the ROM whose drive.s notes every way through it: a store (which changes
+    nothing: no flag, no register) into an array, at each label and after each conditional
+    branch, from InitCar on.  -> the ROM's path, [(line number, the line)] for each mark.
+    (A branch that always goes is marked "(always)" in the source: nothing after it.)"""
+    nes_dir = os.path.join(HERE, "..")
+    t = os.path.join(work, "cover")
+    os.makedirs(os.path.join(t, "nes", "src"), exist_ok=True)
+    os.makedirs(os.path.join(t, "nes", "build"), exist_ok=True)
+
+    def link(src, dst):
+        if not os.path.lexists(dst):
+            os.symlink(os.path.abspath(src), dst)
+    link(os.path.join(nes_dir, "..", "fsub2"), os.path.join(t, "fsub2"))
+    for f in ("Makefile", "nes.cfg", "tools"):
+        link(os.path.join(nes_dir, f), os.path.join(t, "nes", f))
+    for f in os.listdir(os.path.join(nes_dir, "build")):
+        if not re.match(r"main\.|fixed\.|fsub\.", f):
+            link(os.path.join(nes_dir, "build", f), os.path.join(t, "nes", "build", f))
+    for f in os.listdir(os.path.join(nes_dir, "src")):
+        if f != "drive.s":
+            link(os.path.join(nes_dir, "src", f), os.path.join(t, "nes", "src", f))
+    marks, outl, on = [], [".macpack longbranch"], False
+    for no, line in enumerate(open(os.path.join(nes_dir, "src", "drive.s")).read().split("\n"), 1):
+        code = line.split(";")[0].rstrip()
+        if code.startswith(".proc InitCar"):
+            on = True
+        if not on or not code.strip():
+            outl.append(line)
+            continue
+
+        def mark():
+            marks.append((no, line.strip()))
+            outl.append(f"    sta cov + {len(marks) - 1}")
+        m = re.match(r"^(@\w+:|:|\.proc \w+)\s*(.*)$", code)
+        if m and not m.group(1).startswith(".proc") and not m.group(2):
+            outl.append(line)                           # a label alone
+            mark()
+            continue
+        if m and m.group(1).startswith(".proc"):
+            outl.append(line)
+            mark()
+            continue
+        if m and m.group(2):                            # ":   lda x": the label, the mark, the rest
+            outl.append(m.group(1))
+            mark()
+            code = "    " + m.group(2)
+        b = re.match(r"^\s+(b\w\w)\s+(\S+)$", code)
+        if b and b.group(1) in BRANCHES:
+            if b.group(2).startswith(":"):
+                outl.append(code)
+            else:
+                outl.append(f"    {BRANCHES[b.group(1)]} {b.group(2)}")
+            if "(always)" not in line:
+                mark()
+        else:
+            outl.append(code)
+    outl += ['.segment "WBSS"', f"cov: .res {len(marks)}"]
+    with open(os.path.join(t, "nes", "src", "drive.s"), "w") as f:
+        f.write("\n".join(outl) + "\n")
+    r = subprocess.run(["make", "-C", os.path.join(t, "nes"), "OUT=out", "PY=" + sys.executable],
+                       capture_output=True, text=True)
+    if r.returncode:
+        raise SystemExit("the marked drive.s did not build:\n" + r.stdout[-800:] + r.stderr[-1500:])
+    return os.path.join(t, "nes", "out", "fsub.nes"), marks
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--rom", default=os.path.join(HERE, "..", "build", "fsub.nes"))
@@ -227,26 +326,34 @@ def main():
     ap.add_argument("--drivers", default="auto,weave,wall,rand")
     ap.add_argument("--tracks", default="0,1,2,3,4")
     ap.add_argument("--cars", default="0,1,2,3")
-    ap.add_argument("--script", help="a script of gbtrace.cjs's instead of the drivers (e.g. B:0-999,U:300-300)")
+    ap.add_argument("--script", action="append",
+                    help="a script of gbtrace.cjs's instead of the drivers (e.g. B:0-999,U:300-300); may be repeated")
     ap.add_argument("--cost", metavar="NODRIVE_ROM")
     ap.add_argument("-j", type=int, default=4)
     ap.add_argument("-v", action="store_true")
+    ap.add_argument("--cover", action="store_true")
+    ap.add_argument("--marks", type=int, default=0, help=argparse.SUPPRESS)
     ap.add_argument("--one", nargs=2, metavar=("STEPS", "OUT.json"), help=argparse.SUPPRESS)
     args = ap.parse_args()
     if args.one:
-        res = one(args.rom, args.one[0], args.v, cost=bool(args.cost))
+        res = one(args.rom, args.one[0], args.v, cost=bool(args.cost), cover=args.marks)
         json.dump(res, open(args.one[1], "w"))
         return 0
 
     keep = os.environ.get("KEEP")
     work = keep or tempfile.mkdtemp(prefix="check_drive.")
     os.makedirs(work, exist_ok=True)
-    scripts = [args.script] if args.script else [f"{d}:0-99999" for d in args.drivers.split(",")]
+    scripts = args.script if args.script else [f"{d}:0-99999" for d in args.drivers.split(",")]
     runs = [(t, c, s) for t in map(int, args.tracks.split(",")) for c in map(int, args.cars.split(",")) for s in scripts]
+
+    marks = []
+    if args.cover:
+        args.rom, marks = cover_build(work)
+    hits = [0] * len(marks)
 
     def run(job):
         t, c, s = job
-        tag = f"t{t}c{c}{re.sub(r'[^A-Za-z0-9]', '', s)[:24]}"
+        tag = f"t{t}c{c}n{scripts.index(s)}{re.sub(r'[^A-Za-z0-9]', '', s)[:16]}"
         steps = os.path.join(work, tag + ".steps")
         env = dict(os.environ, TRACK=str(t), CAR=str(c))
         r = subprocess.run(["node", os.path.join(HERE, "gbsteps.cjs"), str(args.frames), s, steps],
@@ -259,8 +366,10 @@ def main():
             cmd = [sys.executable, os.path.abspath(__file__), "--rom", rom, "--one", steps, outp]
             if args.v:
                 cmd.append("-v")
-            if rom == args.cost:
+            if args.cost:                               # (both: only the idle turns are read)
                 cmd += ["--cost", rom]
+            if marks:
+                cmd += ["--marks", str(len(marks))]
             r = subprocess.run(cmd, capture_output=True, text=True)
             if r.returncode:
                 return job, {"error": (r.stderr or r.stdout).strip()[-600:]}
@@ -290,6 +399,8 @@ def main():
                 print(f"{name}: {ok.sum()} steps; Drive costs {costs[-1].mean():.0f} cycles a step on average, "
                       f"{costs[-1].max()} at most, {costs[-1].min()} at least")
                 continue
+            for j, h in enumerate(res.get("hit", [])):
+                hits[j] += h
             total += res["diffs"]
             steps_n += res["steps"]
             bad += bool(res["diffs"] or [m for m in res["setup"] if not m.startswith("the trace")])
@@ -302,20 +413,25 @@ def main():
                 print("    " + m)
     if args.cost:
         import numpy as np
+        if not keep:
+            shutil.rmtree(work, ignore_errors=True)
         allc = np.concatenate(costs)
         print(f"check_drive: Drive costs {allc.mean():.0f} cycles a step on average, {allc.max()} at most "
               f"(the 99th percentile {np.percentile(allc, 99):.0f}), over {len(allc)} steps")
         return 0
     print(f"check_drive: {len(runs)} races, {steps_n} steps, {total} differences"
           + (f", {bad} races not clean" if bad else ""))
+    if marks:
+        missed = [marks[j] for j in range(len(marks)) if not hits[j]]
+        print(f"    of the {len(marks)} ways through drive.s (labels, and each side of each branch), "
+              f"{len(marks) - len(missed)} were gone" + (", not these:" if missed else ""))
+        for no, line in missed:
+            print(f"        drive.s:{no}: {line}")
     if between:
         print("    the car's variables the Game Boy's other modules changed between two Drives (put in from its "
               "trace): " + ", ".join(f"{k} {v}" for k, v in sorted(between.items())))
     if not keep:
-        try:
-            os.rmdir(work)
-        except OSError:
-            pass
+        shutil.rmtree(work, ignore_errors=True)
     return 1 if bad else 0
 
 
