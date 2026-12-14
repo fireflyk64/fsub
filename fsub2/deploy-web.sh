@@ -28,6 +28,9 @@ done
 # saves it as fsub.gb (the page offers the Color ROM, fsub.gbc, beside it)
 cp "$HERE/build/dmg/fsub2.gb" "$PAGES/fsub/fsub2-gb.gbc"
 grep -v '\.' "$HERE/build/dmg/fsub2.sym" > "$PAGES/fsub/fsub2-gb.sym"
+# The downloads, under the names of what they are (the link's address is what a player sees)
+cp "$HERE/build/fsub2.gb" "$PAGES/fsub/fsub.gbc"
+cp "$HERE/build/dmg/fsub2.gb" "$PAGES/fsub/fsub.gb"
 # ... and as a page of its own, https://<pages>/fsubgb/: the same player, that ROM its default
 mkdir -p "$PAGES/fsubgb"
 cp "$HERE"/web/* "$PAGES/fsubgb/"
@@ -36,7 +39,7 @@ grep -v '\.' "$HERE/build/dmg/fsub2.sym" > "$PAGES/fsubgb/fsub2.sym"
 cd "$PAGES"
 git add fsubgb
 git add fsub/fsub2.gbc fsub/fsub2.sym fsub/fsub2-fresh.gbc fsub/fsub2-fresh.sym
-git add fsub/fsub2-gb.gbc fsub/fsub2-gb.sym
+git add fsub/fsub2-gb.gbc fsub/fsub2-gb.sym fsub/fsub.gbc fsub/fsub.gb
 for f in "$HERE"/web/*; do git add "fsub/$(basename "$f")"; done
 if git diff --cached --quiet; then echo "nothing changed"; exit 0; fi
 git commit -q -m "Update fsub ($(git -C "$HERE" rev-parse --short HEAD))"

@@ -77,7 +77,10 @@ await press("Enter");
 check("Enter (player 1) takes both out of the menu", await until(async () => (await both("wInMenu")).join() === "0,0", 5), await both("wInMenu"));
 check("the Game Boys link by themselves: player 1's calls", await until(async () => (await both("wLinked")).join() === "1,2", 10), await both("wLinked"));
 check("the same track on both", (await both("wTrack")).join() === "2,2", await both("wTrack"));
-await until(async () => (await both("wState")).join() === "1,1", 3);   // (linked, both start again from the grid: the countdown)
+// (linked, both start again from the grid: the countdown.  For a fifth of a second before it the
+// states go 1, 0, 1 as each race is made over, so it is the countdown once it has lasted half of one)
+let grid = 0;
+check("both on the grid, the countdown running", await until(async () => { grid = (await both("wState")).join() === "1,1" ? grid + 1 : 0; return grid >= 5; }, 10));
 await until(async () => (await both("wState")).join() === "0,0", 12);
 check("the countdown over on both", (await both("wState")).join() === "0,0", await both("wState"));
 
