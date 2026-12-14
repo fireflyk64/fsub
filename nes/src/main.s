@@ -325,6 +325,11 @@ OamPages: .byte >oamA, >oamB
 
     lda wTrack
     jsr LoadTrack
+    jsr MapGame                             ; a race's start (the Game Boy's Start)
+    jsr InitRace
+    jsr FindGap
+    lda #HEALTH_MAX
+    sta wHealth
 
     lda #0
     sta MMC5_EXMODE                         ; the extra RAM is a nametable now
@@ -446,6 +451,10 @@ Greys:
 .ifndef NOROAD
     jsr RenderRoad
 .endif
+    jsr MapGame                             ; the picture's sprites
+    jsr OamBegin
+    jsr PlaceObjects
+    jsr OamEnd
 .ifndef NOFIN
     jsr Finalize
 .endif
