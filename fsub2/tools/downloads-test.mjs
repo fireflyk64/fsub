@@ -18,6 +18,11 @@ let failures = 0;
 const check = (what, ok, detail) => { if (!ok) failures++; console.log(`${ok ? "ok  " : "FAIL"} ${what}${detail === undefined ? "" : ": " + JSON.stringify(detail)}`); };
 for (const [where, plays] of [["fsub/", "fsub.gbc"], ["fsubgb/", "fsub.gb"], ["fsub/?build=gb", "fsub.gb"]]) {
   const page = await (await browser.newContext({ viewport: { width: 1400, height: 800 }, acceptDownloads: true })).newPage();
+  // (as written, before the page's script has run: somebody quick, or a crawler)
+  const html = await (await page.request.get(new URL(where, site).href)).text();
+  const written = [...new Set([...html.matchAll(/href="([^"]+\.gbc?)"/g)].map((m) => new URL(m[1], new URL(where, site)).href))];
+  const there = await Promise.all(written.map(async (u) => (await page.request.head(u)).status()));
+  check(`${where} the ROM links as written are there`, written.length === 2 && there.every((s) => s === 200), written.map((u) => new URL(u).pathname));
   const loaded = []; page.on("response", (r) => { if (/\.gbc?$/.test(new URL(r.url()).pathname)) loaded.push(r); });
   await page.goto(new URL(where, site).href);
   await page.waitForFunction(() => window.__gb, null, { timeout: 40000 });
