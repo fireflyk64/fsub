@@ -107,7 +107,7 @@ MenuBuild:
     jsr ScreenOff
     lda #1
     sta inMenu
-    jsr MusicOff
+    jsr MusicStop
     lda #2
     sta MMC5_EXMODE
     lda #FONT0                              ; blank, palette 0

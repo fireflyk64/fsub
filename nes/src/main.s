@@ -90,6 +90,7 @@ wScenery: .res 64
 .include "objects.s"
 .include "hud.s"
 .include "sound.s"
+.include "music.s"
 .include "menu.s"
 .include "scene.s"
 
@@ -257,7 +258,13 @@ IrqNextRec:
     lda #%00001010                          ; the background alone
     sta PPUMASK
 @shown:
-    pla
+    lda musBank                             ; the music and the sound's registers (music.s):
+    beq :+                                  ; its bank in, and the main program's back
+    sta MMC5_PRG8
+    jsr MusFrame
+    lda prg8
+    sta MMC5_PRG8
+:   pla
     tay
     pla
     tax
@@ -487,7 +494,8 @@ OamPages: .byte >oamA, >oamB
     clc
     adc #CHR_TOP0
     sta topBank
-    rts
+    lda wTrack                              ; the track's song
+    jmp MusicStart
 .endproc
 
 ; palSet = the 32 colours of the track's scenery A (0..2) at the menu's COLOUR

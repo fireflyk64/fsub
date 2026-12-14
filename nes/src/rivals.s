@@ -79,7 +79,6 @@ wZ:        .res 2               ; objects: ... how high (the Game Boy's pixels, 
 wGapChunk: .res 1               ; objects: the chunk the gap in the road is in ($FF: none)
 wBoomPick: .res 2               ; objects: which noise each half of the wreck is, its flips
 STATE_COUNT = 1                 ; hud
-SFX_CRUNCH  = 10                ; sound
 BOOM_THIN   = 18                ; objects (the original Game Boy's: counted in pictures)
 BOOM_END    = 32
 BOOM_STEP   = 2

@@ -121,21 +121,8 @@ tDamage:   .res 1
 
 STATE_DONE  = 2             ; hud
 BOOST_TIME  = 80            ; objects: frames a boost lasts
-SFX_SKID    = 0             ; sound
-SFX_BOOST   = 4
-SFX_ROCK    = 12
 
 .segment "GAME"
-
-; A = which effect (SFX_*): the sound module's Sfx.  It may use A, X, Y, not Drive's zero page.
-.proc Sfx
-    ldx tSfxN
-    cpx #4
-    bcs :+
-    sta tSfxLog, x
-:   inc tSfxN
-    rts
-.endproc
 
 ; A = energy lost (the rail): the objects module's Damage (none in PRACTICE; the car's
 ; wArmour; wHealth).  It may use A, X, Y and the multiplier, not Drive's zero page.

@@ -3,6 +3,8 @@
 
     from nesrun import Nes
     nes = Nes("build/fsub.nes"); nes.run(60); nes.frame -> 240 x 256 x 3 array; nes.ram[...]
+    nes.sound = []; nes.run(600); nes.wav("out.wav")     the sound of those frames (or
+    nes.samples() -> n x 2 int16 array, nes.rate a second)
 usage: nesrun.py ROM FRAMES OUT.png [more frame numbers to save as OUT-n.png]
 MESEN_CORE names the core (default ~/dev/nes-tools/Mesen/Libretro/mesen_libretro.so).
 """
@@ -41,8 +43,9 @@ class Nes:
         self.fmt = 0
         self.sysdir = C.create_string_buffer(os.path.dirname(CORE).encode())
         self.lib = lib = C.CDLL(CORE)
-        self._cb = (ENV(self._env), VIDEO(self._video), AUDIO(lambda l, r: None),
-                    BATCH(lambda d, n: n), POLL(lambda: None), STATE(self._state))
+        self.sound = None                               # a list: the sound is kept in it
+        self._cb = (ENV(self._env), VIDEO(self._video), AUDIO(self._sample),
+                    BATCH(self._batch), POLL(lambda: None), STATE(self._state))
         lib.retro_set_environment(self._cb[0])
         lib.retro_init()
         lib.retro_set_video_refresh(self._cb[1])
@@ -58,6 +61,9 @@ class Nes:
             raise RuntimeError("the core refused " + rom)
         lib.retro_get_memory_data.restype = C.c_void_p
         lib.retro_get_memory_size.restype = C.c_size_t
+        av = (C.c_double * 16)()                        # retro_system_av_info: 5 unsigned and
+        lib.retro_get_system_av_info(av)                # a float, then fps, sample_rate
+        self.fps, self.rate = av[3], int(round(av[4]))
         self.ram = (C.c_uint8 * lib.retro_get_memory_size(2)).from_address(lib.retro_get_memory_data(2))
         # the cartridge's work RAM ($6000-$7FFF; the header says it has a battery, so the core
         # hands it out)
@@ -88,6 +94,28 @@ class Nes:
         a = np.ctypeslib.as_array(C.cast(data, C.POINTER(C.c_uint8)), (h, pitch))
         a = a[:, :w * 4].reshape(h, w, 4)
         self.frame = a[:, :, 2::-1].copy()
+
+    def _sample(self, left, right):
+        if self.sound is not None:
+            self.sound.append(np.array([[left, right]], dtype=np.int16))
+
+    def _batch(self, data, frames):
+        if self.sound is not None and data and frames:
+            a = np.ctypeslib.as_array(C.cast(data, C.POINTER(C.c_int16)), (frames, 2))
+            self.sound.append(a.copy())
+        return frames
+
+    def samples(self):
+        """the sound kept so far: n x 2 int16"""
+        return np.concatenate(self.sound) if self.sound else np.zeros((0, 2), np.int16)
+
+    def wav(self, path):
+        import wave
+        with wave.open(path, "wb") as w:
+            w.setnchannels(2)
+            w.setsampwidth(2)
+            w.setframerate(self.rate)
+            w.writeframes(self.samples().tobytes())
 
     def _state(self, port, device, index, ident):
         return (self.pad >> ident) & 1 if port == 0 and device == 1 else 0
