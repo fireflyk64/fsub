@@ -47,6 +47,9 @@ SPEED_MAX   = $0800
 .ifndef wSpeed
 wSpeed:    .res 2                           ; (drive.s's, when it is ported: then this goes)
 .endif
+.ifdef MUSDEBUG
+dbgSfx:    .res 1                           ; (tools/check_music.py)
+.endif
 sndVars:                                    ; (MusicStart clears these)
 wRev:      .res 1                           ; the engine note's rev above (or below) the speed's
 wSfxPtr:   .res 2                           ; the effect playing: where in SfxData; + 1: not 0 while it plays
@@ -205,6 +208,16 @@ SfxRock:                                    ; rattling along the rail: four knoc
 ; it on the gas while there is speed to gain and dropping when you lift, with a rasp; the
 ; brakes scrub lower as the car slows.
 .proc DriveSound
+.ifdef MUSDEBUG
+    lda dbgSfx                              ; a test's door to Sfx: the effect + 1, and no more
+    beq :+
+    sec
+    sbc #1
+    ldx #0
+    stx dbgSfx
+    jmp Sfx
+:
+.endif
     lda #1
     sta sndBusy
     jsr SfxStep
