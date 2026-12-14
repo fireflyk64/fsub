@@ -88,20 +88,21 @@ def main():
                 break
         buf = "bufA" if nes.peek("back") else "bufB"            # (the one that went up)
         raw = nes.peek(buf, 5 * 67)
-        got_recs = [tuple(raw[f * 67 + 2 + i] for f in range(5)) for i in range(64)]
-        for i in range(64):
-            if got_recs[i] != recs[i]:
-                errs.append(f"record {i}: got {got_recs[i]} want {recs[i]}")
+        lines = [i for i in range(64) if F.has_record(i)]
+        got_recs = [tuple(raw[f * 67 + 2 + i] for f in range(5)) for i in lines]
+        for k2, i in enumerate(lines):
+            if got_recs[k2] != recs[k2]:
+                errs.append(f"record of line {i}: got {got_recs[k2]} want {recs[k2]}")
                 break
-        # the picture: scanline GROUND_Y + 2 i shows row m from x, the next one row m + 1
+        # the picture: a line's first scanline shows row m from x, the ones after it the next rows
         frame = nes.frame
         wrong = 0
-        for i, (nt, m, x8, lo, bank) in enumerate(recs):
+        for i, (nt, m, x8, lo, bank) in zip(lines, recs):
             x = x8 | (256 if nt else 0)
             combo = bank - g.page0 - len(g.pairs) * g.band_of[m // 8]
             sa, sb = g.pairs[combo]
             lut = np.array([3 - g.c0, 2, 3 - sa, 3 - sb])
-            for k2 in range(2):
+            for k2 in range(4 if i >= F.QUAD_FROM else 2):
                 row = lut[px[m + k2, (np.arange(256) + x) % 512]]
                 line = frame[GROUND_Y + 2 * i + k2]
                 got = GREYS[line[:, 0]]
@@ -109,7 +110,7 @@ def main():
                     wrong += 1
                     if not errs:
                         cols = np.nonzero(got != row)[0]
-                        errs.append(f"picture line {GROUND_Y + 2 * i + k2} (record {i}, row {m + k2}): "
+                        errs.append(f"picture line {GROUND_Y + 2 * i + k2} (line {i}, row {m + k2}): "
                                     f"{len(cols)} px differ, first at x {cols[0]}")
         badpix += wrong > 0
         if errs:

@@ -127,9 +127,8 @@ def style_banks(rom):
     two of its near stripes (at $8000: distances 0..127, 128..255; a row is 64 bytes)."""
     for si, style in enumerate(F.STYLES):
         g = F.ground(style)
-        roww, xb, none = g.fin
+        roww, xb, roww4, xb4, none = g.fin
         b = Bank(rom, 0xA000)
-        pre = "" if si == 0 else None       # (the same addresses in every style's bank)
 
         def put(name, data, align=1):
             a = b.put(name if si == 0 else None, data, align)
@@ -139,6 +138,8 @@ def style_banks(rom):
         put("FarRows", b"".join(bytes(r).ljust(16, b"\0") for r in g.far), 256)
         put("RowW", bytes(roww), 256)
         put("RowXB", bytes(v & 255 for v in xb), 256)
+        put("RowW4", bytes(roww4), 256)               # (the same for a line of four scanlines)
+        put("RowXB4", bytes(v & 255 for v in xb4), 256)
         base = lambda m: g.page0 + len(g.pairs) * g.band_of[m // 8]
         put("RowBase", bytes(base(m) for m in range(240)), 256)
         put("RowLo", bytes((m & 0x38) << 2 for m in range(240)))
@@ -253,7 +254,7 @@ def main():
     pages = chr_pages(rom)
     rom.const("DATA_BANKS", len(rom.banks))
     for k, v in (("D_TOP", R.D_TOP), ("D_END", R.D_END), ("D_STORE", R.D_STORE), ("S_STEP", R.S_STEP),
-                 ("LINES", F.LINES), ("FULL_ROW", F.FULL_ROW)):
+                 ("LINES", F.LINES), ("FULL_ROW", F.FULL_ROW), ("QUAD_FROM", F.QUAD_FROM)):
         rom.const(k, v)
     with open(os.path.join(OUT, "data.prg"), "wb") as f:
         f.write(b"".join(rom.banks))

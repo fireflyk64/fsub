@@ -24,7 +24,12 @@ import gen_data as GD  # noqa: E402  (the Game Boy's own strips of city, moon an
 LINES = D_END - D_TOP               # 64
 STYLES = ("city", "moon", "grass")
 ROW_W = [NG.W - 2 * NG.row_left(m) for m in range(NG.ROWS)]
-ROW_MAX = 236                       # the last row a line is given (the next two are all road)
+ROW_MAX = 234                       # the last row a line is given (the rows after 235 are all road)
+# The nearer lines are set every FOUR scanlines, not two: from line index QUAD_FROM on only
+# the even lines have a record, and its three scanlines after the first show the next three
+# rows of the picture.  (64: none.  The edges near the car are all but straight, and the
+# line interrupt and the spans-to-scroll pass are a third of the machine.)
+QUAD_FROM = int(os.environ.get("QUAD_FROM", "32"))
 FULL_ROW = NG.FULL_ROW
 
 
@@ -73,9 +78,11 @@ class Ground:
         self.pairs = pairs
         self.pair_index = {p: i for i, p in enumerate(pairs)}
 
-    def bad_row(self, m):
-        """A row whose next row is in another band: a pair of scanlines cannot start on it."""
-        return m % 8 == 7 and m // 8 + 1 < 30 and self.band_of[m // 8 + 1] != self.band_of[m // 8]
+    def bad_row(self, m, n=2):
+        """A row some of whose next n - 1 rows are in another band: a line of n scanlines
+        cannot start on it."""
+        last = min(m + n - 1, 239)
+        return self.band_of[last // 8] != self.band_of[m // 8]
 
     def pages(self):
         """The 4 KB pages: for each band, for each pair of shades, its tiles in those shades.
@@ -149,24 +156,34 @@ def stripe_rows(g):
 # ----------------------------------------------------------------------------------------
 def finalize_tables(g):
     """ROWW[w], XB[w] by the road's width on the line (0..511): the row whose road is nearest
-    that wide, and 256 - half that row's road; then for each line the record of a line with no
-    road on it, the road off the left and off the right."""
-    ok = [m for m in range(ROW_MAX + 1) if not g.bad_row(m)]
-    roww, xb = [], []
-    for w in range(512):
-        m = min(ok, key=lambda i: (abs(ROW_W[i] - w), i))
-        roww.append(m)
-        xb.append(256 - ROW_W[m] // 2)
+    that wide, and 256 - half that row's road, for a line of two scanlines and for one of four;
+    then for each line the record of a line with no road on it, the road off the left and
+    off the right."""
+    out = []
+    for n in (2, 4):
+        ok = [m for m in range(ROW_MAX + 3 - n) if not g.bad_row(m, n)]
+        roww, xb = [], []
+        for w in range(512):
+            m = min(ok, key=lambda i: (abs(ROW_W[i] - w), i))
+            roww.append(m)
+            xb.append(256 - ROW_W[m] // 2)
+        out += [roww, xb]
     none = {"l": [], "r": []}
-    for d in range(D_TOP, D_END):
+    for i, d in enumerate(range(D_TOP, D_END)):
+        n = 4 if i >= QUAD_FROM else 2
         m = 2 * d - 1
-        if g.bad_row(m):
+        while g.bad_row(m, n):
             m -= 1
-        vl = NG.void_left(m)                              # the dark strip's first pixel
+        vl = NG.void_left(m + n - 1)                      # the dark strip's first pixel
         gap = max(0, min(2 + d // 3, vl - 128))
         none["l"].append((m, (NG.W - vl + gap) & 511))    # the road just off the left edge
         none["r"].append((m, (vl - gap - 256) & 511))     # ... off the right
-    return roww, xb, none
+    return out[0], out[1], out[2], out[3], none
+
+
+def has_record(i):
+    """Line index i (0..63) has a record of its own."""
+    return i < QUAD_FROM or not (i - QUAD_FROM) & 1
 
 
 def record(g, m, x, combo):
@@ -175,14 +192,17 @@ def record(g, m, x, combo):
 
 
 def finalize(g, left, right, combos):
-    """Spans (16-bit x by line) and each line's pair of shades -> 64 records.  The assembly's
+    """Spans (16-bit x by line) and each line's pair of shades -> the records (one for each
+    line that has one: has_record).  The assembly's
     Finalize, integer for integer."""
-    roww, xb, none = g.fin
+    roww2, xb2, roww4, xb4, none = g.fin
     out = []
     for i, d in enumerate(range(D_TOP, D_END)):
+        if not has_record(i):
+            continue
+        roww, xb = (roww4, xb4) if i >= QUAD_FROM else (roww2, xb2)
         l, r = left[d], right[d]
         lh, rh = l >> 8, r >> 8
-        kind = None
         if lh < 3:
             if rh >= 4:
                 m, x = FULL_ROW, 0

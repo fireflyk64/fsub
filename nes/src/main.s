@@ -116,9 +116,10 @@ IRQ_DELAY = 0
     sta PPUADDR
     lda (pRow), y
     sta PPUSCROLL
-    lda IrqLine + 1, y                      ; (the next interrupt's line: this is time
-    sta MMC5_IRQLINE                        ; that has to pass before the blank anyway)
-    inc splitI
+    lda IrqNextLine, y                      ; (the next interrupt's line and record: this
+    sta MMC5_IRQLINE                        ; is time that has to pass before the blank
+    lda IrqNextRec, y                       ; anyway)
+    sta splitI
     lda (pLo), y
     sta irqA
     lda (pX), y
@@ -141,12 +142,33 @@ IRQ_DELAY = 0
     rti
 .endproc
 
-IrqLine:
-    .byte SKY_Y - 1, BAND_Y - 1
+; By record: the scanline the interrupt after its own comes on, and that one's record.  The
+; sky's, the far band's, the ground's lines (from QUAD_FROM on only every second one), the bar's.
+IRQ_FIRST = SKY_Y - 1
+IrqNextLine:
+    .byte BAND_Y - 1, GROUND_Y - 1
     .repeat LINES, i
-        .byte GROUND_Y - 1 + 2 * i
+        .if i = LINES - 1 || (i >= QUAD_FROM && i = LINES - 2)
+            .byte HUD_Y - 1
+        .elseif i >= QUAD_FROM
+            .byte GROUND_Y - 1 + 2 * (i + 2)
+        .else
+            .byte GROUND_Y - 1 + 2 * (i + 1)
+        .endif
     .endrepeat
-    .byte HUD_Y - 1, 0
+    .byte 0
+IrqNextRec:
+    .byte 1, 2
+    .repeat LINES, i
+        .if i = LINES - 1 || (i >= QUAD_FROM && i = LINES - 2)
+            .byte RECS - 1
+        .elseif i >= QUAD_FROM
+            .byte REC0 + i + 2
+        .else
+            .byte REC0 + i + 1
+        .endif
+    .endrepeat
+    .byte 0
 
 ; ----------------------------------------------------------------------------------------
 ; The vertical blank
@@ -224,7 +246,7 @@ IrqLine:
     bne @menu
     lda #0
     sta splitI
-    lda IrqLine
+    lda #IRQ_FIRST
     sta MMC5_IRQLINE
     lda #$80
     sta MMC5_IRQSTAT

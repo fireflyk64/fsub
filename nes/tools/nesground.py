@@ -16,9 +16,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FSUB2 = os.path.join(HERE, "..", "..", "fsub2")
 W = 512
 CX = 256
-ROWS = 238              # rows of road, depth 1..238 (the road 384 wide in the last)
-MAP_ROWS = 240          # ... and two rows that are all road
-FULL_ROW = 238
+ROWS = 236              # rows of road, depth 1..236 (the road 381 wide in the last)
+MAP_ROWS = 240          # ... and four rows that are all road
+FULL_ROW = 236
 GROUND = 104.0          # world units a pixel at depth d: GROUND / d
 
 

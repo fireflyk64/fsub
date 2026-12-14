@@ -1348,7 +1348,7 @@ endDone:
 ; Finalize: the spans -> the back buffer's records 1..LINES.
 ; ----------------------------------------------------------------------------------------
 ; One line.  Y = the line (0..63); stripe: the zero page pointer its pair of shades is read by.
-.macro FIN_LINE recNT, recRow, recX, recLo, recBank, stripe
+.macro FIN_LINE recNT, recRow, recX, recLo, recBank, stripe, RowW, RowXB
     .local slowL, slowR, noneR, noneL, full, right, store, done, leftX, rightX, lpage1, rpage1
     lda spanLH, y
     cmp #3
@@ -1512,24 +1512,36 @@ done:
     sta recBank + REC0, y
 .endmacro
 
+; (from line QUAD_FROM on only every second line has a record: four scanlines to it)
 .macro FINALIZE buf
-    .local far, near
+    .local far, near, quad
     ldy #0
 far:
-    FIN_LINE buf, buf + RECS, buf + 2 * RECS, buf + 3 * RECS, buf + 4 * RECS, finP
+    FIN_LINE buf, buf + RECS, buf + 2 * RECS, buf + 3 * RECS, buf + 4 * RECS, finP, ::RowW, ::RowXB
     iny
     cpy #FAR_N
     beq :+
     jmp far
 :
 near:
-    FIN_LINE buf, buf + RECS, buf + 2 * RECS, buf + 3 * RECS, buf + 4 * RECS, finQ
+    FIN_LINE buf, buf + RECS, buf + 2 * RECS, buf + 3 * RECS, buf + 4 * RECS, finQ, ::RowW, ::RowXB
     iny
-    cpy #LINES
+    cpy #QUAD_FROM
     beq :+
     jmp near
 :
+.if ::QUAD_FROM < ::LINES
+quad:
+    FIN_LINE buf, buf + RECS, buf + 2 * RECS, buf + 3 * RECS, buf + 4 * RECS, finQ, ::RowW4, ::RowXB4
+    iny
+    iny
+    cpy #LINES
+    beq :+
+    jmp quad
+:
+.endif
 .endmacro
+.assert QUAD_FROM > FAR_N && (QUAD_FROM & 1) = 0, error, "QUAD_FROM"
 
 .proc Finalize
     ; the style's tables at $A000, its near stripes at $8000
