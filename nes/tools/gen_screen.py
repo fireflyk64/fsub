@@ -44,6 +44,7 @@ NES_RGB = [0x666666, 0x002A88, 0x1412A7, 0x3B00A4, 0x5C007E, 0x6E0040, 0x6C0600,
            0xBCBE00, 0x88D800, 0x5CE430, 0x45E082, 0x48CDDE, 0x4F4F4F, 0x000000, 0x000000,
            0xFFFEFF, 0xC0DFFF, 0xD3D2FF, 0xE8C8FF, 0xFBC2FF, 0xFEC4EA, 0xFECCC5, 0xF7D8A5,
            0xE4E594, 0xCFEF96, 0xBDF4AB, 0xB3F3CC, 0xB5EBF2, 0xB8B8B8, 0x000000, 0x000000]
+GREYS = (0x0F, 0x2D, 0x00, 0x10, 0x3D, 0x30)
 USABLE = [i for i in range(64) if i not in (0x0D, 0x0E, 0x1D, 0x1E, 0x1F, 0x20, 0x2E, 0x2F, 0x3E, 0x3F)]
 
 
@@ -51,7 +52,7 @@ def nes_colour(r, g, b):
     """A Game Boy Color colour (0..31 each) -> the nearest of the NES's."""
     want = np.array([r, g, b]) * 255.0 / 31.0
     best = None
-    for i in USABLE:
+    for i in (GREYS if r == g == b else USABLE):
         c = np.array([(NES_RGB[i] >> 16) & 255, (NES_RGB[i] >> 8) & 255, NES_RGB[i] & 255], dtype=float)
         d = c - want
         # (a grey stays a grey: what is off in hue counts for more than what is off in light)
@@ -176,21 +177,67 @@ def track_screen(t, track, mm, ids):
     return page, bytes(out), bytes(xs), bytes(ys)
 
 
-def grey_palettes():
-    """The palettes with COLOUR OFF: the ground's four greys (entry n is shade 3 - n), the
-    sky's three parts, then the sprites': the player's car, the liveries in grey."""
-    sky = gb_colours(GD.sky_joined(bytearray(GD.rgb(4, 4, 7) + GD.grey(0, 16) + GD.rgb(31, 31, 31)
-                                             + GD.rgb(24, 26, 31) + GD.grey(0, 12, 31) + GD.grey(26, 16, 8, 0))))
+def sprite_palettes(colour):
+    """The sprites' four palettes: the player's car (white, grey, black), then three liveries
+    (body, shade, black): the Game Boy's red, green and yellow; the third is the patches' too
+    (light, dirt, black).  In grey with COLOUR OFF."""
     n = lambda c: nes_colour(*c)
-    bg = [0x0F, 0x2D, 0x10, 0x30,
-          0x0F, 0x2D, n(sky[2]), n(sky[3]),           # (the night sky a dark grey: black would hide the skyline)
-          0x0F, n(sky[4]), n(sky[6]), n(sky[7]),
-          0x0F, n(sky[10]), n(sky[9]), n(sky[8])]
-    spr = [0x0F, 0x30, 0x2D, 0x0F,
-           0x0F, 0x10, 0x2D, 0x0F,
-           0x0F, 0x3D, 0x00, 0x0F,
-           0x0F, 0x30, 0x00, 0x0F]
-    return bytes(bg + spr)
+    if not colour:
+        return [0x0F, 0x30, 0x2D, 0x0F, 0x0F, 0x10, 0x2D, 0x0F, 0x0F, 0x3D, 0x00, 0x0F, 0x0F, 0x30, 0x00, 0x0F]
+    return [0x0F, 0x30, 0x2D, 0x0F,
+            0x0F, n((31, 12, 8)), n((14, 4, 4)), 0x0F,
+            0x0F, n((10, 28, 10)), n((3, 12, 4)), 0x0F,
+            0x0F, n((31, 29, 12)), n((16, 10, 4)), 0x0F]
+
+
+def palette_sets():
+    """For each track, each COLOUR (off, then the four hours) and each of the track's three
+    sceneries: the background's 16 colours and the sprites' 16.
+
+    The ground's palette is four shades, entry n being shade 3 - n: the streets (the
+    backdrop: every palette's first colour), the walls, the ROAD, the lit roofs.  On the Color
+    the road has a colour of its own beside the buildings' four; here it shares the entry of
+    their second shade, which therefore stays the road's grey whatever the hour or scenery."""
+    tracks = GD.load_tracks()
+    base = bytearray(GD.grey(0, 21, 10, 0) + GD.grey(0, 0, 0, 0) + GD.rgb(4, 4, 7) + GD.grey(0, 16)
+                     + GD.rgb(31, 31, 31) + GD.rgb(24, 26, 31) + GD.grey(0, 12, 31) + GD.grey(26, 16, 8, 0)
+                     + bytes(24))
+    base[16:40] = GD.sky_joined(base[16:40])
+    n = lambda c: nes_colour(*[min(31, max(0, int(round(v)))) for v in c])
+    out = bytearray()
+    shades = GD.grey(31, 21, 10, 0)                       # shades 0..3 as a palette's four colours
+    for t, track in enumerate(tracks):
+        tint = GD.TINTS[track["skyline"]]
+        ground = GD.ground_of(track)
+        for mode in range(5):
+            if mode == 0:
+                look, sky = None, gb_colours(bytes(base[16:40]))
+            else:
+                hour, scheme = GD.TIMES[mode - 1], GD.SCHEMES[t][mode - 1]
+                look = dict(scheme, light=GD.LIGHT[hour], sky=scheme.get("sky") or GD.SKIES[hour], hour=hour)
+                sky = gb_colours(GD.scheme_sky(base, tint, look))
+            for kind in GD.SCENERY_SETS[track["palette_set"]]:
+                c = gb_colours(GD.scenery_colours(shades, kind, tint if mode else None, look, ground))
+                if mode == 0:
+                    street, road = 0x0F, 0x10
+                    night = 0x2D                          # (the night sky a dark grey: black would hide the skyline)
+                else:
+                    street = n(GD.city_rgb(0, look, tint))
+                    road, night = 0x10, n(sky[0])
+                    if street == night:
+                        street = 0x0F
+                bg = [street, n(c[2]), road, n(c[0]),
+                      street, night, n(sky[2]), n(sky[3]),
+                      street, n(sky[4]), n(sky[6]), n(sky[7]),
+                      street, n(sky[10]), n(sky[9]), n(sky[8])]
+                if bg[1] == bg[3]:                        # (two shades must not fall on one colour)
+                    bg[1] = {0x30: 0x10, 0x10: 0x00, 0x00: 0x2D, 0x3D: 0x00}.get(bg[3], bg[1])
+                out += bytes(bg + sprite_palettes(mode != 0))
+    return bytes(out)
+
+
+# the road turning to ice and back, in steps (BLUE DEEP): with COLOUR OFF, and in colour
+ICE_STEPS = bytes((0x10, 0x3D, 0x30, 0x30)) + bytes((0x10, 0x3D, 0x3C, 0x31))
 
 
 def build(out):
@@ -211,7 +258,7 @@ def build(out):
     consts["HUD_AT"] = HUD_ROW * 32 + HUD_COL
     consts["MAP_X0"] = MAP_COL * 8
     consts["MAP_Y0"] = MAP_ROW * 8
-    return pages, screens, [x + y for x, y in zip(mapx, mapy)], consts, grey_palettes()
+    return pages, screens, [x + y for x, y in zip(mapx, mapy)], consts, palette_sets() + ICE_STEPS
 
 
 if __name__ == "__main__":

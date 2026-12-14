@@ -9,5 +9,5 @@
 
 ; (until the modules are in: what a race's start calls)
 .proc RaceInit
-    rts
+    jmp SceneInit
 .endproc

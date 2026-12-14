@@ -23,6 +23,7 @@ inMenu:  .res 1             ; no race on the screen: no line interrupts, no spri
 xqN:     .res 1             ; cells waiting in xq*
 xqBusy:  .res 1             ; ... being added to: the vertical blank leaves them
 xqP:     .res 2
+palDirty: .res 1            ; palBG has changed: the vertical blank writes it
 irqA:    .res 1
 pNT:     .res 2             ; the front buffer's five arrays
 pRow:    .res 2
@@ -71,6 +72,7 @@ wColour: .res 1
 wMenuRow: .res 1
 hRand:   .res 1
 wKeptEnd:                   ; (a race's start clears work RAM from here)
+palBG:   .res 32            ; the palettes: the background's 16 colours, the sprites' 16
 xqLo:    .res 48            ; cells of the third nametable for the vertical blank to write:
 xqHi:    .res 48            ; the address in the extra RAM, the tile
 xqVal:   .res 48
@@ -88,6 +90,7 @@ wScenery: .res 64
 .include "hud.s"
 .include "sound.s"
 .include "menu.s"
+.include "scene.s"
 
 .segment "CODE"
 
@@ -192,6 +195,22 @@ IrqLine:
     stx xqN
     stx MMC5_EXMODE
 @noCells:
+    lda palDirty
+    beq @noPal
+    lda #0
+    sta palDirty
+    bit PPUSTATUS
+    lda #$3F
+    sta PPUADDR
+    lda #$00
+    sta PPUADDR
+    ldx #0
+:   lda palBG, x
+    sta PPUDATA
+    inx
+    cpx #32
+    bne :-
+@noPal:
     lda #%10100010                          ; interrupt on, 8x16 sprites, the third nametable
     sta PPUCTRL
     bit PPUSTATUS
@@ -441,20 +460,45 @@ OamPages: .byte >oamA, >oamB
     jsr CopyPages
     lda #0
     sta MMC5_EXMODE
-    lda #$3F
-    sta PPUADDR
-    lda #$00
-    sta PPUADDR
-    ldx #0
-:   lda GreyPal, x
-    sta PPUDATA
-    inx
-    cpx #32
-    bne :-
     lda wTrack
     clc
     adc #CHR_TOP0
     sta topBank
+    rts
+.endproc
+
+; palSet = the 32 colours of the track's scenery A (0..2) at the menu's COLOUR
+; (PalSets is 32 bytes for each track, COLOUR, scenery; the game's bank is put back at $8000)
+.proc LoadPalSet
+    sta dst
+    lda wTrack
+    asl a
+    asl a
+    adc wTrack                              ; x 5
+    adc wColour
+    sta dst + 1
+    asl a
+    adc dst + 1                             ; x 3
+    adc dst
+    sta dst                                 ; under 75
+    lda #0
+    sta dst + 1
+    lda dst
+    .repeat 5
+        asl a
+        rol dst + 1
+    .endrepeat
+    sta dst
+    lda dst + 1
+    adc #>PalSets                           ; (PalSets is at the start of a page)
+    sta dst + 1
+    BANK8 BANK_PALS
+    ldy #31
+:   lda (dst), y
+    sta palSet, y
+    dey
+    bpl :-
+    BANK8 BANK_GAME
     rts
 .endproc
 
@@ -574,6 +618,8 @@ OamPages: .byte >oamA, >oamB
     sta tIdle + 1
     jsr DrawPicture
     jsr MapGame
+    jsr SceneStep
+    jsr IceStep
     jsr OamBegin
     lda tMode                               ; (the road's check wants the ground alone)
     bne :+

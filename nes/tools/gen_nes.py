@@ -215,7 +215,7 @@ def chr_pages(rom):
     rom.const("CHR_SPRITES", len(pages))
     pages += [spr[i:i + 4096] for i in range(0, len(spr), 4096)]
     # the course map and the sky of each track, then the status bar's page (tools/gen_screen.py)
-    top, screens, mapxy, consts, greys = gen_screen.build(OUT)
+    top, screens, mapxy, consts, pals = gen_screen.build(OUT)
     rom.const("CHR_TOP0", len(pages))
     rom.const("CHR_BAR", len(pages) + len(top) - 1)
     pages += top
@@ -224,8 +224,10 @@ def chr_pages(rom):
     b = Bank(rom, 0x8000)
     b.put("ScreenImg", b"".join(screens))             # 1024 bytes a track: the third nametable
     b.put("MapXY", b"".join(mapxy), 256)              # 512 a track: the course map's x, y by step
-    b.put("GreyPal", greys)
     rom.add("SCREEN", b.done())
+    b = Bank(rom, 0x8000)
+    b.put("PalSets", pals[:-8])                       # 32 bytes for each track, COLOUR, scenery
+    rom.add("PALS", b.done())
     return pages
 
 
