@@ -906,8 +906,8 @@ def fig_versus():
                            '-s', '%dx%d' % (W, Hh), '-r', '60', '-i', '-', '-an', '-c:v', 'libx264',
                            '-preset', 'slow', '-tune', 'animation', '-crf', '30', '-pix_fmt', 'yuv420p',
                            '-movflags', '+faststart', '-map_metadata', '-1', out], stdin=subprocess.PIPE)
-    heads = [('The first Color version (Nov 30)', 'the road worked out every picture'),
-             ('F-Sub now (December 3)', 'every road picture stored in ROM')]
+    heads = [('The earliest free-look version (Nov 30)', 'the road worked out every picture'),
+             ('Full 3D version now (Dec 3)', 'every road picture stored in ROM')]
     for f in range(a, b):
         im = Image.new('RGB', (W, Hh), BG)
         dr = ImageDraw.Draw(im)
@@ -1219,7 +1219,7 @@ def fig_quads():
     edges = [((u - HW * math.cos(h), z - HW * math.sin(h)), (u + HW * math.cos(h), z + HW * math.sin(h))) for u, z, h in verts]
     QK = 2                                                  # the piece of road shaded: between vertex 2 and 3
     P = Pen(1200, 560)
-    P.text((0, 4), 'The first Color version: a piece of road between two vertices', 22, INK, True)
+    P.text((0, 4), 'The earliest free-look version: a piece of road between two vertices', 22, INK, True)
     # --- from above
     P.text((0, 44), 'From above', 17, QUIET, True)
     k = 0.75

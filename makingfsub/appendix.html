@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>F-Sub: porting F-Zero to the Game Boy (appendix)</title>
-<meta name="description" content="How a Game Boy racer draws a bending perspective road, a moving city and seven rivals with per-scanline palette and scroll writes, and how on the Game Boy Color it gained real corners from a vertical scroll per line and a ROM full of stored road outlines.">
+<meta name="description" content="How a Game Boy racer draws a bending perspective road, a moving city and seven rivals with per-scanline palette and scroll writes, and how the full 3D version gained real corners from a vertical scroll per line and a ROM full of stored road outlines.">
 <link rel="canonical" href="https://fireflyk64.github.io/makingfsub/appendix.html">
 <meta name="author" content="danielrh">
 <meta name="robots" content="index, follow, max-image-preview:large">
@@ -196,7 +196,7 @@ whether part 2 belongs on this page under a broader title, or moves to its own p
 <header class="post">
   <p class="kicker">Game Boy · assembly · raster tricks</p>
   <h1>Making F-Sub: appendix</h1>
-  <p class="dek">The details behind <a href="index.html">the article</a>: first the F-Sub Prototype, then the current version on the Game Boy Color.</p>
+  <p class="dek">The details behind <a href="index.html">the article</a>: first the F-Sub Prototype, then the full 3D version.</p>
 </header>
 <nav class="toc" aria-label="Contents">
   <details open>
@@ -221,7 +221,7 @@ whether part 2 belongs on this page under a broader title, or moves to its own p
       <li><a href="#driving">Making it drive like F-Zero</a></li>
       <li><a href="#f2-scy">Utilizing the vertical scroll per scanline: SCY</a></li>
       <li><a href="#f2-scan">One frame, rendered scanline by scanline, on the Color</a></li>
-      <li><a href="#f2-first">The first Game Boy Color version: the road edges computed every frame</a></li>
+      <li><a href="#f2-first">The earliest free-look version: the road edges computed every frame</a></li>
       <li><a href="#f2-library">Starting over: every road outline in ROM</a></li>
       <li><a href="#f2-warp">How the road outlines are used to render in realtime</a></li>
       <li><a href="#f2-layers">Adding back the gameplay</a></li>
@@ -393,7 +393,7 @@ Each track loads its own skyline tiles into fixed "sky slots" and its own 40-lin
   <figcaption>One frame in 154 scanlines, requiring 114 handler invocations.</figcaption>
 </figure>
 <p>A frame is 154 scanlines. 144 of these are drawn, and 10 of these consist of the vertical blank. Each line lasts 114 machine cycles, so the whole frame has 17,556 machine cycles for the simulation, the graphics and everything else in the game. For organization purposes, the screen is divided into zones purely based on when registers are written: sky (lines 0-39), ground (40-135), status bar (136-143).</p>
-<p>The per-line handler is the most expensive computational piece of the Prototype. Its common path is 54 cycles, nearly half a scanline. The first version ran the handler on all 144 lines, but that idea took 40% of the CPU available, leaving very little for the game itself. The Prototype bought back some time by skipping the top of the sky. Lines 0 to 31 share one palette and one scroll, so VBlank loads them once and sets up an LY = LYC interrupt for line 31; from there the handler runs on every line to the bottom of the screen.</p>
+<p>The per-line handler is the most expensive computational piece of the Prototype. Its common path is 54 cycles, nearly half a scanline. The first version of the Prototype ran the handler on all 144 lines, but that idea took 40% of the CPU available, leaving very little for the game itself. The Prototype bought back some time by skipping the top of the sky. Lines 0 to 31 share one palette and one scroll, so VBlank loads them once and sets up an LY = LYC interrupt for line 31; from there the handler runs on every line to the bottom of the screen.</p>
 <!--That single LYC interrupt is the first of the frame. The handler notices it is on line 32's turn and switches the STAT interrupt source from "LY = LYC" to "HBlank" for the rest of the frame. VBlank switches it back. -->
 <!-- The LYC call fires at the start of line 31, not in its HBlank, so it loads line 32's values a line early. That is safe by construction: the generator makes palette entries 0 to 32 identical. -->
 <!--  <li>Result from the commit that did it: peak load 94-96% down to 72-76% in single player, 98% down to 76-79% linked, and zero dropped frames again.</li> -->
@@ -474,7 +474,7 @@ The line number is the low byte of the address, and <code>inc h</code> adds one 
 <p>Instead, each rival is moved and redrawn only every other frame, covering two frames of travel in a single step. Even-numbered cars update on even frames and odd-numbered cars on odd frames, which comes down to testing bit 0 of <code>frame XOR car number</code>. This works because a sprite stays where it is in OAM, the hardware's list of sprites, until something moves it. A resting car costs nothing and simply holds its place for one more frame. The captured OAM shows it: cars 0, 2, 4 and 6 change on one frame, and cars 1, 3 and 5 on the next. It is hard to notice in play, because a rival's motion on screen comes from its speed relative to yours, which is small for most of a race.</p>
 <p>The one thing that can't rest is a rival's paint. Its sprite palette value lives in the line buffer, and the two buffers take turns, so a resting rival's paint is reapplied every frame from a single remembered byte: the line its sprite sits on.</p>
 <p>Once the rivals were split up, the same idea spread to the rest of the frame. Rivals are painted far to near, so the nearer car's paint wins on shared lines, and that order is kept by comparing only one neighboring pair each frame. It is a bubble sort spread out over time, and it only has work to do when someone overtakes. Scenery looks up one of its seven distance bands per frame and the eighth frame checks for a roof, so a change takes up to eight frames to settle, which nobody sees because it arrives from the horizon anyway. Work is skipped when nothing has changed: the scroll fill when the bend and camera match the note left in that buffer, the sky's 40 palette lines once three frames have passed since they changed (enough to reach both buffers), and the status bar unless something on it changed. The explosion's noise is only redrawn every fourth frame.</p>
-<p>Sprites were budgeted the same way. A full-size rival is three sprites rather than four, with a single piece of shadow under the middle, so seven rivals use 21 sprite entries. With the player's 4 and 10 for the two road objects, that comes to 35 of the hardware's 40, so nothing ever has to flicker. On the current ROM the peak load is 78–83% across the four tracks, with no dropped frames.</p>
+<p>Sprites were budgeted the same way. A full-size rival is three sprites rather than four, with a single piece of shadow under the middle, so seven rivals use 21 sprite entries. With the player's 4 and 10 for the two road objects, that comes to 35 of the hardware's 40, so nothing ever has to flicker. On the Prototype's latest ROM the peak load is 78–83% across the four tracks, with no dropped frames.</p>
 <ul>
   <li class="reuse"><strong>To reuse:</strong> ask of every job whether it needs 60 Hz. Stagger what can run at 30 Hz or slower, amortize sorting over frames, and remember what each buffer was built from so unchanged work can be skipped.</li>
 </ul>
@@ -617,7 +617,7 @@ The line number is the low byte of the address, and <code>inc h</code> adds one 
 <p>Row m of the picture is the road as ground line <math><mrow><mi mathvariant="normal" class="v">d</mi><mo>=</mo><mi mathvariant="normal" class="v">m</mi><mo>+</mo><mn>1</mn></mrow></math> sees it directly ahead, at depth <math><mrow><mi mathvariant="normal" class="v">z</mi><mo>=</mo><mn>16,640</mn><mo lspace="0" rspace="0">/</mo><mo>(</mo><mi mathvariant="normal" class="v">m</mi><mo>+</mo><mn>1</mn><mo>)</mo></mrow></math>. Since the road extends 84 units to either side of the center line, its width in pixels is</p>
 <math display="block"><mrow><msub><mi mathvariant="normal" class="v">W</mi><mi mathvariant="normal" class="v">m</mi></msub><mo>=</mo><mfrac><mrow><mn>2</mn><mo>&#xd7;</mo><mn>84</mn><mo>&#xd7;</mo><mrow><mo>(</mo><mi mathvariant="normal" class="v">m</mi><mo>+</mo><mn>1</mn><mo>)</mo></mrow></mrow><mn>104</mn></mfrac><mo>&#x2248;</mo><mn>1.6</mn><mo>&#xd7;</mo><mrow><mo>(</mo><mi mathvariant="normal" class="v">m</mi><mo>+</mo><mn>1</mn><mo>)</mo></mrow></mrow></math>
 <p>centered on map <math><mrow><mi mathvariant="normal" class="v">x</mi><mo>=</mo><mn>128</mn></mrow></math>, so the road runs from <math><mrow><mn>128</mn><mo>&#x2212;</mo><msub><mi mathvariant="normal" class="v">W</mi><mi mathvariant="normal" class="v">m</mi></msub><mo lspace="0" rspace="0">/</mo><mn>2</mn></mrow></math> to <math><mrow><mn>128</mn><mo>+</mo><msub><mi mathvariant="normal" class="v">W</mi><mi mathvariant="normal" class="v">m</mi></msub><mo lspace="0" rspace="0">/</mo><mn>2</mn></mrow></math>. For example, row 0 is 2 pixels wide, row 31 is 52 pixels wide, and row 103 is 168 pixels wide.</p>
-<p>As mentioned before, on screen line LY the Color draws map row <math><mrow><mo>(</mo><mi>LY</mi><mo>+</mo><mi>SCY</mi><mo>)</mo><mtext>&#xa0;mod&#xa0;</mtext><mn>256</mn></mrow></math>, and screen pixel x shows map pixel <math><mrow><mo>(</mo><mi mathvariant="normal" class="v">x</mi><mo>+</mo><mi>SCX</mi><mo>)</mo><mtext>&#xa0;mod&#xa0;</mtext><mn>256</mn></mrow></math>. So to show row m on line LY, with its road's middle (map <math><mrow><mi mathvariant="normal" class="v">x</mi><mo>=</mo><mn>128</mn></mrow></math>) at screen <math><mrow><mi mathvariant="normal" class="v">x</mi><mo>=</mo><mi mathvariant="normal" class="v">c</mi></mrow></math>, the game sets</p>
+<p>As mentioned before, on screen line LY the Game Boy draws map row <math><mrow><mo>(</mo><mi>LY</mi><mo>+</mo><mi>SCY</mi><mo>)</mo><mtext>&#xa0;mod&#xa0;</mtext><mn>256</mn></mrow></math>, and screen pixel x shows map pixel <math><mrow><mo>(</mo><mi mathvariant="normal" class="v">x</mi><mo>+</mo><mi>SCX</mi><mo>)</mo><mtext>&#xa0;mod&#xa0;</mtext><mn>256</mn></mrow></math>. So to show row m on line LY, with its road's middle (map <math><mrow><mi mathvariant="normal" class="v">x</mi><mo>=</mo><mn>128</mn></mrow></math>) at screen <math><mrow><mi mathvariant="normal" class="v">x</mi><mo>=</mo><mi mathvariant="normal" class="v">c</mi></mrow></math>, the game sets</p>
 <math display="block"><mrow><mi>SCY</mi><mo>=</mo><mrow><mo>(</mo><mi mathvariant="normal" class="v">m</mi><mo>&#x2212;</mo><mi>LY</mi><mo>)</mo></mrow><mtext>&#xa0;mod 256</mtext><mo>,</mo><mspace width="1.2em"/><mi>SCX</mi><mo>=</mo><mrow><mo>(</mo><mn>128</mn><mo>&#x2212;</mo><mi mathvariant="normal" class="v">c</mi><mo>)</mo></mrow><mtext>&#xa0;mod 256</mtext></mrow></math>
 <p>If the road on a line runs from <math><mrow><mi mathvariant="normal" class="v">x</mi><mo>=</mo><mi mathvariant="normal" class="v">L</mi></mrow></math> to <math><mrow><mi mathvariant="normal" class="v">x</mi><mo>=</mo><mi mathvariant="normal" class="v">R</mi></mrow></math>, its width and middle are</p>
 <math display="block"><mrow><mi mathvariant="normal" class="v">w</mi><mo>=</mo><mi mathvariant="normal" class="v">R</mi><mo>&#x2212;</mo><mi mathvariant="normal" class="v">L</mi><mo>,</mo><mspace width="1.2em"/><mi mathvariant="normal" class="v">c</mi><mo>=</mo><mfrac><mrow><mi mathvariant="normal" class="v">L</mi><mo>+</mo><mi mathvariant="normal" class="v">R</mi></mrow><mn>2</mn></mfrac></mrow></math>
@@ -679,10 +679,10 @@ StatISR:
 <p class="more"><a href="index.html#f2-scan">&larr; Back to the article</a></p>
 </section>
 <section id="f2-first">
-<h2>The first Game Boy Color version: the road edges computed every frame</h2>
+<h2>The earliest free-look version: the road edges computed every frame</h2>
 <p>This design needed most of each 30th of a second just to draw the scene, so every picture showed the car as it had been two frames before the picture went up. To hide that delay, when a picture went up, its lines were slid sideways by however much the car had turned since, a simple change to SCX that approximated the exact math.</p>
 <table>
-  <thead><tr><th>Part</th><th>First Color version: per picture (two frames)</th><th>F-Sub now: per frame, average</th><th>Now: heaviest 1% of frames</th></tr></thead>
+  <thead><tr><th>Part</th><th>Earliest free-look version: per picture (two frames)</th><th>Full 3D version: per frame, average</th><th>Now: heaviest 1% of frames</th></tr></thead>
   <tbody>
     <tr><td>Line interrupt</td><td>11,200-11,600</td><td>5,600</td><td>5,600</td></tr>
     <tr><td>Road: walk, edges / chain walk</td><td>about 30,000 (all of the road)</td><td>11,200</td><td>13,800</td></tr>
@@ -775,7 +775,7 @@ StatISR:
 <!-- EDIT: Nothing here has been built or run on a NES. Before publishing, check the register details
      against the nesdev wiki (its "PPU scrolling" page, the split X/Y scroll recipe, and "MMC3"). The
      part-1 section "How a port to the NES might look" is the starting point this builds on. -->
-<p>The Prototype section explained how the F-Sub Prototype could run on the NES, by using cycle-timed code to adjust the horizontal scroll on every line, and MMC3 switches between recolored copies of the road's tiles in CHR ROM. The Color version needs one more technique: a vertical scroll on every line. The NES's vertical scroll (the second write to <code>$2005</code>) only takes effect at the top of the frame. During the frame, the PPU draws from its internal address register, called v, which holds a coarse Y and a fine Y as well as X. Changing Y mid-frame requires rewriting v directly, with four writes in a fixed order. This is known as the split X/Y scroll (more on the <a href="https://www.nesdev.org/wiki/PPU_scrolling#Split_X/Y_scroll">nesdev wiki</a>):</p>
+<p>The Prototype section explained how the F-Sub Prototype could run on the NES, by using cycle-timed code to adjust the horizontal scroll on every line, and MMC3 switches between recolored copies of the road's tiles in CHR ROM. The full 3D version needs one more technique: a vertical scroll on every line. The NES's vertical scroll (the second write to <code>$2005</code>) only takes effect at the top of the frame. During the frame, the PPU draws from its internal address register, called v, which holds a coarse Y and a fine Y as well as X. Changing Y mid-frame requires rewriting v directly, with four writes in a fixed order. This is known as the split X/Y scroll (more on the <a href="https://www.nesdev.org/wiki/PPU_scrolling#Split_X/Y_scroll">nesdev wiki</a>):</p>
 <pre><code><span class="c">; one ground line (the four values worked out ahead)</span>
     lda nt_bits      <span class="c">; nametable number &lt;&lt; 2</span>
     sta $2006        <span class="c">; 1: changes only the PPU's temporary copy, t</span>
