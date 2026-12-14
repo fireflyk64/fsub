@@ -36,6 +36,19 @@ body.classic canvas{box-shadow:none;border-radius:0;background:#000}
 #gas.cue-off{opacity:.35}
 #stick.cue-left::after,#stick.cue-right::after{position:absolute;top:50%;transform:translateY(-50%);font-size:44px;color:#8af}
 #stick.cue-left::after{content:"◀";left:10px} #stick.cue-right::after{content:"▶";right:10px}
+/* (steering on trial: ?steer=arrows, ?steer=follow) */
+.steer-arrows #stick span{display:none}
+.steer-arrows #stick{border-style:solid}
+.steer-arrows #stick::before,.steer-arrows #stick::after{content:"◀\FE0E";flex:1;height:100%;display:flex;align-items:center;justify-content:center;font-size:48px;color:#8af;border-radius:16px 0 0 16px}
+.steer-arrows #stick::after{content:"▶\FE0E";border-left:2px solid #555;border-radius:0 16px 16px 0}
+.steer-arrows #stick[data-side=left]::before,.steer-arrows #stick[data-side=right]::after{background:#357}
+/* follow: no words, a road with the ship on it, which goes along under the finger */
+#lane{display:none}
+.steer-follow #stick{border-style:solid;overflow:hidden} .steer-follow #stick span{display:none}
+.steer-follow #lane{display:block;position:absolute;inset:0;pointer-events:none}
+#lane>svg{position:absolute;inset:0;width:100%;height:100%}
+#laneCar{position:absolute;left:50%;bottom:24%;width:112px;margin-left:-56px;display:flex;align-items:center;justify-content:space-between;transition:left .12s;opacity:.75}
+#laneCar svg{display:block;flex:none} #laneCar.held{opacity:1;transition:none} #laneCar.held path.way{stroke:#fff}
 #pads{flex:1;display:flex;width:100%;min-height:0;gap:10px;padding:6px 10px 12px}
 #stick{flex:1;position:relative;border:2px dashed #555;border-radius:18px;color:#777;display:flex;align-items:center;justify-content:center;font-size:13px;min-height:90px}
 #knob{position:absolute;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;background:#8af;opacity:.0;pointer-events:none;left:50%;top:50%}
@@ -130,7 +143,7 @@ p{margin:.5em 0} a{color:#8af}
   <div id="top"><button data-k="select">SELECT</button><button data-k="start">START</button><span id="msg">Loading…</span><button id="helpBtn" title="How to play: the keys, the menu, the cars">HELP</button><button id="lobbyBtn" title="Chat, and race somebody in another browser">LOBBY<span class="dot" hidden></span></button><button id="ghostBtn" hidden title="Race your best time on this track: it comes back as the other car (set when you finish a race)">GHOST</button><button id="guideBtn" hidden title="The guide: what to press, and when, shown over the screen as you race. Key: G">GUIDE</button><button id="skinBtn" title="The screen's skin: LCD, Smooth (no lines between the dots) or Classic (the plain pixels). Key: L">SKIN</button><button id="fs">FULL</button><a id="splitBtn" href="split.html" title="Two players at this keyboard, side by side: player 1 on the arrow keys, player 2 on W A S D (no network needed)">2P SPLIT SCREEN</a><a id="rom" href="../fsub/fsub.gbc" download="fsub.gbc" title="The game for the Game Boy Color, fsub.gbc: for a Game Boy Color flash cart, or any Game Boy Color emulator (a handheld's Roms/GBC folder)">.gbc ROM</a><a id="romgb" href="../fsub/fsub.gb" download="fsub.gb" title="The same game for the original Game Boy, fsub.gb (30 pictures a second): for a Game Boy flash cart or emulator (a handheld's Roms/GB folder)">.gb ROM</a><a id="other" href="../fsub0/" title="The F-Sub Prototype, the first version, for the original Game Boy">Prototype</a><a id="more" href="../makingfsub/#f2" title="How fsub draws true corners on a Game Boy">How?</a></div>
   <canvas id="screen" width="160" height="144"></canvas>
   <div id="pads">
-    <div id="stick">drag here, or on the picture, to steer<div id="knob"></div></div>
+    <div id="stick"><span>drag here, or on the picture, to steer</span><div id="knob"></div><div id="lane" aria-hidden="true"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M43 0H57L90 100H10Z" fill="#34363d"/><path d="M43 0L10 100M57 0L90 100" stroke="#ccc" stroke-width="3" stroke-dasharray="7 5" vector-effect="non-scaling-stroke" fill="none"/><path d="M50 0V100" stroke="#888" stroke-width="2" stroke-dasharray="10 12" vector-effect="non-scaling-stroke"/></svg><div id="laneCar"><svg width="20" height="32" viewBox="0 0 20 32"><path class="way" d="M15 4L4 16L15 28" fill="none" stroke="#8af" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg><svg width="44" height="44" viewBox="0 0 44 44"><path d="M22 2L29 22L42 36L30 34L22 42L14 34L2 36L15 22Z" fill="#eee" stroke="#111" stroke-width="2" stroke-linejoin="round"/><path d="M22 13L26 25H18Z" fill="#456"/></svg><svg width="20" height="32" viewBox="0 0 20 32"><path class="way" d="M5 4L16 16L5 28" fill="none" stroke="#8af" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div></div>
     <div id="acts"><button id="boost" data-k="up">BOOST</button><button id="brake" data-k="A">BRAKE</button><button id="gas" data-k="B">GAS</button></div>
   </div>
   <div id="help" role="dialog" aria-label="How to play" hidden><div id="helpHead"><b>How to play</b><button id="helpClose" title="Close (Esc)" aria-label="Close">&times;</button></div>
@@ -258,6 +271,7 @@ const NUMPAD={Numpad8:'ArrowUp',Numpad2:'ArrowDown',Numpad5:'ArrowDown',Numpad4:
       if(c==='Enter'&&!shift&&p==='race') return 'up';
       if(c==='Enter'&&!shift&&p==='over'&&(phaseWas!=='over'||performance.now()-overAt<1000)) return null;
       return keyMap[c];};
+    const query0=new URLSearchParams(location.search);
     const keysSet=()=>{src.kb={}; for(const c in held) if(held[c]) src.kb[held[c]]=1; apply();};
     // From the menu to a race an up arrow already down becomes the gas.  Coming back, whatever is
     // down does nothing until it is pressed again: no line moves, and no race starts.
@@ -314,7 +328,7 @@ const NUMPAD={Numpad8:'ArrowUp',Numpad2:'ArrowDown',Numpad5:'ArrowDown',Numpad4:
     // fast as holding, and the owner found the middle of the pad dead.)
     const knob=document.getElementById('knob'), DEAD=3, REACH=60, TALL=26, LOCK0=300, LOCK=3584;
     let steer=0, steerAcc=0, steerN=0, steerAvg=0;       // -1 .. 1; what is owed of a press; frames to the next reading
-    const steerPulse=()=>{ if(steerN-->0) return; steerN=isGb?1:0;      // (that build reads the keys every other frame)
+    const steerPulse=()=>{ if(target!==null) return followStep(); if(steerN-->0) return; steerN=isGb?1:0;      // (that build reads the keys every other frame)
       const g=game(); let lv=Math.abs(steer), on=0;
       if(g&&g.menu) lv=lv>.15?1:0;           // (in the menu a drag is one press, held)
       if(lv>=.97||!lv){on=lv?1:0; steerAcc=0;}
@@ -324,6 +338,28 @@ const NUMPAD={Numpad8:'ArrowUp',Numpad2:'ArrowDown',Numpad5:'ArrowDown',Numpad4:
         on=has<want&&steerAvg<want?1:0; }
       else {steerAcc+=lv; if(steerAcc>=1){steerAcc-=1; on=1;}}   // (a build without the wheel's address)
       src.touch.left=on&&steer<0?1:0; src.touch.right=on&&steer>0?1:0; apply(); };
+    // Two other ways to steer, to be tried (?steer=arrows, ?steer=follow; the drag above is the
+    // page's own).  In a race only, the menu is dragged as ever, and up and down do nothing (a
+    // thumb that wandered up fired the boost, and one that wandered down braked):
+    //   arrows  the pad's (or picture's) left half is the left arrow held, its right half the
+    //           right one; let go, the wheel comes straight, as on a keyboard
+    //   follow  the car goes to the place across the road where the finger is across the pad;
+    //           the page works the arrows (as tools/run.cjs's drivers do)
+    const STEER=(/^(arrows|follow)$/.exec(query0.get('steer')||'')||[''])[0], ROAD=34;   // (wA at the edge the finger can ask for; the rail is at 42)
+    if(STEER&&sym.wTheta!==undefined&&sym.wA!==undefined) document.body.classList.add('steer-'+STEER);
+    const s16=a=>((m._emulator_read_mem(e,a)|m._emulator_read_mem(e,a+1)<<8)<<16>>16)/256;
+    let target=null;                                    // (follow: where across the road, or no finger)
+    const followStep=()=>{ const a=s16(sym.wA), th=s16(sym.wTheta+1), want=Math.max(-12,Math.min(12,(target-a)*.35));
+      src.touch.left=th>want+.6?1:0; src.touch.right=th<want-.6?1:0; apply(); };
+    const trial=(el,ev)=>{ const g=game(); if(!STEER||!g||g.menu) return false;
+      const b=el.getBoundingClientRect(), at=Math.max(-1,Math.min(1,((ev.clientX-b.left)/b.width-.5)*2));   // -1 .. 1 across it
+      src.touch.up=src.touch.down=0;
+      if(STEER==='arrows'){ steer=at<0?-1:1; pad.dataset.side=steer<0?'left':'right'; steerN=0; steerPulse(); }
+      else { steer=0; const to=Math.max(-1,Math.min(1,at/.8)); target=to*ROAD; laneCar.style.left=50+40*to+'%'; laneCar.classList.add('held'); }
+      return true; };
+    const laneCar=document.getElementById('laneCar');
+    const trialOff=()=>{ target=null; delete pad.dataset.side; laneCar.style.left=''; laneCar.classList.remove('held'); };
+    const pad=document.getElementById('stick');
     const stickOn=el=>{ let id=null, x0=0, y0=0;
       const dirs=(dx,dy)=>{ const lv=Math.min(1,Math.max(0,(Math.abs(dx)-DEAD)/(REACH-DEAD)));
         if(Math.sign(dx)!==Math.sign(steer)) steerAcc=steerAvg=0;
@@ -331,12 +367,12 @@ const NUMPAD={Numpad8:'ArrowUp',Numpad2:'ArrowDown',Numpad5:'ArrowDown',Numpad4:
         const tall=Math.abs(dy)>TALL&&Math.abs(dy)>Math.abs(dx); src.touch.up=tall&&dy<0?1:0; src.touch.down=tall&&dy>0?1:0; apply(); };
       const show=(dx,dy,on)=>{ if(el.id!=='stick') return; knob.style.opacity=on?.7:0; knob.style.transform=`translate(${dx}px,${dy}px)`; };
       el.addEventListener('pointerdown',ev=>{ if(id!==null) return; ac.resume(); id=ev.pointerId; x0=ev.clientX; y0=ev.clientY;
-        try{el.setPointerCapture(id);}catch(err){} dirs(0,0); show(0,0,true); ev.preventDefault(); });
-      el.addEventListener('pointermove',ev=>{ if(ev.pointerId!==id) return; let dx=ev.clientX-x0, dy=ev.clientY-y0;
+        try{el.setPointerCapture(id);}catch(err){} if(!trial(el,ev)){dirs(0,0); show(0,0,true);} ev.preventDefault(); });
+      el.addEventListener('pointermove',ev=>{ if(ev.pointerId!==id) return; if(trial(el,ev)){ev.preventDefault(); return;} let dx=ev.clientX-x0, dy=ev.clientY-y0;
         if(dx>REACH){x0+=dx-REACH;dx=REACH;} if(dx<-REACH){x0+=dx+REACH;dx=-REACH;}
         if(dy>REACH){y0+=dy-REACH;dy=REACH;} if(dy<-REACH){y0+=dy+REACH;dy=-REACH;}
         dirs(dx,dy); show(dx,dy,true); ev.preventDefault(); });
-      for(const t of ['pointerup','pointercancel','lostpointercapture']) el.addEventListener(t,ev=>{ if(ev.pointerId!==id) return; id=null; dirs(0,0); show(0,0,false); }); };
+      for(const t of ['pointerup','pointercancel','lostpointercapture']) el.addEventListener(t,ev=>{ if(ev.pointerId!==id) return; id=null; trialOff(); dirs(0,0); show(0,0,false); }); };
     stickOn(document.getElementById('stick')); stickOn(cv);
     const pollPad=()=>{
       const p={}, pads=navigator.getGamepads?navigator.getGamepads():[];
@@ -356,6 +392,7 @@ const NUMPAD={Numpad8:'ArrowUp',Numpad2:'ArrowDown',Numpad5:'ArrowDown',Numpad4:
     const HINTS=matchMedia('(pointer: coarse)').matches
       ? {menu:'Menu: drag up or down to pick a line, left or right to change it; GAS starts', race:'Drag left or right to steer; hold GAS; BRAKE slows you; BOOST once a lap'}
       : {menu:'X or Enter starts', race:raceKeys?'←→ steer · ↑ or Space: gas · ↓ brake · Enter: boost · Enter + left Shift: menu':'←→ steer · X or Space: gas · Z or ↓: brake · ↑ boost · Enter+Shift: menu'};
+    if(document.body.className.includes('steer-')) HINTS.race='Hold GAS · BOOST once a lap';   // (the pad shows how to steer)
     const showMsg=()=>{const now=performance.now(); let t, act=false;
       if(now<noteUntil) t=note; else if(raceLine){t=raceLine; act=true;} else if(endLine){t=endLine; act=true;} else if(played&&ac.state!=='running') t=NOSOUND;
       else if(ghostLine) t=ghostLine;
