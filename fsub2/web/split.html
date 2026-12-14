@@ -25,7 +25,7 @@ body.classic canvas{box-shadow:none;border-radius:0;background:#000}
 .keys kbd{font:bold 12px sans-serif;color:#ddd;background:#222;border:1px solid #666;border-radius:5px;padding:1px 6px}
 </style></head><body>
 <div id="wrap">
-  <div id="top"><a id="solo" href="./" title="Back to the one-player page (and the lobby, for a race against another browser)">1 PLAYER</a><button id="menuBtn" title="Both players back to the menu. Key: Esc or Backspace">MENU</button><span id="msg">Loading…</span><button id="skinBtn" title="The screen's skin: LCD, Smooth or Classic. Key: L">SKIN</button><button id="fs" title="Key: F">FULL</button></div>
+  <div id="top"><a id="solo" href="./" title="Back to the one-player page (and the lobby, for a race against another browser)">1 PLAYER</a><button id="menuBtn" title="Both players back to the menu. Key: Esc">MENU</button><span id="msg">Loading…</span><button id="skinBtn" title="The screen's skin: LCD, Smooth or Classic. Key: L">SKIN</button><button id="fs" title="Key: F">FULL</button></div>
   <div id="screens">
     <div class="seat"><canvas id="screen1" width="160" height="144"></canvas>
       <div class="keys"><b>PLAYER 1</b><br><kbd>←</kbd> <kbd>→</kbd> steer · <kbd>↑</kbd> accelerate · <kbd>↓</kbd> brake · <kbd>Enter</kbd> boost</div></div>
@@ -112,7 +112,8 @@ const KEYS=['up','down','left','right','A','B','select','start'];
       if(ev.ctrlKey||ev.metaKey||ev.altKey) return;
       if(ev.code==='KeyF'){if(!ev.repeat) toggleFS(); ev.preventDefault(); return;}
       if(ev.code==='KeyL'){if(!ev.repeat) nextLook(); ev.preventDefault(); return;}
-      if(ev.code==='Escape'||ev.code==='Backspace'){toMenu(); ev.preventDefault(); return;}
+      if(ev.code==='Escape'){   // (not Backspace: it is next to Enter, player 1's boost)
+        toMenu(); ev.preventDefault(); return;}
       for(const g of gbs){const k=SEATS[g.i][codeOf(ev)]; if(k){g.held[k]=1; apply(g); ev.preventDefault();}}});
     addEventListener('keyup',ev=>{for(const g of gbs){const k=SEATS[g.i][codeOf(ev)]; if(k){g.held[k]=0; apply(g); ev.preventDefault();}}});
     addEventListener('blur',()=>{for(const g of gbs){g.held={}; apply(g);}});
@@ -194,7 +195,7 @@ const KEYS=['up','down','left','right','A','B','select','start'];
       else if(goal==='menu') t='Menu: either player picks TRACK, RIVALS and COLOUR for both; CAR is your own · Enter or Tab starts the race';
       else if(!gbs[0].cable.role) t='Linking the two Game Boys…';
       else if(over(gbs[0])||over(gbs[1])){t='Enter or Tab: the same race again · Esc: back to the menu'; act=true;}
-      else t='Esc (or Backspace): back to the menu · F: fullscreen · L: skin';
+      else t='Esc: back to the menu · F: fullscreen · L: skin';
       if(msg.textContent!==t) msg.textContent=t; msg.classList.toggle('act',act);};
     let last=0;
     const raf=ms=>{requestAnimationFrame(raf); pollPads(); linkStep(()=>together(ms)); showMsg();

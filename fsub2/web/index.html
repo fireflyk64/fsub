@@ -138,11 +138,11 @@ p{margin:.5em 0} a{color:#8af}
 <div class="keys"><h3>Keys</h3>
 <table>
 <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>steer (a little in the air, too)</td></tr>
-<tr><td><kbd>↑</kbd></td><td>gas (or Space, or X)</td></tr>
+<tr><td><kbd>↑</kbd> or <kbd>Space</kbd></td><td>gas (or X)</td></tr>
 <tr><td><kbd>↓</kbd></td><td>brake (or Z); in the air, nose up: you fly further</td></tr>
 <tr><td><kbd>Enter</kbd></td><td>boost; in the air, nose down: you land sooner</td></tr>
-<tr><td><kbd>Enter</kbd> + <kbd>Shift</kbd></td><td>back to the menu</td></tr>
-<tr><td><kbd>Shift</kbd></td><td>engine sound on or off</td></tr>
+<tr><td><kbd>Enter</kbd> + <kbd>left Shift</kbd></td><td>back to the menu</td></tr>
+<tr><td><kbd>left Shift</kbd></td><td>engine sound on or off; after a race, the menu</td></tr>
 <tr><td><kbd>F</kbd> <kbd>L</kbd></td><td>full screen · the screen's look</td></tr>
 </table>
 <p>The number pad and gamepads work too. In the menu, the arrows choose and Enter starts.</p></div>
@@ -208,7 +208,7 @@ setLook(screen.look);
 let note='', noteUntil=0, raceLine='', endLine='', ghostLine='', menuBest=()=>'', where=()=>null, toggleGuide=()=>{}, onGameFrame=()=>{};
 const say=(t,ms=2500)=>{note=t; noteUntil=performance.now()+ms;};
 const msg=document.getElementById('msg');
-const keyMap={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',KeyZ:'A',Space:'B',KeyX:'B',Enter:'start',ShiftLeft:'select',ShiftRight:'select'};
+const keyMap={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',KeyZ:'A',Space:'B',KeyX:'B',Enter:'start',ShiftLeft:'select'};   // (not the right Shift: it is next to Enter, the boost, and the two together are the way to the menu)
 // The number pad is the arrows too (5 as well as 2 for down), and its Enter is Enter, Num Lock on or off.
 const NUMPAD={Numpad8:'ArrowUp',Numpad2:'ArrowDown',Numpad5:'ArrowDown',Numpad4:'ArrowLeft',Numpad6:'ArrowRight',NumpadEnter:'Enter'}, codeOf=ev=>NUMPAD[ev.code]||ev.code;
 (async()=>{
@@ -249,10 +249,10 @@ const NUMPAD={Numpad8:'ArrowUp',Numpad2:'ArrowDown',Numpad5:'ArrowDown',Numpad4:
     // is free then; in the menu and once a race is over it is Start, though not for a second
     // after the end (a boost pressed at the flag would start the race again).  The other keys
     // are as ever.  (A build that does not say where it is has the Game Boy's keys: keyMap.)
-    const held={}, SHIFTS=['ShiftLeft','ShiftRight'], raceKeys=sym.wInMenu!==undefined&&sym.wState!==undefined;
+    const held={}, raceKeys=sym.wInMenu!==undefined&&sym.wState!==undefined;
     const phase=()=>!raceKeys?'':m._emulator_read_mem(e,sym.wInMenu)===1?'menu':m._emulator_read_mem(e,sym.wState)<2?'race':'over';   // (wState: 0 racing, 1 the grid, 2 past the flag, 3 out)
     let phaseWas='', overAt=0;
-    const roleOf=c=>{const p=phase(), shift=SHIFTS.some(k=>k in held);
+    const roleOf=c=>{const p=phase(), shift='ShiftLeft' in held;
       if(c==='ArrowUp'&&(p==='race'||p==='over')) return 'B';
       if(c==='Enter'&&!shift&&p==='race') return 'up';
       if(c==='Enter'&&!shift&&p==='over'&&(phaseWas!=='over'||performance.now()-overAt<1000)) return null;
@@ -280,7 +280,7 @@ const NUMPAD={Numpad8:'ArrowUp',Numpad2:'ArrowDown',Numpad5:'ArrowDown',Numpad4:
       const c=codeOf(ev); if(!(c in keyMap)) return; ev.preventDefault();
       if(ev.repeat&&c in held) return;                // (a key keeps what it was pressed as)
       held[c]=roleOf(c);
-      if(SHIFTS.includes(c)&&held.Enter) held.Enter='start';   // (Enter and Shift, in either order: the menu)
+      if(c==='ShiftLeft'&&held.Enter) held.Enter='start';   // (Enter and left Shift, in either order: the menu)
       keysSet();});
     addEventListener('keyup',ev=>{const c=codeOf(ev); if(!(c in held)) return; delete held[c]; keysSet(); ev.preventDefault();});
     // How to play, over the game: HELP opens and shuts it, its x and Esc shut it.  The game goes
@@ -354,7 +354,7 @@ const NUMPAD={Numpad8:'ArrowUp',Numpad2:'ArrowDown',Numpad5:'ArrowDown',Numpad4:
     const NOSOUND='Sound is off: tap or press a key';
     const HINTS=matchMedia('(pointer: coarse)').matches
       ? {menu:'Menu: drag up or down to pick a line, left or right to change it; GAS starts', race:'Drag left or right to steer; hold GAS; BRAKE slows you; BOOST once a lap'}
-      : {menu:'X or Enter starts', race:raceKeys?'←→ steer · ↑ gas · ↓ brake · Enter: boost · Enter+Shift: menu':'←→ steer · X or Space: gas · Z or ↓: brake · ↑ boost · Enter+Shift: menu'};
+      : {menu:'X or Enter starts', race:raceKeys?'←→ steer · ↑ or Space: gas · ↓ brake · Enter: boost · Enter + left Shift: menu':'←→ steer · X or Space: gas · Z or ↓: brake · ↑ boost · Enter+Shift: menu'};
     const showMsg=()=>{const now=performance.now(); let t, act=false;
       if(now<noteUntil) t=note; else if(raceLine){t=raceLine; act=true;} else if(endLine){t=endLine; act=true;} else if(played&&ac.state!=='running') t=NOSOUND;
       else if(ghostLine) t=ghostLine;
@@ -462,7 +462,7 @@ const NUMPAD={Numpad8:'ArrowUp',Numpad2:'ArrowDown',Numpad5:'ArrowDown',Numpad4:
       const what=d.state===1?`${ord(d.place)} · ${TRACKS[d.track]} in the ${CARS[d.car||0]} ${clock(d.total)}`+(d.lapTimes.length>1?` (best lap ${clock(d.bestLap)})`:'')
         :d.state===3?`Out: not ${ord(needed||5)} or better by the line`:`Wrecked: the health ran out`;
       const rec=d.record.race?' · ★ a record: your new ghost':d.record.lap?' · ★ a lap record':'';
-      endLine=what+rec+(touchy?' · START: again · SELECT: menu':' · Enter: again · Shift: menu'); }
+      endLine=what+rec+(touchy?' · START: again · SELECT: menu':' · Enter: again · left Shift: menu'); }
     window.__gb.endOfRace=endOfRace;   // (for the tests)
     const endHelp=()=>{ if(endLine&&(rd(sym.hMenu)||rd(sym.hCount)||!rd(sym.hState))) endLine=''; };
     const ghostBtn=document.getElementById('ghostBtn');

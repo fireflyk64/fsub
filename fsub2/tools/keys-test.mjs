@@ -63,6 +63,9 @@ await wr("wBoosts", 1); await press("Enter");
 check("race: Enter, with the up arrow held, fires the boost", await rd("wBoosts") === 0 && await rd("wBoost") > 0, await rd("wBoost"));
 check("race: ... and the race goes on", await rd("wInMenu") === 0 && await rd("wState") === 0 && await speedHi() >= 4);
 await press("ShiftLeft"); check("race: Shift is the engine's sound, as before", await rd("wEngine") !== engine); await press("ShiftLeft");
+const engineWas = await rd("wEngine");
+for (const [a, b] of [["Enter", "ShiftRight"], ["ShiftRight", "Enter"]]) for (let i = 0; i < 3; i++) { await down(a); await sleep(0.06); await down(b); await sleep(0.1); await up(a); await up(b); await sleep(0.06); }
+await sleep(0.6); check("race: mashing Enter and the right Shift together is not the way to the menu, nor the engine's sound", await rd("wInMenu") === 0 && await rd("wEngine") === engineWas);
 await up("ArrowUp"); await sleep(0.5);
 // (read once nobody has taken the wheel: for a few frames off a rail the game ignores the keys)
 const keys = async (k) => { await down(k); let v = 0, none = 0; for (let i = 0; i < 12 && !v; i++) { await sleep(0.05); v = await rd("wDKeys"); if (!v && await rd("wNoControl")) none++; } await up(k); await sleep(0.1); return [k, v, none]; };
@@ -87,7 +90,9 @@ const over = await until("wState", (v) => v >= 2, 6); await up("Enter"); await s
 check("wrecked, Enter held and pressed again at once: still there", over && await rd("wInMenu") === 0 && await rd("wState") >= 2, await rd("wState"));
 await sleep(1); await press("Enter");
 check("after the race: Enter is the same race again", await until("wState", (v) => v < 2, 4) && await rd("wInMenu") === 0);
-await until("wState", (v) => v === 0); await wr("wHealth", 0); await until("wState", (v) => v >= 2, 6); await sleep(0.5); await press("ShiftLeft");
-check("after the race: Shift is the menu", await until("wInMenu", (v) => v === 1, 4));
+await until("wState", (v) => v === 0); await wr("wHealth", 0); await until("wState", (v) => v >= 2, 6); await sleep(0.5); await press("ShiftRight"); await sleep(0.5);
+check("after the race: the right Shift does nothing", await rd("wInMenu") === 0 && await rd("wState") >= 2);
+await press("ShiftLeft");
+check("after the race: the left Shift is the menu", await until("wInMenu", (v) => v === 1, 4));
 await browser.close();
 console.log(failures ? `${failures} FAILED` : "all ok"); process.exit(failures ? 1 : 0);

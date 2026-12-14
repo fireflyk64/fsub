@@ -101,6 +101,8 @@ const heard = [0, 0];
 for (let i = 0; i < 40; i++) { const s = await both(0xff26); heard[0] |= s[0]; heard[1] |= s[1]; await sleep(0.05); }
 check("the song plays on player 1's Game Boy only; player 2's keeps its engine", (heard[0] & 5) !== 0 && (heard[1] & 5) === 0 && (heard[1] & 2) !== 0, heard.map((h) => (h & 15).toString(2)));
 await page.keyboard.up("ArrowUp"); await page.keyboard.up("KeyW");
+await press("Backspace"); await press("ShiftRight"); await sleep(0.8);
+check("Backspace and the right Shift, beside player 1's Enter, do not leave the race", (await both("wInMenu")).join() === "0,0");
 if (process.env.VERBOSE) console.log("  keys held while driving (hKeys):", keysNow);
 
 // The same race again (the race made over on player 2's Game Boy, to try it): both start again,
