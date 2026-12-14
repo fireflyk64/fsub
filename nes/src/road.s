@@ -1542,7 +1542,7 @@ near:
     bit wS + 1
     bpl :+
     adc #1                                  ; (carry clear)
-:   sta MMC5_PRG8
+:   BANK8_A
     ; far stripes: FarRows + 16 * (distance / 16 & 255)
     lda wS + 2
     sta rT0
