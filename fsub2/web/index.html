@@ -36,15 +36,19 @@ body.classic canvas{box-shadow:none;border-radius:0;background:#000}
 #gas.cue-off{opacity:.35}
 #stick.cue-left::after,#stick.cue-right::after{position:absolute;top:50%;transform:translateY(-50%);font-size:44px;color:#8af}
 #stick.cue-left::after{content:"◀";left:10px} #stick.cue-right::after{content:"▶";right:10px}
-/* (steering on trial: ?steer=arrows, ?steer=follow) */
-.steer-arrows #stick span{display:none}
+/* The steering pad says how in pictures: a road with the ship (follow), two arrows with a thumb
+   between (the thumb pad), two halves (arrows); and in the menu, where a drag picks and changes a
+   line whichever it is, the four ways. */
+#stick>svg{display:none;width:min(120px,60%);height:auto;pointer-events:none}
+body.inmenu #stick>svg.four,body:not(.inmenu).steer-drag #stick>svg.two{display:block}
+body.inmenu #stick::before,body.inmenu #stick::after,body.inmenu #lane{display:none!important}
 .steer-arrows #stick{border-style:solid}
 .steer-arrows #stick::before,.steer-arrows #stick::after{content:"◀\FE0E";flex:1;height:100%;display:flex;align-items:center;justify-content:center;font-size:48px;color:#8af;border-radius:16px 0 0 16px}
 .steer-arrows #stick::after{content:"▶\FE0E";border-left:2px solid #555;border-radius:0 16px 16px 0}
 .steer-arrows #stick[data-side=left]::before,.steer-arrows #stick[data-side=right]::after{background:#357}
 /* follow: no words, a road with the ship on it, which goes along under the finger */
 #lane{display:none}
-.steer-follow #stick{border-style:solid;overflow:hidden} .steer-follow #stick span{display:none}
+.steer-follow #stick{border-style:solid;overflow:hidden}
 .steer-follow #lane{display:block;position:absolute;inset:0;pointer-events:none}
 #lane>svg{position:absolute;inset:0;width:100%;height:100%}
 #laneCar{position:absolute;left:50%;bottom:24%;width:112px;margin-left:-56px;display:flex;align-items:center;justify-content:space-between;transition:left .12s;opacity:.75}
@@ -59,15 +63,28 @@ button.on{background:#555;border-color:#aaa}
 #more,#rom,#romgb,#other,#splitBtn{flex:none;font:bold 12px sans-serif;padding:9px 12px;border-radius:9px;border:2px solid #666;background:#222;color:#8af;text-decoration:none;white-space:nowrap}
 #boost{grid-column:1/3}
 /* Split screen (split.html) is two players at one keyboard: not offered on a touch screen. */
-@media (pointer:coarse){#splitBtn{display:none}}
+/* A touch screen: six thin buttons on one line (an iPhone 12 mini is 375 wide), the four-way arrow (the thumb pad) in
+   place of FULL (iPhones have no full screen for a page), and the line of text only while it has
+   something to say: what a race with somebody asks for on a line of its own, a passing note over
+   the picture's top, so that nothing moves for it. */
+.short,#padBtn{display:none} .ways{width:15px;height:15px;vertical-align:-3px}
+@media (pointer:coarse){
+  .long,#splitBtn,#fs,#more,#rom,#romgb,#other{display:none} .short{display:inline} #padBtn{display:block}
+  #top{position:relative;flex-wrap:wrap;gap:5px;padding:5px 6px 2px}
+  #top button{flex:1 1 auto;max-width:130px;padding:8px 5px;font-size:11px;border-width:1px;border-radius:8px;white-space:nowrap}
+  #padBtn{line-height:0} #padBtn .ways{width:18px;height:18px;margin:-3px 0}
+  #padBtn.on{border-color:#8af;color:#8af;background:#222}
+  #top #msg{order:9;flex:1 1 100%;min-width:0;white-space:normal}
+  #top #msg:empty{display:none}
+  #top #msg:not(.act){position:absolute;z-index:3;top:100%;left:50%;transform:translate(-50%,10px);width:max-content;max-width:94vw;padding:4px 10px;border-radius:7px;background:#000d;color:#ddd;pointer-events:none}
+}
 /* Not room for everything in the top bar: the downloads and the Prototype are in HELP as well. */
 @media (max-width:1320px){#rom,#romgb,#other{display:none}}
 /* A narrow screen: the buttons on one row, the message on its own below them. */
 @media (max-width:520px){
   #top{flex-wrap:wrap;gap:6px;padding:5px 6px 2px}
   #top button,#more{padding:7px 8px}
-  #more{display:none}   /* (in HELP) */
-  #splitBtn{display:none}
+  #more,#splitBtn{display:none}   /* (in HELP) */
   #guideBtn,#ghostBtn{order:10}
   #msg{order:9;flex:1 1 220px;min-width:0;white-space:normal}
 }
@@ -76,7 +93,8 @@ button.on{background:#555;border-color:#aaa}
 /* Wide screens (a phone on its side, a desktop): pads either side of the picture. */
 @media (min-aspect-ratio: 11/10){
   #wrap{flex-direction:row;flex-wrap:wrap;justify-content:center;align-content:flex-start}
-  #top{order:0;height:44px}
+  #top{order:0;height:44px;flex-wrap:nowrap}
+  #top #msg.act{order:0;flex:1 1 0}
   canvas{order:2;height:auto;width:min(calc((100dvh - 56px - 2*var(--bz))*160/144),calc(var(--gw)*.56 - 2*var(--bz)));margin:var(--bz)}
   #pads{display:contents}
   #stick{order:1;height:calc(100dvh - 68px);margin:6px;max-width:calc(var(--gw)*.22)}
@@ -140,10 +158,10 @@ body.lobby #lobby{transform:none}
 p{margin:.5em 0} a{color:#8af}
 </style></head><body>
 <div id="wrap">
-  <div id="top"><button data-k="select">SELECT</button><button data-k="start">START</button><span id="msg">Loading…</span><button id="helpBtn" title="How to play: the keys, the menu, the cars">HELP</button><button id="lobbyBtn" title="Chat, and race somebody in another browser">LOBBY<span class="dot" hidden></span></button><button id="ghostBtn" hidden title="Race your best time on this track: it comes back as the other car (set when you finish a race)">GHOST</button><button id="guideBtn" hidden title="The guide: what to press, and when, shown over the screen as you race. Key: G">GUIDE</button><button id="skinBtn" title="The screen's skin: LCD, Smooth (no lines between the dots) or Classic (the plain pixels). Key: L">SKIN</button><button id="fs">FULL</button><a id="splitBtn" href="split.html" title="Two players at this keyboard, side by side: player 1 on the arrow keys, player 2 on W A S D (no network needed)">2P SPLIT SCREEN</a><a id="rom" href="../fsub/fsub.gbc" download="fsub.gbc" title="The game for the Game Boy Color, fsub.gbc: for a Game Boy Color flash cart, or any Game Boy Color emulator (a handheld's Roms/GBC folder)">.gbc ROM</a><a id="romgb" href="../fsub/fsub.gb" download="fsub.gb" title="The same game for the original Game Boy, fsub.gb (30 pictures a second): for a Game Boy flash cart or emulator (a handheld's Roms/GB folder)">.gb ROM</a><a id="other" href="../fsub0/" title="The F-Sub Prototype, the first version, for the original Game Boy">Prototype</a><a id="more" href="../makingfsub/#f2" title="How fsub draws true corners on a Game Boy">How?</a></div>
+  <div id="top"><button data-k="select"><span class="long">SELECT</span><span class="short">SEL</span></button><button data-k="start">START</button><span id="msg">Loading…</span><button id="helpBtn" title="How to play: the keys, the menu, the cars">HELP</button><button id="lobbyBtn" title="Chat, and race somebody in another browser"><span class="long">LOBBY</span><span class="short">MULTI</span><span class="dot" hidden></span></button><button id="ghostBtn" hidden title="Race your best time on this track: it comes back as the other car (set when you finish a race)">GHOST</button><button id="guideBtn" hidden title="The guide: what to press, and when, shown over the screen as you race. Key: G">GUIDE</button><button id="skinBtn" title="The screen's skin: LCD, Smooth (no lines between the dots) or Classic (the plain pixels). Key: L">SKIN</button><button id="fs">FULL</button><button id="padBtn" title="Steer with the plain thumb pad in place of the road" aria-label="Thumb pad"><svg class="ways" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1L16 6H13V11H18V8L23 12L18 16V13H13V18H16L12 23L8 18H11V13H6V16L1 12L6 8V11H11V6H8Z" fill="currentColor"/></svg></button><a id="splitBtn" href="split.html" title="Two players at this keyboard, side by side: player 1 on the arrow keys, player 2 on W A S D (no network needed)">2P SPLIT SCREEN</a><a id="rom" href="../fsub/fsub.gbc" download="fsub.gbc" title="The game for the Game Boy Color, fsub.gbc: for a Game Boy Color flash cart, or any Game Boy Color emulator (a handheld's Roms/GBC folder)">.gbc ROM</a><a id="romgb" href="../fsub/fsub.gb" download="fsub.gb" title="The same game for the original Game Boy, fsub.gb (30 pictures a second): for a Game Boy flash cart or emulator (a handheld's Roms/GB folder)">.gb ROM</a><a id="other" href="../fsub0/" title="The F-Sub Prototype, the first version, for the original Game Boy">Prototype</a><a id="more" href="../makingfsub/#f2" title="How fsub draws true corners on a Game Boy">How?</a></div>
   <canvas id="screen" width="160" height="144"></canvas>
   <div id="pads">
-    <div id="stick"><span>drag here, or on the picture, to steer</span><div id="knob"></div><div id="lane" aria-hidden="true"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M43 0H57L90 100H10Z" fill="#34363d"/><path d="M43 0L10 100M57 0L90 100" stroke="#ccc" stroke-width="3" stroke-dasharray="7 5" vector-effect="non-scaling-stroke" fill="none"/><path d="M50 0V100" stroke="#888" stroke-width="2" stroke-dasharray="10 12" vector-effect="non-scaling-stroke"/></svg><div id="laneCar"><svg width="20" height="32" viewBox="0 0 20 32"><path class="way" d="M15 4L4 16L15 28" fill="none" stroke="#8af" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg><svg width="44" height="44" viewBox="0 0 44 44"><path d="M22 2L29 22L42 36L30 34L22 42L14 34L2 36L15 22Z" fill="#eee" stroke="#111" stroke-width="2" stroke-linejoin="round"/><path d="M22 13L26 25H18Z" fill="#456"/></svg><svg width="20" height="32" viewBox="0 0 20 32"><path class="way" d="M5 4L16 16L5 28" fill="none" stroke="#8af" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div></div>
+    <div id="stick" aria-label="Steering pad"><svg class="four" viewBox="0 0 120 120" aria-hidden="true"><path d="M46 24L60 10L74 24M46 96L60 110L74 96M24 46L10 60L24 74M96 46L110 60L96 74" fill="none" stroke="#8af" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="60" cy="60" r="17" fill="#8af" opacity=".55"/></svg><svg class="two" viewBox="0 0 120 60" aria-hidden="true"><path d="M24 12L8 30L24 48M96 12L112 30L96 48" fill="none" stroke="#8af" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="60" cy="30" r="17" fill="#8af" opacity=".55"/></svg><div id="knob"></div><div id="lane" aria-hidden="true"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M43 0H57L90 100H10Z" fill="#34363d"/><path d="M43 0L10 100M57 0L90 100" stroke="#ccc" stroke-width="3" stroke-dasharray="7 5" vector-effect="non-scaling-stroke" fill="none"/><path d="M50 0V100" stroke="#888" stroke-width="2" stroke-dasharray="10 12" vector-effect="non-scaling-stroke"/></svg><div id="laneCar"><svg width="20" height="32" viewBox="0 0 20 32"><path class="way" d="M15 4L4 16L15 28" fill="none" stroke="#8af" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg><svg width="44" height="44" viewBox="0 0 44 44"><path d="M22 2L29 22L42 36L30 34L22 42L14 34L2 36L15 22Z" fill="#eee" stroke="#111" stroke-width="2" stroke-linejoin="round"/><path d="M22 13L26 25H18Z" fill="#456"/></svg><svg width="20" height="32" viewBox="0 0 20 32"><path class="way" d="M5 4L16 16L5 28" fill="none" stroke="#8af" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div></div>
     <div id="acts"><button id="boost" data-k="up">BOOST</button><button id="brake" data-k="A">BRAKE</button><button id="gas" data-k="B">GAS</button></div>
   </div>
   <div id="help" role="dialog" aria-label="How to play" hidden><div id="helpHead"><b>How to play</b><button id="helpClose" title="Close (Esc)" aria-label="Close">&times;</button></div>
@@ -160,7 +178,7 @@ p{margin:.5em 0} a{color:#8af}
 </table>
 <p>The number pad and gamepads work too. In the menu, the arrows choose and Enter starts.</p></div>
 <div class="touch"><h3>Touch</h3>
-<p>Drag left or right to steer. GAS, BRAKE and BOOST are under your other thumb. In the menu, drag to choose and press GAS to start. START + SELECT goes back to the menu.</p></div>
+<p>Slide your thumb across the road on the pad and the car follows it. GAS, BRAKE and BOOST are for the other thumb. In the menu, drag to choose and press GAS to start.</p><p>SEL + START goes back to the menu. <svg class="ways" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1L16 6H13V11H18V8L23 12L18 16V13H13V18H16L12 23L8 18H11V13H6V16L1 12L6 8V11H11V6H8Z" fill="currentColor"/></svg> at the top swaps the road for a plain steering pad.</p></div>
 <h3>Racing</h3>
 <ul>
 <li><b>Boost:</b> you start with one and get another every lap. Braking just before a bend, then back on the gas, gives you a short one free.</li>
@@ -178,7 +196,7 @@ p{margin:.5em 0} a{color:#8af}
 <h3>Two players</h3>
 <ul>
 <li class="keys"><b>One keyboard:</b> <a href="split.html">2P split screen</a>.</li>
-<li><b>Online:</b> open the LOBBY and press Race next to a name, or Invite a friend and send them the link. Then both press GAS. Keep the page in front, or the link drops.</li>
+<li><b>Online:</b> open <span class="long">the LOBBY</span><span class="short">MULTI</span> and press Race next to a name, or Invite a friend and send them the link. Then both press GAS. Keep the page in front, or the link drops.</li>
 </ul>
 <p class="small">Play it on a Game Boy: <a id="rom2" href="../fsub/fsub.gbc" download="fsub.gbc">fsub.gbc (Color)</a> · <a id="rom2gb" href="../fsub/fsub.gb" download="fsub.gb">fsub.gb (original)</a><br>
 <a href="../makingfsub/#f2">How it was made</a> · <a href="../fsub0/">the first version</a> · emulator: <a href="https://github.com/binji/binjgb">binjgb</a> (MIT)</p>
@@ -279,6 +297,7 @@ const NUMPAD={Numpad8:'ArrowUp',Numpad2:'ArrowDown',Numpad5:'ArrowDown',Numpad4:
       if(p==='menu') for(const c in held) held[c]=null;
       else if(phaseWas==='menu'&&held.ArrowUp) held.ArrowUp='B';
       if(p==='over') overAt=performance.now();
+      document.body.classList.toggle('inmenu',p==='menu');
       phaseWas=p; keysSet();};
     const wrap=document.getElementById('wrap');
     const toggleFS=()=>{ try{ if(document.fullscreenElement||document.webkitFullscreenElement){(document.exitFullscreen||document.webkitExitFullscreen).call(document);}
@@ -338,20 +357,24 @@ const NUMPAD={Numpad8:'ArrowUp',Numpad2:'ArrowDown',Numpad5:'ArrowDown',Numpad4:
         on=has<want&&steerAvg<want?1:0; }
       else {steerAcc+=lv; if(steerAcc>=1){steerAcc-=1; on=1;}}   // (a build without the wheel's address)
       src.touch.left=on&&steer<0?1:0; src.touch.right=on&&steer>0?1:0; apply(); };
-    // Two other ways to steer, to be tried (?steer=arrows, ?steer=follow; the drag above is the
-    // page's own).  In a race only, the menu is dragged as ever, and up and down do nothing (a
-    // thumb that wandered up fired the boost, and one that wandered down braked):
-    //   arrows  the pad's (or picture's) left half is the left arrow held, its right half the
-    //           right one; let go, the wheel comes straight, as on a keyboard
+    // That drag is the thumb pad (the four-way arrow at the top of a touch screen; ?steer=drag), and not the page's
+    // first choice any more (the owner, on a phone: "really twitchy and unpleasant").  In a race:
     //   follow  the car goes to the place across the road where the finger is across the pad;
-    //           the page works the arrows (as tools/run.cjs's drivers do)
-    const STEER=(/^(arrows|follow)$/.exec(query0.get('steer')||'')||[''])[0], ROAD=34;   // (wA at the edge the finger can ask for; the rail is at 42)
-    if(STEER&&sym.wTheta!==undefined&&sym.wA!==undefined) document.body.classList.add('steer-'+STEER);
+    //           the page works the arrows (as tools/run.cjs's drivers do).  The default
+    //   arrows  (?steer=arrows) the pad's (or picture's) left half is the left arrow held, its
+    //           right half the right one; let go, the wheel comes straight, as on a keyboard
+    // In these two, up and down do nothing (a thumb that wandered up fired the boost, and one that
+    // wandered down braked).  The menu is dragged whichever it is.
+    const ROAD=34, canFollow=raceKeys&&sym.wTheta!==undefined&&sym.wA!==undefined;   // (wA at the edge the finger can ask for; the rail is at 42)
+    let STEER='drag';
+    const setSteer=v=>{ STEER=canFollow?v:'drag'; trialOff(); steer=0; src.touch.left=src.touch.right=0; apply();
+      for(const k of ['follow','arrows','drag']) document.body.classList.toggle('steer-'+k,STEER===k);
+      document.getElementById('padBtn').classList.toggle('on',STEER==='drag'); };
     const s16=a=>((m._emulator_read_mem(e,a)|m._emulator_read_mem(e,a+1)<<8)<<16>>16)/256;
     let target=null;                                    // (follow: where across the road, or no finger)
     const followStep=()=>{ const a=s16(sym.wA), th=s16(sym.wTheta+1), want=Math.max(-12,Math.min(12,(target-a)*.35));
       src.touch.left=th>want+.6?1:0; src.touch.right=th<want-.6?1:0; apply(); };
-    const trial=(el,ev)=>{ const g=game(); if(!STEER||!g||g.menu) return false;
+    const trial=(el,ev)=>{ const g=game(); if(STEER==='drag'||!g||g.menu) return false;
       const b=el.getBoundingClientRect(), at=Math.max(-1,Math.min(1,((ev.clientX-b.left)/b.width-.5)*2));   // -1 .. 1 across it
       src.touch.up=src.touch.down=0;
       if(STEER==='arrows'){ steer=at<0?-1:1; pad.dataset.side=steer<0?'left':'right'; steerN=0; steerPulse(); }
@@ -374,6 +397,9 @@ const NUMPAD={Numpad8:'ArrowUp',Numpad2:'ArrowDown',Numpad5:'ArrowDown',Numpad4:
         dirs(dx,dy); show(dx,dy,true); ev.preventDefault(); });
       for(const t of ['pointerup','pointercancel','lostpointercapture']) el.addEventListener(t,ev=>{ if(ev.pointerId!==id) return; id=null; trialOff(); dirs(0,0); show(0,0,false); }); };
     stickOn(document.getElementById('stick')); stickOn(cv);
+    { let v='follow'; try{ if(localStorage.getItem('fsub2:steer')==='drag') v='drag'; }catch(err){}
+      setSteer((/^(arrows|follow|drag)$/.exec(query0.get('steer')||'')||[v])[0]); }
+    document.getElementById('padBtn').addEventListener('click',()=>{ setSteer(STEER==='drag'?'follow':'drag'); try{localStorage.setItem('fsub2:steer',STEER);}catch(err){} });
     const pollPad=()=>{
       const p={}, pads=navigator.getGamepads?navigator.getGamepads():[];
       for(const g of pads){ if(!g||!g.connected) continue; const B=i=>g.buttons[i]&&g.buttons[i].pressed;
@@ -390,9 +416,8 @@ const NUMPAD={Numpad8:'ArrowUp',Numpad2:'ArrowDown',Numpad5:'ArrowDown',Numpad4:
     // gamepad may not count at all, so retry on every kind of input and say so while it is off.
     const NOSOUND='Sound is off: tap or press a key';
     const HINTS=matchMedia('(pointer: coarse)').matches
-      ? {menu:'Menu: drag up or down to pick a line, left or right to change it; GAS starts', race:'Drag left or right to steer; hold GAS; BRAKE slows you; BOOST once a lap'}
+      ? {menu:'', race:''}          // (a phone has no line to spare: the pad shows how, in pictures)
       : {menu:'X or Enter starts', race:raceKeys?'←→ steer · ↑ or Space: gas · ↓ brake · Enter: boost · Enter + left Shift: menu':'←→ steer · X or Space: gas · Z or ↓: brake · ↑ boost · Enter+Shift: menu'};
-    if(document.body.className.includes('steer-')) HINTS.race='Hold GAS · BOOST once a lap';   // (the pad shows how to steer)
     const showMsg=()=>{const now=performance.now(); let t, act=false;
       if(now<noteUntil) t=note; else if(raceLine){t=raceLine; act=true;} else if(endLine){t=endLine; act=true;} else if(played&&ac.state!=='running') t=NOSOUND;
       else if(ghostLine) t=ghostLine;
@@ -500,7 +525,7 @@ const NUMPAD={Numpad8:'ArrowUp',Numpad2:'ArrowDown',Numpad5:'ArrowDown',Numpad4:
       const what=d.state===1?`${ord(d.place)} · ${TRACKS[d.track]} in the ${CARS[d.car||0]} ${clock(d.total)}`+(d.lapTimes.length>1?` (best lap ${clock(d.bestLap)})`:'')
         :d.state===3?`Out: not ${ord(needed||5)} or better by the line`:`Wrecked: the health ran out`;
       const rec=d.record.race?' · ★ a record: your new ghost':d.record.lap?' · ★ a lap record':'';
-      endLine=what+rec+(touchy?' · START: again · SELECT: menu':' · Enter: again · left Shift: menu'); }
+      endLine=what+rec+(touchy?' · START: again · SEL: menu':' · Enter: again · left Shift: menu'); }
     window.__gb.endOfRace=endOfRace;   // (for the tests)
     const endHelp=()=>{ if(endLine&&(rd(sym.hMenu)||rd(sym.hCount)||!rd(sym.hState))) endLine=''; };
     const ghostBtn=document.getElementById('ghostBtn');

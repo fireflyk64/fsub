@@ -1,5 +1,5 @@
-// Headless test of steering by touch (web/index.html): the page's own drag, and the two on trial,
-// ?steer=arrows and ?steer=follow.  Run by tools/split-test.sh with TEST=touch-test.mjs.
+// Headless test of steering by touch (web/index.html): the page's own (the car follows the thumb),
+// the thumb pad (the four-way arrow) and ?steer=arrows; and of the bar at the top, one line on a small iPhone.  Run by tools/split-test.sh with TEST=touch-test.mjs.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -10,17 +10,29 @@ const browser = await chromium.launch({ headless: true, executablePath: process.
 let failures = 0;
 const check = (what, ok, detail) => { if (!ok) failures++; console.log(`${ok ? "ok  " : "FAIL"} ${what}${detail === undefined ? "" : ": " + JSON.stringify(detail)}`); };
 const sleep = (s) => new Promise((r) => setTimeout(r, s * 1000));
-for (const mode of ["", "arrows", "follow"]) {
-  const context = await browser.newContext({ viewport: { width: 390, height: 760 }, hasTouch: true, isMobile: true });
-  const page = await context.newPage(), cdp = await context.newCDPSession(page), name = mode || "drag (the page's own)";
+for (const mode of ["follow", "arrows", "drag"]) {
+  const context = await browser.newContext({ viewport: { width: 375, height: 629 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage(), cdp = await context.newCDPSession(page), name = mode;
   page.on("pageerror", (err) => check("no error in the page", false, String(err)));
-  const url = new URL(siteUrl + (process.env.QUERY || "")); if (mode) url.searchParams.set("steer", mode);
+  const url = new URL(siteUrl + (process.env.QUERY || "")); if (mode === "arrows") url.searchParams.set("steer", mode);   // (the others as a player gets them)
   await page.goto(url.href); await page.waitForFunction(() => window.__gb, null, { timeout: 30000 }); await sleep(0.8);
   const rd = (n, off = 0) => page.evaluate((a) => window.__gb.m._emulator_read_mem(window.__gb.e, a), sym[n] + off);
   const s16 = async (n, off = 0) => ((await rd(n, off) | await rd(n, off + 1) << 8) << 16 >> 16) / 256;
   const box = (q) => page.evaluate((q) => { const b = document.querySelector(q).getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; }, q);
   const S = await box("#stick"), G = await box("#gas"), at = (fx, fy = 0.5) => ({ x: S[0] + S[2] * fx, y: S[1] + S[3] * fy, id: 1 }), gas = { x: G[0] + G[2] / 2, y: G[1] + G[3] / 2, id: 2 };
   const touch = (type, ...touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
+  const steering = () => page.evaluate(() => ["follow", "arrows", "drag"].filter((k) => document.body.classList.contains("steer-" + k)).join());
+  if (mode === "follow") {
+    const bar = await page.evaluate(() => [...document.querySelectorAll("#top button")].filter((b) => b.offsetParent).map((b) => [b.innerText.trim() || b.getAttribute("aria-label"), b.offsetTop, b.scrollWidth <= b.clientWidth]));
+    check("the bar: SEL START HELP MULTI SKIN and the thumb pad's arrows, on one line, none cut off", bar.map((b) => b[0]).join(" ") === "SEL START HELP MULTI SKIN Thumb pad" && new Set(bar.map((b) => b[1])).size === 1 && bar.every((b) => b[2]), bar.map((b) => b[0]));
+    check("no line of text under it, and nothing scrolls", await page.evaluate(() => !document.getElementById("msg").offsetParent && document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight));
+    check("the car follows the thumb unless the player picks otherwise", await steering() === "follow");
+  } else if (mode === "drag") {
+    await page.tap("#padBtn"); check("the four-way arrow: the plain pad", await steering() === "drag");
+    await page.reload(); await page.waitForFunction(() => window.__gb, null, { timeout: 30000 }); await sleep(0.8);
+    check("  ... remembered when the page is opened again", await steering() === "drag");
+    await page.tap("#padBtn"); const back = await steering(); await page.tap("#padBtn"); check("  ... and pressed again, the road", back === "follow" && await steering() === "drag");
+  }
   // the menu: a drag moves the cursor, a drag across changes the line, whichever the steering
   const row = await rd("wMenuRow");
   await touch("touchStart", at(0.5)); await touch("touchMove", { ...at(0.5), y: at(0.5).y + 40 }); await sleep(0.2); await touch("touchEnd"); await sleep(0.3);
