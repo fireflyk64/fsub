@@ -22,8 +22,10 @@ rm -rf "$DEST"
 mkdir -p "$DEST/img"
 cp "$HERE"/img/* "$DEST/img/"
 # a comment alone on its line takes the line with it; one inside running text leaves the text as it was
-perl -0pe 's/^[ \t]*<!--(?:(?!-->).)*-->[ \t]*\n//gms; s/<!--(?:(?!-->).)*-->//gs' "$HERE/index.html" > "$DEST/index.html"
-if grep -q -e '<!--' -e '-->' -e 'EDIT:' "$DEST/index.html"; then echo "a comment survived the strip; not publishing" >&2; exit 1; fi
+for page in index.html appendix.html; do
+  perl -0pe 's/^[ \t]*<!--(?:(?!-->).)*-->[ \t]*\n//gms; s/<!--(?:(?!-->).)*-->//gs' "$HERE/$page" > "$DEST/$page"
+  if grep -q -e '<!--' -e '-->' -e 'EDIT:' "$DEST/$page"; then echo "a comment survived the strip in $page; not publishing" >&2; exit 1; fi
+done
 
 cd "$PAGES"
 git add -A makingfsub
