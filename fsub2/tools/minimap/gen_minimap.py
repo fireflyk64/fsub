@@ -360,8 +360,8 @@ def tiles(img):
 
 # A gap in the road (fsub2's OLD PORT: tools/gen_data.py thing_table, GAP_FROM, GAP_LEN; it checks
 # these): by track, the lap distances it runs between.
-GAPS = {3: [(51 * 256 + 96, 51 * 256 + 512)],
-        4: [(38 * 256 + 96, 38 * 256 + 512), (58 * 256 + 96, 58 * 256 + 512)]}
+GAPS = {3: [(51 * 256 + 96, 51 * 256 + 470)],
+        4: [(38 * 256 + 96, 38 * 256 + 470), (58 * 256 + 96, 58 * 256 + 470)]}
 GAP_PIXELS = 2                  # the least of the course's line left out for it
 
 

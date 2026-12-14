@@ -34,7 +34,7 @@ NONE_SCX = 48
 # A gap in the road (OLD PORT; src/objects.asm "The gap"): where in its pad's chunk it begins
 # and how long it is (units), and the map rows that are the ground's over again with no road.
 GAP_FROM = 96
-GAP_LEN = 416                     # (even; to the end of the chunk after the pad's)
+GAP_LEN = 374                     # (even; most of the way through the chunk after the pad's)
 GAP_ROW0 = 14
 GAP_ROWS = 11
 GAP_SCY = (GAP_ROW0 * 8 - 1 - HORIZON_Y) & 255        # (a row's line - HORIZON_Y - d)

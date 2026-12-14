@@ -285,6 +285,16 @@ F-Zero's 258):
 - Nose up at the touch it lands clean; otherwise one bounce and 0.63 of speed gone
   (`LAND_COST`).  Leaving the ground costs nothing now.
 - In the air Down is the nose and does not brake, and Up does not fire a boost.
+- **The wheel in the air** (the owner, 2026-12-13: "make it possible to steer ever slightly in
+  air to correct an overcorrection") brings the car's path round itself, to the side it is
+  held to, by 21/256 of a step a frame right over (`AirPath`, `src/drive.asm`: 3/2 of the
+  lock), and turns the nose no more than a step past the path (`AIR_LEAD`).  Hands off, the
+  path follows the nose as slowly as before (`GRIP_AIR`).  Before, the path followed the nose
+  at 8/256 whatever was held, and the nose swung broadside, 26 steps in a flight: steering
+  back against a drift hardly moved the car, and over a gap it dropped it in.  Off a gap's
+  pad 4 steps askew (the road's edge is at 42): hands off it comes down 43 to the side; the
+  wheel held back for 24 frames of the 71, at 25 (before, 35).  A tap from dead straight
+  moves the car a little less than it did.
 - The car's sprite rises by its true height (before: three times it).
 - Rivals' flights are 44 frames and as high as the player's (`HopArc`).
 - `NOSE=D node tools/run.cjs ...` holds a key while the car is in the air.
@@ -297,20 +307,19 @@ of energy cells or speed), with a speed in the top two thirds of the car's range
 
 - **Where**: OLD PORT's middle jump pad (chunk 51, three chunks into the last straight) is the
   gap's pad (`thing_table` in `tools/gen_data.py`, kind 6); the road is not there from 96
-  units into that chunk to the end of the next (`GAP_FROM`, `GAP_LEN` 416: a chunk and a
-  half).  The barrier a chunk before, in line with the pad, is gone.  (First it was 128
+  units into that chunk for most of the next (`GAP_FROM`, `GAP_LEN` 374).  The barrier a chunk before, in line with the pad, is gone.  (First it was 128
   units, cleared at a third of top speed; the owner: "I just sail right past it... make the
   gap longer so that the slowest car has to get up to maybe 90% of its usual speed and the
-  faster ones can still sail a bit lower by".)
+  faster ones can still sail a bit lower by": 416.  Then, 2026-12-13, "the jumps are a bit
+  too long on the last 2 levels ... reduce them by 10%": 374, there and on RING ROAD, and the
+  flight shorter with it.)
 - **The pad** throws every car the same, whatever its speed or the car, and the fall is slow
-  (`GAP_G` 10 for the jump's 18; the nose works as in any jump), so a flight is 69 frames at
-  any speed, 24 px high, and as far as the speed takes it.  The take-off (`GAP_VZ`) is set so
+  (`GAP_G` 10 for the jump's 18; the nose works as in any jump), so a flight is 63 frames at
+  any speed (69 at 416 units), 19 px high, and as far as the speed takes it.  The take-off (`GAP_VZ`) is set so
   that 6.75 a frame all the way (`GAP_NEED`, nine tenths of the ARROW's 7.5) just clears it
   from the pad's near end.  Measured, the throttle held (the car still gains a little in the
-  air): the ARROW is across coming in at 6.54 (87% of its top) and in the gap at 6.33; the
-  COMET (top 8.5, slower to gain) across at 7.02, in at 6.52.  At a full 7.5 the car comes
-  down about 20 units past the far edge; the nose held up carries it 130 further, held down
-  drops it in.
+  air): the first three cars are across leaving the pad at 6.4, the fourth at 6.7, the same
+  as at 416 units; steering back against a drift on the way costs up to 0.25 more.
 - **Gone**: on the ground in the gap (the pad missed), or coming down in it (too slow, or the
   nose held down at a low speed), `wHealth` is set to nothing, as for a landing off the road
   (`InGap`, `UpdateObjects`), in PRACTICE too.

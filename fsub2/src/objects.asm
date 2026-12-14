@@ -30,7 +30,7 @@ DEF KIND_BARRIER EQU 5                      ; (its lane in bits 3 and 4)
 DEF KIND_GAP    EQU 6                       ; the jump pad before a gap in the road
 ; The gap (OLD PORT): a stretch with no road, the city under it, from GAP_FROM units into its
 ; pad's chunk (wGapChunk; the pad is in the middle of the road, OBJ_OFS in) for GAP_LEN units
-; (tools/gen_data.py; to the end of the next chunk), on a straight.  The pad throws every car
+; (tools/gen_data.py; most of the next chunk), on a straight.  The pad throws every car
 ; the same (GAP_VZ) and the fall is slow, so a flight is as long at any speed and as far as
 ; the speed takes it: across at GAP_NEED or more, nine tenths of the slower cars' top speed
 ; (the owner: "the slowest car has to get up to maybe 90% of its usual speed and the faster

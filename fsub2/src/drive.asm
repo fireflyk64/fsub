@@ -25,7 +25,8 @@ DEF CHARGE_FROM      EQU 4
 DEF CHARGE_MIN       EQU 8
 DEF CHARGE_MAX       EQU 30
 DEF GRIP_LOOSE       EQU 160
-DEF GRIP_AIR         EQU 8
+DEF GRIP_AIR         EQU 8                      ; (hands off the wheel; on it, AirPath)
+DEF AIR_LEAD         EQU 1                      ; steps the wheel turns the nose past the path in the air
 DEF GRIP_DIRT        EQU 32
 DEF GRIP_ICE         EQU 56                     ; on ice (BLUE DEEP; src/main.asm IceStep): the car goes
 DEF GRIP_ICE_SLOW    EQU 120                    ; on the way it was going and comes round slowly; less
@@ -101,6 +102,24 @@ SpeedQ:
     add a
     add a
     or d
+    ret
+
+; In the air the wheel brings the car's path round itself, a little, to the side it is held to
+; (the owner: "steer ever slightly in air to correct an overcorrection"), wherever the nose is.
+; c = the lock in whole steps, signed -> hl = what it turns the path a frame (8.8 steps): 3/2 of
+; the lock, so 21/256 of a step with the wheel right over.  Keeps bc, de.
+AirPath:
+    ld a, c
+    bit 7, a
+    jr z, .right
+    cpl
+    inc a
+.right
+    ld l, a
+    srl a
+    add l
+    ld l, a
+    ld h, 0
     ret
 
 ; The wheel and the speed: sets wTurn and wSpeed for this frame.
@@ -235,6 +254,27 @@ Handle:
     jr z, .grounded
     srl h
     rr l
+    ; ... and once the nose is AIR_LEAD past the way the car is going, only as fast as the
+    ; wheel brings that round (AirPath): the car does not swing broadside up there
+    push hl
+    ld a, [wMom]
+    ld e, a
+    ld a, [wMom + 1]
+    ld d, a
+    ld a, [wTheta + 1]
+    sub e
+    ld l, a
+    ld a, [wTheta + 2]
+    sbc d
+    ld h, a
+    bit 7, c
+    call nz, NegHL                          ; hl = how far past, to the side the wheel is over
+    ld a, h
+    pop hl
+    bit 7, a
+    jr nz, .grounded
+    cp AIR_LEAD
+    call nc, AirPath
 .grounded
     bit 7, c
     call nz, NegHL
@@ -655,7 +695,22 @@ Grip:
 .inCone
     ld a, [wRailEase]                       ; (off the rail: the car is coming round to it)
     or a
-    jr nz, .store
+    jp nz, .store
+    ld a, [wAir]                            ; in the air with the wheel over: that way, a little
+    or a
+    jr z, .follow
+    ld a, [wStage + 1]
+    or a
+    jr z, .follow
+    ld c, a
+    ld d, h
+    ld e, l
+    call AirPath
+    bit 7, c
+    call nz, NegHL
+    add hl, de
+    jr .store
+.follow
     ld a, [wTheta + 1]
     ld e, a
     ld a, [wTheta + 2]
@@ -666,9 +721,9 @@ Grip:
     cp l
     jr z, .store
 .slipping
-    ld a, [wAir]                            ; in the air the car goes on much as it left the
-    or a                                    ; ground: turning it turns its nose, and only
-    jr z, .onGround                         ; slowly its path
+    ld a, [wAir]                            ; in the air, hands off, the car goes on much as it
+    or a                                    ; left the ground: its path comes round to its nose
+    jr z, .onGround                         ; only slowly
     ld bc, GRIP_AIR
     jr .grip
 .onGround
