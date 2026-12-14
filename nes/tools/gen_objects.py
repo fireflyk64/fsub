@@ -5,7 +5,7 @@
 The Game Boy's tables (fsub2/tools/gen_data.py rival_tables, the sizes in src/objects.asm's
 PlaceObjects) made again for this screen: a ground line is a pair of scanlines, line d shows
 depth H / d with H = 13312 (16640 there), so the Game Boy's line is 1.25 of ours and a
-threshold "from line n down" there is "from line ceil(n / 1.25) down" here; x is 1.6 times
+threshold "from line n down" there is "from line n / 1.25 down" here, to the nearest; x is 1.6 times
 the Game Boy's about the middle of the screen.  What is not of the screen (the angle tables,
 where across the road a lane is) is the Game Boy's own, number for number.
 
@@ -34,8 +34,8 @@ GAP_FROM, GAP_LEN = 96, 374     # (fsub2/tools/gen_data.py)
 
 
 def gb_line(n):
-    """The Game Boy's "from ground line n down", in our lines."""
-    return int(math.ceil(n / GB_LINE))
+    """The Game Boy's "from ground line n down", in our lines (the nearest)."""
+    return int(math.floor(n / GB_LINE + 0.5))
 
 
 # --- where a depth shows, where a lane is (rival_tables, H = 13312) ------------------------
@@ -47,8 +47,9 @@ COS = [min(int(round(math.cos((i / 4.0 - 32) * STEP_RAD) * 256)), 255) for i in 
 
 # --- sizes by ground line (PlaceObjects; the Game Boy's lines in brackets) -----------------
 RIV_D_MIN = gb_line(10)         # 8: furthest line anything is drawn on
-RIV_D16 = gb_line(68)           # 55: from here down a thing is placed afresh every picture
-OBJ_D3 = gb_line(64)            # 52: the near patch (24 scanlines deep)
+RIV_D16 = int(68 / GB_LINE)     # 54: from here down a thing is placed afresh every picture
+                                # (rounded down: a thing this near moves lines a picture)
+OBJ_D3 = gb_line(64)            # 51: the near patch (24 scanlines deep)
 OBJ_D2 = gb_line(36)            # 29: the middle one (18)
 OBJ_D1 = gb_line(16)            # 13: the far one (12); further off, nothing
 BAR_D = [gb_line(n) for n in (62, 46, 31, 16)]      # 50, 37, 25, 13: 48, 36, 24, 12 wide; else 6

@@ -132,6 +132,8 @@ class Stats:
         self.things = Counter()         # by kind: compared with the Game Boy's
         self.dx, self.dy, self.dl, self.dr = [], [], [], []
         self.dx_on, self.dx_off, self.worst = [], [], []
+        self.rows, self.dx_same, self.dx_other, self.dline, self.resid = [], [], [], [], []
+        self.dx_up, self.dx_across, self.only = [], [], []
         self.by = {}                    # kind name: (dx, dy lists)
         self.size = Counter()
         self.shown = Counter()
@@ -252,6 +254,9 @@ def run(name, outdir, rig, st, sh):
             if bool(gb) != bool(nshapes):
                 far = (gd and gd < 20) or (nd and nd < 16) or (not gd and not nd)
                 st.shown[("the Game Boy only" if gb else "the NES only") + (", far off" if far else ", near")] += 1
+                if len(st.only) < int(os.environ.get("WORST", "4")) * 3:
+                    st.only.append(f"{name} frame {f} slot {slot}: {kname}, the Game Boy's line {gd} x {gx - 48}, "
+                                   f"ours line {nd} x {nx}, ahead {gobjs[i + 1] | gobjs[i + 2] << 8}")
                 continue
             if not gb:
                 continue
@@ -272,8 +277,21 @@ def run(name, outdir, rig, st, sh):
                 mid = max(nshapes, key=lambda s_: s_[1])
                 ny = mid[3] + 1 - PATCH_DEPTH[mid[1]] / 2   # its middle line
                 ey = 76 + 1.6 * gd
-            st.size["the same" if nsize == gb[0] else "a size larger" if nsize < gb[0] else "a size smaller"] += 1
+            bigger = (nsize < gb[0]) if k in (3, 5, 6) else (nsize > gb[0])
+            st.size["the same" if nsize == gb[0] else "a size larger" if bigger else "a size smaller"] += 1
             dx, dy = nx - ex, ny - ey
+            # the ground line is a whole number on both machines (ours 1.25 of the Game Boy's):
+            # by how much of a line ours is off the Game Boy's, and what that moves x where
+            # the road runs across the screen (the middle of the road a line up and down)
+            dline = nd - gd / G.GB_LINE
+            mid = lambda d_: (left[d_] + right[d_]) / 2 if left[d_] != 0xFFFF and right[d_] else None
+            m0, m1 = mid(max(nd - 1, G.D_TOP)), mid(min(nd + 1, G.D_END - 1))
+            slope = (m1 - m0) / 2 if m0 is not None and m1 is not None else 0.0
+            st.rows.append((abs(dx), dx, dy, dline, slope, f"{name} frame {f} slot {slot}: {kname}, the Game "
+                            f"Boy's line {gd} x {gxs}, ours line {nd} x {nx}, late {late}, picture {hframe & 1}"))
+            (st.dx_same if abs(dline) <= 0.5 else st.dx_other).append(dx)
+            (st.dx_up if abs(slope) < 4 else st.dx_across).append(dx)
+            st.dline.append(dline)
             st.dx.append(dx)
             st.dy.append(dy)
             st.by.setdefault(kname, ([], []))
@@ -284,9 +302,6 @@ def run(name, outdir, rig, st, sh):
             ge = gd & 0xFE
             off = t.get(f, "wSpanL", 1, ge) == 0 or t.get(f, "wSpanR", 1, ge) == 255
             (st.dx_off if off else st.dx_on).append(dx)
-            if abs(dx) > 5 and len(st.worst) < 8:
-                st.worst.append(f"{name} frame {f}: {kname} on the Game Boy's line {gd} at x {gxs}"
-                                f"{' (a road edge off its screen)' if off else ''}; here line {nd} at x {nx}")
             if nsize == gb[0]:
                 st.dl.append(nl - (128 + 1.6 * (gl_ - 80)))
                 st.dr.append(nr - (128 + 1.6 * (gr_ - 80)))
@@ -337,14 +352,24 @@ def main():
     print("   shapes asked for: " + ", ".join(f"{k} {v}" for k, v in sorted(st.shapes.items(), key=str)))
     print("2. against the Game Boy's sprites, mapped to this screen:")
     print("   things drawn by " + ", ".join(f"{k}: {v}" for k, v in sorted(st.shown.items())))
+    for line in st.only:
+        print("      " + line)
     print("   compared: " + ", ".join(f"{k} {v}" for k, v in sorted(st.things.items()))
           + f"; the Game Boy's sprites not as its tables say: {st.gb_oam_bad}; shadows {st.shadow}")
     print("   the size picked: " + ", ".join(f"{k}: {v}" for k, v in sorted(st.size.items())))
     dist("x of the middle", st.dx)
     dist("  ... both road edges on the Game Boy's screen", st.dx_on)
     dist("  ... one off it", st.dx_off)
-    for line in st.worst:
-        print("      " + line)
+    dist("  ... our line within half a line of the Game Boy's", st.dx_same)
+    dist("  ... further off (one of the two not placed afresh this picture)", st.dx_other)
+    dist("  ... the road there runs up the screen (its middle moves under 4 px a line)", st.dx_up)
+    dist("  ... it runs across the screen (4 px a line or more)", st.dx_across)
+    dist("  our line - the Game Boy's / 1.25", st.dline, "lines")
+    worst = int(os.environ.get("WORST", "4"))
+    for row in sorted(st.rows, reverse=True)[:worst]:
+        print(f"      dx {row[1]:+.1f} dy {row[2]:+.1f} lines {row[3]:+.2f} slant {row[4]:+.1f} px a line: {row[5]}")
+    for row in sorted(st.rows, key=lambda r: -abs(r[2]))[:worst]:
+        print(f"      dy {row[2]:+.1f} dx {row[1]:+.1f} lines {row[3]:+.2f} slant {row[4]:+.1f} px a line: {row[5]}")
     dist("y (a barrier's or ramp's foot, a patch's middle line)", st.dy, "scanlines")
     for k, (dx, dy) in sorted(st.by.items()):
         dist(f"  {k}: x", dx)

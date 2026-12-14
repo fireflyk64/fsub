@@ -124,11 +124,11 @@ SUITE = {
     "race3": (9000, "hitter:0-9000,boost:0-9000", {"TRACK": 3, "LEVEL": 1}),
     "race5laps1": (13500, "racer:0-13500", {"TRACK": 1, "LEVEL": 4, "CAR": 3}),
     # ... the last lap from early on, every track (the finish, the car off up the road)
-    "flag0": (2600, "auto:0-2600", {"TRACK": 0, "POKE": "wLap=3@600,wS+2=60@650"}),
-    "flag1": (2600, "hitter:0-2600", {"TRACK": 1, "POKE": "wLap=3@600,wS+2=60@650"}),
-    "flag2": (2600, "weave:0-2600", {"TRACK": 2, "POKE": "wLap=3@600,wS+2=60@650"}),
-    "flag3": (2600, "auto:0-2600", {"TRACK": 3, "POKE": "wLap=3@600,wS+2=60@650"}),
-    "flag4": (2600, "auto:0-2600", {"TRACK": 4, "POKE": "wLap=3@600,wS+2=60@650"}),
+    "flag0": (2600, "auto:0-2600", {"TRACK": 0, "POKE": "wLap=3@600,wS+2=40@650"}),
+    "flag1": (2600, "hitter:0-2600", {"TRACK": 1, "POKE": "wLap=3@600,wS+2=40@650"}),
+    "flag2": (2600, "weave:0-2600", {"TRACK": 2, "POKE": "wLap=3@600,wS+2=40@650"}),
+    "flag3": (2600, "auto:0-2600", {"TRACK": 3, "POKE": "wLap=3@600,wS+2=40@650"}),
+    "flag4": (2600, "auto:0-2600", {"TRACK": 4, "POKE": "wLap=3@600,wS+2=40@650"}),
     # ranked out: last over the line (EXPERT's field, leaning on a rail), and at the second lap
     "ranked": (5200, "wall:0-5200", {"TRACK": 0, "LEVEL": 5}),
     "ranked2": (6500, "weave:0-6500", {"TRACK": 0, "LEVEL": 5, "CAR": 3}),
@@ -140,6 +140,10 @@ SUITE = {
     # PRACTICE (no damage, never ranked out), no rivals
     "practice": (4200, "wall:0-4200", {"TRACK": 0, "MODE": 1, "MORTAL": 1}),
     "norivals": (3000, "hitter:0-3000", {"TRACK": 3, "LEVEL": 0, "MORTAL": 1}),
+    "practice3": (2400, "hitter:0-2400", {"TRACK": 3, "MODE": 1, "MORTAL": 1}),
+    # a jump pad taken too slowly to leave the ground; the pit's recharge patches, low on energy
+    "slowpad0": (700, "auto:0-700", {"TRACK": 0, "POKE": "wS+2=15@300,wS+1=20@300,wSpeed=0@300,wSpeed+1=1@300"}),
+    "heal0": (900, "left:0-900", {"TRACK": 0, "MORTAL": 1, "POKE": "wHealth=10@200"}),
     # sitting on the grid, then braking to a stop on a recharge patch
     "idle": (900, "B:300-420,A:421-900", {"TRACK": 0, "MORTAL": 1}),
 }
@@ -341,6 +345,8 @@ class Rig:
             nes.poke(name, *s1.get(name))
         for name, n in OWN.items():
             nes.poke(name, *([0xA5] * n))
+        for name in ("wS", "wA", "wTheta"):         # (the Game Boy's RAM is all clear at a race's
+            nes.poke(name, 0, 0, 0)                 # start, and FindGap picks a gap by wS)
         nes.poke("tObjInit", 1)
         self.mirror.clear()
 
@@ -422,7 +428,10 @@ class Seen:
         a3, a4 = s3.val("wAir"), s4.val("wAir")
         c["steps in the air"] += a3 != 0
         c["jump pad"] += a3 == 0 and a4 == 1 and s4.val("wFloat") == 0
-        c["jump pad too slow"] += 0
+        o = s4.get("wObjs", 8)
+        on = (o[0] & 7 == 3 and a3 == 0 and ((o[1] | o[2] << 8) + 24) & 0xFFFF <= 48
+              and (s3.val("wA", 1, 1) - o[3] + 18) & 255 <= 36)
+        c["on a jump pad, too slow"] += on and a4 == 0
         c["gap's pad"] += a3 == 0 and a4 == 1 and s4.val("wFloat") == 1
         c["bounce"] += a3 == 1 and a4 == 2
         c["landing"] += a3 != 0 and a4 == 0
@@ -433,6 +442,9 @@ class Seen:
         c["dirt"] += s4.val("wDirt") == 30 and s3.val("wDirt") != 30
         c["dirt's drag"] += s3.val("wDirt") != 0 and s4.val("wSpeed", 2) < s3.val("wSpeed", 2)
         c["recharge steps"] += s4.val("wHealth") > s3.val("wHealth")
+        c["recharge, the last point"] += s4.val("wHealth") == 64 and s3.val("wHealth") == 63
+        c["damage (a barrier)"] += s4.val("wHealth") < s3.val("wHealth") and s4.val("wBarrierHit") != s3.val("wBarrierHit")
+        c["no damage in PRACTICE"] += s4.val("wHealth") == s3.val("wHealth") and s4.val("wBarrierHit") != s3.val("wBarrierHit") and s3.val("wMode") == 1
         c["boost pad"] += s4.val("wBoost") == 45 and s3.val("wBoost") == 0
         c["barrier"] += s4.val("wBarrierHit") != s3.val("wBarrierHit")
         c["pounce"] += s4.get("wRivals", 112) != s3.get("wRivals", 112)
