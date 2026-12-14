@@ -7,25 +7,27 @@ emulator, all its RAM written out at four places in every step of the game: (1) 
 RaceRules, (2) out of it, (3) into UpdateObjects, (4) out of it.
 
 The NES side: the ROM built with -D OBJTEST (make OUT=build/objtest AFLAGS="-D OBJTEST"; this
-script builds it), in the logic test mode (tMode = 2), a step at a time.  That build stops at
-the top of RaceRules and of UpdateObjects for this script (TestWait in objects.s), nothing
-else differs.  At each stop:
-  * every variable the two modules OWN is compared with the Game Boy's at the same place.
-    Out of a routine (2, 4): it must be the same.  Into one (1, 3): if it is not, somebody
-    else's code wrote it in between on the Game Boy (Drive, MoveRivals, the wreck's drawing,
-    the test driver's own pokes; those modules are stubs here): it is counted as a "write
-    from outside" and the Game Boy's value put in.  Only the variables in SHARED may be
-    written from outside (and what the trace's POKE= names); any other is a difference.
-  * every variable the routines READ that another module owns (INPUTS: the car's state,
-    speed, the rivals' records and order, the keys ...) is put in from the Game Boy's RAM
-    at that same place, so the routine starts from exactly what the Game Boy's did.
-  * out of a routine, what it WRITES of other modules' (OUTPUTS: the speed, the boost, the
-    shove, the rivals' records, the sounds asked for) is compared as well.
+script builds it), in the logic test mode (tMode = 2).  In that build RaceRules and
+UpdateObjects each begin by reading a tape and end by writing one (TapeIn, TapeOut in
+objects.s); nothing else differs.  For every call of either routine:
+  * before it, the script puts in everything the routine can read, from the Game Boy's RAM at
+    the same place: the two modules' OWN variables and other modules' that they read (INPUTS:
+    the car's state, speed, the rivals' records and order, the keys ...).  (Only the bytes
+    that differ from what the ROM has go on the tape; the ROM has what its last routine
+    left, which was compared.)  So each routine starts from exactly what the Game Boy's did.
+  * after it, every OWN variable, and what it writes of other modules' (OUTPUTS: the speed,
+    the boost, the shove, the rivals' records, the sounds asked for), must be the Game Boy's
+    at the same place.
+  * an OWN variable that is not, on the Game Boy, what it was out of the last routine was
+    written from outside (Drive, MoveRivals, the wreck's drawing, the test driver's own pokes;
+    those modules are stubs here).  Only the variables in SHARED may be (and what the trace's
+    POKE= names); any other is reported as a difference.
 A race's start is checked first: the variables filled with rubbish, InitRace and FindGap
 called, compared with the Game Boy's at its first step.
 
-Left out of the comparison: O_D and O_X (bytes 4, 5, 7 of a thing's record: where it was
-last drawn, this screen's numbers; tools/check_objdraw.py), hGapD, hGapN (the same).
+O_D and O_X (where a thing was last drawn) are put in and compared as the Game Boy's bytes
+here (UpdateObjects only clears O_D); what the drawing makes of them, and hGapD, hGapN, are
+this screen's numbers: tools/check_objdraw.py.
 
 usage: check_objects.py                  the whole suite (traces made in $OBJTRACES or a
                                          temporary directory; KEEP=1 keeps them)
@@ -44,9 +46,26 @@ from collections import Counter
 HERE = os.path.dirname(os.path.abspath(__file__))
 NES_DIR = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
-from nesrun import Nes  # noqa: E402
+import ctypes  # noqa: E402
+import nesrun  # noqa: E402
+
+
+class Nes(nesrun.Nes):
+    """nesrun's, with every question of the core's answered: an option it is not given was
+    left as the core's own struct had it (whatever was on the stack), and now and then the
+    core died of it as it loaded."""
+
+    def _env(self, cmd, data):
+        ok = super()._env(cmd, data)
+        if cmd == 15 and not ok:                    # GET_VARIABLE: no value
+            ctypes.cast(data, ctypes.POINTER(nesrun.Variable))[0].value = None
+        elif cmd == 31:                             # GET_SAVE_DIRECTORY
+            ctypes.cast(data, ctypes.POINTER(ctypes.c_char_p))[0] = ctypes.cast(self.sysdir, ctypes.c_char_p)
+            return True
+        return ok
 
 PY = sys.executable
+BATCH = min(int(os.environ.get("BATCH", "6")), 8)   # steps of the game in one go (the tapes are 2048 bytes)
 SREC = 5 + 128 + 8192
 
 # name: bytes.  The two modules' own variables.
@@ -182,85 +201,139 @@ def build_test_rom():
 
 
 class Rig:
-    """The OBJTEST ROM, stepped against a trace's steps."""
+    """The OBJTEST ROM, stepped against a trace's steps by its tape (TapeIn in objects.s)."""
 
-    def __init__(self, rom):
+    VOLATILE = ("wS", "wA", "hDriven", "hKeys", "hNewKeys")     # (the ROM's own frame and its
+                                                                # stand-in Drive change these)
+
+    def __init__(self, rom, keep_drawn=False):
         self.nes = nes = Nes(rom)
-        nes.labels(os.path.splitext(rom)[0] + ".lbl")
+        self.sym = sym = nes.labels(os.path.splitext(rom)[0] + ".lbl")
         nes.run(10)
         nes.poke("tMode", 2)
-        quiet = 0                       # (the game began before that: let its steps go by)
-        while quiet < 4:
-            nes.run()
-            quiet += 1
-            if nes.peek("tObjAt"):
-                nes.poke("tObjAt", 0)
-                quiet = 0
+        nes.run(3)
+        self.keep_drawn = keep_drawn    # O_D, O_X stay the ROM's own (check_objdraw.py)
+        self.objlen = sym["objVarsEnd"] - sym["objVars"]
+        self.hudlen = sym["hudVarsEnd"] - sym["hudVars"]
+        self.short = self.objlen + self.hudlen + 10
+        self.long = self.short + 112
+        self.reset()
+
+    def reset(self):
+        """For another trace (the emulator's core can be loaded once in a process)."""
+        self.mirror = {}                # address: the byte the ROM has there, as far as known
         self.diffs = Counter()          # (variable, where)
         self.first = []                 # the first few, in full
         self.outside = Counter()        # writes from outside, by variable
         self.compared = 0
         self.sounds = Counter()
         self.allowed = set()            # (the trace's own pokes)
-
-    # --- the ROM's side
-    def wait(self, what, want, frames=6):
-        for _ in range(frames):
-            self.nes.run()
-            if self.nes.peek(what) == want:
-                return
-        raise RuntimeError(f"the ROM did not reach {what} = {want}")
-
-    def put(self, snap, names):
-        for name, n in names.items():
-            self.nes.poke(name, *snap.get(name, n))
+        self.last = None                # the Game Boy's own variables out of the last routine
+        self.started = False
 
     def differ(self, name, where, snap, got, want):
         self.diffs[(name, where)] += 1
         if len(self.first) < 12:
             self.first.append(f"frame {snap.frame} {where}: {name} is {got.hex()}, the Game Boy's {want.hex()}")
 
-    def compare(self, snap, where, names, strict=True):
-        for name, n in names.items():
-            got = self.nes.peek(name, n)
-            got = bytes([got]) if n == 1 else got
-            want = snap.get(name, n)
-            if name == "wObjs":
-                got = bytes(a & m for a, m in zip(got, OBJ_MASK))
-                want = bytes(a & m for a, m in zip(want, OBJ_MASK))
-            self.compared += 1
-            if got == want:
-                continue
-            if strict or (name not in SHARED and name not in self.allowed):
-                self.differ(name, where, snap, got, want)
-            else:
-                self.outside[name] += 1
-            if name == "wObjs":         # (what was last drawn is the ROM's own)
-                cur = self.nes.peek(name, n)
-                want = bytes(w if m else c for w, c, m in zip(snap.get(name, n), cur, OBJ_MASK))
-            self.nes.poke(name, *want)
+    def drawn(self, name, i):
+        return self.keep_drawn and name == "wObjs" and i % 8 in (4, 5, 7)
 
-    def sfx_check(self, before, after, where):
-        n = self.nes.peek("tSfxN")
-        asked = list(self.nes.peek("tSfxLog", 8)[:n])
-        self.nes.poke("tSfxN", 0)
-        playing, pri = before.val("wSfxPtr", 1, 1), before.val("wSfxPri")
-        new, newpri = before.val("wSfxNew"), before.val("wSfxNewPri")
-        for a in asked:
-            self.sounds[SFX_NAME.get(a, a)] += 1
-            c = SFX_PRI[a >> 1]
-            if playing and pri != c and pri > c:
+    def pokes(self, snap, first_hook):
+        """The tape's blocks for one routine: what differs from the Game Boy's RAM there."""
+        out = []
+        for names in (OWN, INPUTS):
+            for name, n in names.items():
+                base = self.sym[name]
+                always = first_hook and name in self.VOLATILE
+                for i, b in enumerate(snap.get(name, n)):
+                    if self.drawn(name, i):
+                        continue
+                    if always or self.mirror.get(base + i) != b:
+                        out.append((base + i, b))
+                        self.mirror[base + i] = b
+        return out
+
+    def expect(self, snap):
+        """After a routine the ROM should have what the Game Boy had."""
+        for names in (OWN, OUTPUTS):
+            for name, n in names.items():
+                base = self.sym[name]
+                for i, b in enumerate(snap.get(name, n)):
+                    if not self.drawn(name, i):
+                        self.mirror[base + i] = b
+
+    def note_outside(self, snap, where):
+        """The Game Boy's own variables against what they were out of the last routine."""
+        now = {name: snap.get(name, n) for name, n in OWN.items()}
+        if self.last is not None:
+            for name in OWN:
+                a, b = self.last[name], now[name]
+                if name == "wObjs":
+                    a, b = (bytes(x & m for x, m in zip(v, OBJ_MASK)) for v in (a, b))
+                if a != b:
+                    if name in SHARED or name in self.allowed:
+                        self.outside[name] += 1
+                    else:
+                        self.differ(name + " (written from outside on the Game Boy)", where, snap, a, b)
+        self.last = None
+
+    @staticmethod
+    def tape(pokes):
+        out = bytearray()
+        for i in range(0, len(pokes), 84):
+            part = pokes[i:i + 84]
+            out.append(len(part))
+            for a, b in part:
+                out += bytes((a & 255, a >> 8, b))
+        out.append(0)
+        return out
+
+    def field(self, dump, name, n):
+        a = self.sym[name]
+        if self.sym["objVars"] <= a < self.sym["objVarsEnd"]:
+            off = a - self.sym["objVars"]
+        elif self.sym["hudVars"] <= a < self.sym["hudVarsEnd"]:
+            off = self.objlen + a - self.sym["hudVars"]
+        else:
+            off = self.objlen + self.hudlen + {"wSpeed": 0, "wBoost": 2, "wShove": 3, "wRivals": 10}[name]
+        return bytes(dump[off:off + n])
+
+    def check(self, dump, before, after, where, names):
+        ok = True
+        for name, n in names.items():
+            if name == "wRivals" and len(dump) < self.long:
                 continue
-            if new and newpri != c and newpri > c:
-                continue
-            new, newpri = (a >> 1) + 1, c
-        self.compared += 1
-        want = (after.val("wSfxNew"), after.val("wSfxNewPri"))
-        if (new, newpri) != want:
-            self.differ("sounds", where, after, bytes((new, newpri)), bytes(want))
+            got, want = self.field(dump, name, n), after.get(name, n)
+            if name == "wObjs" and self.keep_drawn:
+                got, want = (bytes(x & m for x, m in zip(v, OBJ_MASK)) for v in (got, want))
+            self.compared += 1
+            if got != want:
+                self.differ(name, where, after, got, want)
+                ok = False
+        if before is not None:          # the sounds asked for, as the Game Boy's Sfx takes them
+            at = self.objlen + self.hudlen + 5
+            asked = list(dump[at + 1:at + 1 + min(dump[at], 4)])
+            playing, pri = before.val("wSfxPtr", 1, 1), before.val("wSfxPri")
+            new, newpri = before.val("wSfxNew"), before.val("wSfxNewPri")
+            for a in asked:
+                self.sounds[SFX_NAME.get(a, a)] += 1
+                c = SFX_PRI[a >> 1]
+                if playing and pri != c and pri > c:
+                    continue
+                if new and newpri != c and newpri > c:
+                    continue
+                new, newpri = (a >> 1) + 1, c
+            self.compared += 1
+            want = (after.val("wSfxNew"), after.val("wSfxNewPri"))
+            if (new, newpri) != want or dump[at] > 4:
+                self.differ("sounds", where, after, bytes((new, newpri)), bytes(want))
+                ok = False
+        return ok
 
     def start(self, s1):
-        """A race's start, compared with the Game Boy's at its first step."""
+        """A race's start: the track's tables and the menu's lines in, this module's variables
+        full of rubbish, the ROM told to set a race up before its next step."""
         nes = self.nes
         for name in ("wCurve3", "wPaceTab", "wThings", "wWind", "wScenery"):
             nes.poke(name, *s1.get(name, 64))
@@ -269,49 +342,56 @@ class Rig:
         for name, n in OWN.items():
             nes.poke(name, *([0xA5] * n))
         nes.poke("tObjInit", 1)
-        self.request(s1)
-        nes.poke("tObjAt", 0)
-        self.wait("tObjInit", 0)
-        self.wait("tObjAt", 1)
-        self.compare(s1, "after the start", OWN)
+        self.mirror.clear()
 
-    def request(self, s1):
-        nes = self.nes
-        self.done = nes.peek("tDone")
-        nes.poke("tKeys", s1.val("hKeys"))
-        nes.poke("tNew", s1.val("hNewKeys"))
-        nes.poke("tSteps", 1)
+    def run(self, steps):
+        """Some steps of the game (each its four places) in one go."""
+        nes, sym = self.nes, self.sym
+        tape = bytearray()
+        init = not self.started
+        if init:
+            self.start(steps[0][0])
+            self.started = True
+        for s1, s2, s3, s4 in steps:
+            self.note_outside(s1, "into RaceRules")
+            tape += self.tape(self.pokes(s1, True))
+            self.expect(s2)
+            self.last = {name: s2.get(name, n) for name, n in OWN.items()}
+            self.note_outside(s3, "into UpdateObjects")
+            tape += self.tape(self.pokes(s3, False))
+            self.expect(s4)
+            self.last = {name: s4.get(name, n) for name, n in OWN.items()}
+        assert len(tape) <= 2048 and len(steps) * (self.short + self.long) + self.short <= 2048, len(tape)
+        nes.poke("tTape", *tape)
+        nes.poke("tIn", sym["tTape"] & 255, sym["tTape"] >> 8)
+        nes.poke("tOut", sym["tTapeOut"] & 255, sym["tTapeOut"] >> 8)
+        done = nes.peek("tDone")
+        nes.poke("tSteps", len(steps))
         nes.poke("tReq", 1)
-        self.wait("tObjAt", 1)
-
-    def step(self, snaps, first=False):
-        """One step of the game: the four places."""
-        s1, s2, s3, s4 = snaps
-        nes = self.nes
-        if first:
-            self.start(s1)
-        else:
-            self.request(s1)
-        self.compare(s1, "into RaceRules", OWN, strict=False)
-        self.put(s1, INPUTS)
-        nes.poke("tSfxN", 0)
-        nes.poke("tObjAt", 0)
-        self.wait("tObjAt", 2)
-        self.compare(s2, "out of RaceRules", OWN)
-        self.compare(s2, "out of RaceRules", OUTPUTS)
-        self.sfx_check(s1, s2, "out of RaceRules")
-        self.compare(s3, "into UpdateObjects", OWN, strict=False)
-        self.put(s3, INPUTS)
-        nes.poke("tObjAt", 0)
-        for _ in range(6):
+        for _ in range(12):
             nes.run()
-            if nes.peek("tDone") != self.done:
+            if nes.peek("tDone") != done:
                 break
         else:
-            raise RuntimeError("the ROM did not finish its step")
-        self.compare(s4, "out of UpdateObjects", OWN)
-        self.compare(s4, "out of UpdateObjects", OUTPUTS)
-        self.sfx_check(s3, s4, "out of UpdateObjects")
+            raise RuntimeError("the ROM did not finish its steps")
+        n = init * self.short + len(steps) * (self.short + self.long)
+        got = (nes.peek("tOut") | nes.peek("tOut", off=1) << 8) - sym["tTapeOut"]
+        assert got == n, (got, n)
+        out = nes.peek("tTapeOut", n)
+        at = 0
+        ok = True
+        if init:
+            ok &= self.check(out[:self.short], None, steps[0][0], "after the start", OWN)
+            at = self.short
+        for s1, s2, s3, s4 in steps:
+            d = out[at:at + self.short]
+            ok &= self.check(d, s1, s2, "out of RaceRules", {**OWN, **OUTPUTS})
+            at += self.short
+            d = out[at:at + self.long]
+            ok &= self.check(d, s3, s4, "out of UpdateObjects", {**OWN, **OUTPUTS})
+            at += self.long
+        if not ok:
+            self.mirror.clear()         # (all of it in again)
 
 
 class Seen:
@@ -363,20 +443,29 @@ class Seen:
                 c[f"thing kind {k & 7} seen"] += 1
 
 
-def run_trace(rom, trace, steps, name=""):
+def run_trace(rig, trace, steps, name=""):
     info = json.loads(open(trace, "rb").readline())
     sym = gb_symbols(info["rom"])
-    rig = Rig(rom)
+    rig.reset()
     for pk in info.get("poke", "").split(","):
         m = re.match(r"^(\w+)", pk)
         if m:
             rig.allowed.add(m.group(1))
     seen = Seen()
     n = 0
+    batch = []
     for snaps in read_steps(steps, sym):
-        rig.step(snaps, first=n == 0)
         seen.step(snaps)
+        if n == 0:
+            rig.run([snaps])            # (with the race's start)
+        else:
+            batch.append(snaps)
+            if len(batch) == BATCH:
+                rig.run(batch)
+                batch = []
         n += 1
+    if batch:
+        rig.run(batch)
     bad = sum(rig.diffs.values())
     out = ", ".join(f"{k}: {v}" for k, v in sorted(rig.outside.items())) or "none"
     print(f"{name or os.path.basename(trace)}: track {info['menu']['TRACK']}, {info['script']}"
@@ -389,11 +478,23 @@ def run_trace(rom, trace, steps, name=""):
     return bad, n, rig.compared, seen.c, rig.sounds, rig.outside
 
 
+def safely(main):
+    """Run main in a process of its own, again if the emulator's core dies as it loads (it
+    does now and then when several are started at once on this machine)."""
+    if os.environ.get("OBJ_CHILD"):
+        return main()
+    for _ in range(5):
+        code = subprocess.run([sys.executable] + sys.argv, env=dict(os.environ, OBJ_CHILD="1")).returncode
+        if code != -6:
+            return code
+    return code
+
+
 def main():
     args = sys.argv[1:]
-    rom = build_test_rom()
+    rig = Rig(build_test_rom())
     if args and args[0] == "--trace":
-        bad, *_ = run_trace(rom, args[1], args[2])
+        bad, *_ = run_trace(rig, args[1], args[2])
         return 1 if bad else 0
     names = args or list(SUITE)
     keep = os.environ.get("OBJTRACES")
@@ -406,7 +507,7 @@ def main():
     seen, sounds, outside = Counter(), Counter(), Counter()
     for name in names:
         trace, steps = make_trace(name, keep)
-        bad, n, cmp_, c, s, o = run_trace(rom, trace, steps, name)
+        bad, n, cmp_, c, s, o = run_trace(rig, trace, steps, name)
         total_bad += bad
         total_n += n
         total_cmp += cmp_
@@ -426,4 +527,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(safely(main))

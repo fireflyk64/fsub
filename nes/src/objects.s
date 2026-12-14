@@ -213,7 +213,8 @@ tP:         .res 2
 ; The test's tape.  In the logic test mode (tMode = 2) of this build RaceRules and
 ; UpdateObjects each begin with TapeIn and end with TapeOut: the script puts on the tape what
 ; the Game Boy had in its RAM where it began the same routine (the bytes that differ from
-; what is here: blocks of a count and that many of address, value; a count of 0 ends them),
+; what is here: blocks of a count, 84 at most, and that many of address, value; a count of 0
+; ends them),
 ; and reads what the routine left: this module's variables, hud.s's, the speed, the boost,
 ; the shove, the sounds asked for, and (A not 0) the rivals' records.
 .proc TapeIn
