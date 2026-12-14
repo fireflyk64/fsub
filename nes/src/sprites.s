@@ -1,0 +1,135 @@
+; Sprites.  The game draws by shape: PutShape puts a shape's 8x16 pieces into the copy of
+; the sprite memory that goes up with the picture being made.  The shapes' pictures and
+; their lists of pieces come from fsub2's art (tools/gen_sprites.py -> build/shapes.inc).
+
+.segment "ZEROPAGE"
+oamP:    .res 2             ; the sprite memory being filled
+oamN:    .res 1             ; ... and the next free place in it (4 a sprite)
+shX:     .res 2             ; PutShape: the screen x of the shape's middle (signed)
+shY:     .res 1             ; ... the scanline of its bottom row
+shPal:   .res 1             ; ... its palette (0..3)
+shLean:  .res 1             ; ... 1, 2: its left, right half a scanline pair lower
+shP:     .res 2
+shI:     .res 1
+shN:     .res 1
+shT:     .res 1
+
+.segment "GAME"
+
+.include "shapes.inc"
+
+; before a picture's shapes
+.proc OamBegin
+    lda #0
+    sta oamP
+    sta oamN
+    sta shLean
+    ldx back
+    lda OamPages, x
+    sta oamP + 1
+    rts
+.endproc
+
+; after them: the places left over are off the screen
+.proc OamEnd
+    ldy oamN
+    lda #$F0
+:   sta (oamP), y
+    iny
+    iny
+    iny
+    iny
+    bne :-
+    rts
+.endproc
+
+; A = the shape (SH_*); shX, shY, shPal, shLean.  Carry set: it did not all fit.
+; A piece is five bytes: x from the middle, rows from its top down to the bottom row, the
+; tile, the flips, which half it is in (1 left, 2 right).
+.proc PutShape
+    asl a
+    tax
+    lda ShapeTab, x
+    sta shP
+    lda ShapeTab + 1, x
+    sta shP + 1
+    ldy #0
+    lda (shP), y
+    sta shN
+    iny
+@piece:
+    lda (shP), y                            ; x
+    sta shT
+    iny
+    clc
+    adc shX
+    tax
+    lda #0
+    bit shT
+    bpl :+
+    lda #$FF
+:   adc shX + 1
+    bne @skip                               ; off the screen
+    sty shI
+    ldy oamN
+    cpy #252
+    bcs @full
+    iny
+    iny
+    iny
+    txa
+    sta (oamP), y
+    ldy shI
+    sec
+    lda shY                                 ; y: a sprite is drawn a scanline below its number
+    sbc (shP), y
+    sbc #0                                  ; (carry set: nothing more)
+    sta shT
+    dec shT
+    iny
+    lda (shP), y                            ; tile
+    tax
+    iny
+    lda (shP), y                            ; flips, with the palette
+    ora shPal
+    pha
+    iny
+    lda (shP), y                            ; the half
+    iny
+    sty shI
+    cmp shLean
+    bne :+
+    cmp #0
+    beq :+
+    inc shT
+    inc shT
+:   ldy oamN
+    lda shT
+    sta (oamP), y
+    iny
+    txa
+    sta (oamP), y
+    iny
+    pla
+    sta (oamP), y
+    iny
+    iny
+    sty oamN
+    ldy shI
+    dec shN
+    bne @piece
+    clc
+    rts
+@skip:
+    iny
+    iny
+    iny
+    iny
+    dec shN
+    bne @piece
+    clc
+    rts
+@full:
+    sec
+    rts
+.endproc

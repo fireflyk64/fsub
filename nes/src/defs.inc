@@ -40,11 +40,30 @@ SKY_Y    = 40               ; the sky: 48
 GROUND_Y = 88               ; the ground: 64 pairs
 HUD_Y    = 216              ; the status bar
 
+; the controller as the game reads it (hKeys, hNewKeys): the Game Boy's bits
+PADF_DOWN   = $80
+PADF_UP     = $40
+PADF_LEFT   = $20
+PADF_RIGHT  = $10
+PADF_START  = $08
+PADF_SELECT = $04
+PADF_B      = $02
+PADF_A      = $01
+
+BANK_GAME = DATA_BANKS      ; the game's code: three banks, at $8000-$DFFF while it runs
+
 RECS     = LINES + 2        ; a buffer's records: the sky's, the ground's lines, the bar's
 PIC_FRAMES = 2              ; a picture is shown for two frames at least
 
+; (the bank at $8000 is also noted in prg8: the vertical blank puts the music's bank there
+; and the noted one back)
 .macro BANK8 n
     lda #(n) | $80
+    sta prg8
+    sta MMC5_PRG8
+.endmacro
+.macro BANK8_A
+    sta prg8
     sta MMC5_PRG8
 .endmacro
 .macro BANKA n

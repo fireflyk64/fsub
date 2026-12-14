@@ -188,6 +188,13 @@ def track_banks(rom, road_first, dirs):
         b.put(name("TrkRoadHi"), dirs[t][2::3], 256)
         levels = R.gb.chunk_levels(track)
         b.put(name("TrkCurve3"), bytes((3 * lv) & 255 for lv in levels), 256)
+        # the tables the game keeps in RAM, by chunk: the field's pace, what lies on the road,
+        # the crosswind, the scenery (bit 7: ice)
+        b.put(name("TrkPace"), bytes(track["pace_per_chunk"]))
+        b.put(name("TrkThings"), bytes(F.GD.thing_table(track)))
+        b.put(name("TrkWind"), bytes(v & 255 for v in track["wind_per_chunk"]))
+        b.put(name("TrkScenery"), bytes(v | (128 if i else 0) for v, i in
+                                        zip(track["scenery_per_chunk"], track.get("ice_per_chunk") or [0] * 64)))
         b.put(name("TrkStyle"), bytes([F.STYLES.index(F.style_of(track))]))
         rom.add(f"TRK{t}", b.done())
     rom.const("TRACKS", len(TRACKS))

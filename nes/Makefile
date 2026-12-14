@@ -6,7 +6,7 @@ CA65  ?= $(TOOLS)/cc65/bin/ca65
 LD65  ?= $(TOOLS)/cc65/bin/ld65
 PY    ?= python3
 OUT   ?= build
-SRC   = src/main.s src/road.s src/defs.inc
+SRC   = $(wildcard src/*.s) $(wildcard src/*.inc)
 GEN   = tools/gen_nes.py tools/nesfin.py tools/nesground.py tools/nesroad.py
 ROADS = build/road0.bin build/road1.bin build/road2.bin build/road3.bin build/road4.bin
 
@@ -18,13 +18,15 @@ build/road%.bin: tools/gen_road.py tools/nesroad.py tools/nesroadgen.py
 roads: $(ROADS)
 build/gen.inc: $(GEN) $(ROADS)
 	$(PY) tools/gen_nes.py
-$(OUT)/main.o: $(SRC) build/gen.inc
+build/shapes.inc: tools/shapes_placeholder.inc
+	cp $< $@
+$(OUT)/main.o: $(SRC) build/gen.inc build/shapes.inc
 	@mkdir -p $(OUT)
 	$(CA65) -g $(AFLAGS) -I build -I src -o $@ -l $(OUT)/main.lst src/main.s
 $(OUT)/fixed.bin: $(OUT)/main.o nes.cfg
 	$(LD65) -C nes.cfg -o $@ -m $(OUT)/fsub.map -Ln $(OUT)/fsub.lbl $(OUT)/main.o
 $(OUT)/fsub.nes: $(OUT)/fixed.bin build/gen.inc tools/pack.py
-	$(PY) tools/pack.py $@ build/data.prg build/chr.bin $(OUT)/fixed.bin
+	$(PY) tools/pack.py $@ build/data.prg build/chr.bin $(OUT)/fixed.bin $(OUT)/fixed.bin.game
 clean:
 	rm -rf build
 .PHONY: all roads clean

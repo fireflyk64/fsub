@@ -621,7 +621,7 @@ spanRH:  .res LINES
     ldx rSi
     lda TrkRoadBank, x
     ora #$80
-    sta MMC5_PRG8
+    BANK8_A
     lda TrkRoadLo, x
     sta picP
     lda TrkRoadHi, x

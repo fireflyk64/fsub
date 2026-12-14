@@ -11,6 +11,7 @@ RecipHi  = $6100
 
 .segment "ZEROPAGE"
 dummy:   .res 1
+prg8:    .res 1             ; the bank at $8000 (with bit 7), as the main program set it
 frames:  .res 1             ; counts vertical blanks
 since:   .res 1             ; ... since the picture on the screen went up
 steps:   .res 1             ; frames the last picture stood: the game's steps for the next
@@ -25,20 +26,25 @@ pLo:     .res 2
 pBank:   .res 2
 oamPage: .res 1             ; the sprites on the screen: the page of their copy
 topBank: .res 1             ; the tiles of the top of the screen (the course map)
-pad:     .res 1             ; the controller: A B Select Start Up Down Left Right
-padNew:  .res 1
+pad:     .res 1             ; the controller as read: A B Select Start Up Down Left Right
+hKeys:   .res 1             ; ... and as the game has it: the Game Boy's bits (PADF_*)
+hNewKeys: .res 1            ; ... the ones that went down this picture
+hSteps:  .res 1             ; the game's steps still to make for this picture
+hStepsN: .res 1             ; ... and how many it was (the frames the last picture stood)
+hFrame:  .res 1             ; counts pictures
+hDriven: .res 1             ; counts the game's steps
 idle:    .res 2             ; turns of the wait for the vertical blank: the time to spare
 trkBank: .res 1
 trkStyle: .res 1
-tMode:   .res 1             ; test: draw only what tReq asks for
-tReq:    .res 1
-tDone:   .res 1
+tMode:   .res 1             ; test: 1 draw only what tReq asks for (tools/check.py);
+tReq:    .res 1             ;   2 make tSteps of the game's steps with tKeys held, tNew new
+tDone:   .res 1             ;   down, and draw nothing (the logic against the Game Boy's)
 tIdle:   .res 2
+tKeys:   .res 1
+tNew:    .res 1
+tSteps:  .res 1
 src:     .res 2
 dst:     .res 2
-wS:      .res 3             ; the car: along the lap, 16.8 (as the Game Boy's wS)
-wA:      .res 2             ; ... across, 8.8
-wTheta:  .res 3             ; ... its heading against the road, 8.16
 wTrack:  .res 1
 
 .segment "OAM"
@@ -48,11 +54,29 @@ oamB:    .res 256
 .segment "BSS"
 bufA:    .res 5 * RECS      ; the records: nt, row, x, lo, bank (RECS of each)
 bufB:    .res 5 * RECS
-wCurve3: .res 64            ; 3 x each chunk's bend
+
+.segment "WBSS"
+wCurve3: .res 64            ; the track's tables, copied from its bank, all by chunk: 3 x the
+wPaceTab: .res 64           ; bend, the field's pace, what lies on the road, the crosswind,
+wThings: .res 64            ; the scenery (bit 7: ice)
+wWind:   .res 64
+wScenery: .res 64
+wCar:    .res 1             ; the menu's lines (kept from race to race)
+wLevel:  .res 1
+wMode:   .res 1
+wEngine: .res 1
+wColour: .res 1
 
 HUD_ROW = 88                ; the status bar's first row of pixels in the third nametable
 
 .include "road.s"
+.include "sprites.s"
+.include "drive.s"
+.include "rivals.s"
+.include "objects.s"
+.include "hud.s"
+.include "sound.s"
+.include "menu.s"
 
 .segment "CODE"
 
@@ -355,6 +379,14 @@ Greys:
     ldx #63
 :   lda TrkCurve3, x
     sta wCurve3, x
+    lda TrkPace, x
+    sta wPaceTab, x
+    lda TrkThings, x
+    sta wThings, x
+    lda TrkWind, x
+    sta wWind, x
+    lda TrkScenery, x
+    sta wScenery, x
     dex
     bpl :-
     lda TrkStyle
@@ -428,7 +460,9 @@ Greys:
 
 
 ; ----------------------------------------------------------------------------------------
-; The main loop: a picture, then wait for it to go up
+; The main loop: a picture, then wait for it to go up.  As the original Game Boy's build of
+; fsub2 (its MainLoop under IF DEF(DMG)): a picture stands two frames (three if the next is
+; late), and the game is stepped once for every frame the last one stood.
 ; ----------------------------------------------------------------------------------------
 .proc Main
     lda #0
@@ -442,10 +476,13 @@ Greys:
     bne @wait
     lda tMode
     beq @play
-    lda tReq                                ; test: the state is put in from outside
+    lda tReq                                ; a test: what to do is put in from outside
     beq @wait
     lda #0
     sta tReq
+    lda tMode
+    cmp #2
+    beq @logic
     lda wTrack
     clc
     adc #BANK_TRK0
@@ -453,19 +490,62 @@ Greys:
     beq @draw
     jsr NewTrack
     jmp @draw
+@logic:
+    lda tKeys
+    sta hKeys
+    lda tNew
+    sta hNewKeys
+    lda tSteps
+    sta hSteps
+    sta hStepsN
+    jsr MapGame
+    jsr GameSteps
+    inc tDone
+    jmp Main
 @play:
-    jsr ReadPad
-    jsr FreeDrive
+    lda steps
+    bne :+
+    lda #PIC_FRAMES
+:   sta hSteps
+    sta hStepsN
+    jsr ReadKeys
+    jsr MapGame
+    jsr GameSteps
 @draw:
     lda idle
     sta tIdle
     lda idle + 1
     sta tIdle + 1
     jsr DrawPicture
+    inc hFrame
     inc tDone
     lda #1
     sta ready
     jmp Main
+.endproc
+
+; The game's steps for one picture: hSteps of them.
+.proc GameSteps
+@step:
+    jsr Drive
+    inc hDriven
+    jsr RaceRules
+    jsr MoveRivals
+    jsr UpdateObjects
+    jsr DriveSound
+    lda #0                                  ; (a press counts once)
+    sta hNewKeys
+    dec hSteps
+    bne @step
+    rts
+.endproc
+
+; the game's three banks at $8000-$DFFF
+.proc MapGame
+    BANK8 BANK_GAME
+    BANKA BANK_GAME + 1
+    BANKC BANK_GAME + 2
+    rts
 .endproc
 
 ; another track: the screen off while its ground is loaded
@@ -484,9 +564,8 @@ Greys:
     rts
 .endproc
 
-.proc ReadPad
-    lda pad
-    pha
+; The controller -> hKeys, hNewKeys (the Game Boy's bits: PADF_*)
+.proc ReadKeys
     lda #1
     sta JOY1
     sta pad
@@ -496,76 +575,33 @@ Greys:
     lsr a
     rol pad
     bcc :-
-    pla
-    eor #$FF
-    and pad
-    sta padNew
+    lda pad                                 ; A B Select Start Up Down Left Right
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    tax
+    lda pad
+    and #$0F
+    tay
+    lda KeysHi, x
+    ora KeysLo, y
+    tax
+    eor hKeys
+    stx hKeys
+    and hKeys
+    sta hNewKeys
     rts
 .endproc
 
-; Until the car's own handling is in: along the middle of the road at a steady speed;
-; left and right move across, B and A turn the view, Select the next track.
-.proc FreeDrive
-    lda pad
-    and #$08                                ; Up: go
-    beq :+
-    clc
-    lda wS + 1
-    adc #12
-    sta wS + 1
-    bcc :+
-    inc wS + 2
-    lda wS + 2
-    and #63
-    sta wS + 2
-:   lda pad
-    and #$02
-    beq :+
-    sec
-    lda wA
-    sbc #0
-    sta wA
-    lda wA + 1
-    sbc #2
-    sta wA + 1
-:   lda pad
-    and #$01
-    beq :+
-    clc
-    lda wA + 1
-    adc #2
-    sta wA + 1
-:   lda pad
-    and #$40                                ; B: turn left
-    beq :+
-    sec
-    lda wTheta + 1
-    sbc #$40
-    sta wTheta + 1
-    bcs :+
-    dec wTheta + 2
-:   lda pad
-    and #$80                                ; A: turn right
-    beq :+
-    clc
-    lda wTheta + 1
-    adc #$40
-    sta wTheta + 1
-    bcc :+
-    inc wTheta + 2
-:   lda padNew
-    and #$20
-    beq :+
-    inc wTrack
-    lda wTrack
-    cmp #TRACKS
-    bcc @new
-    lda #0
-    sta wTrack
-@new:
-    jsr NewTrack
-:   rts
-.endproc
+KeysHi:                                     ; A B Select Start -> $01 $02 $04 $08
+    .repeat 16, i
+        .byte ((i >> 3) & 1) | (((i >> 2) & 1) << 1) | (((i >> 1) & 1) << 2) | ((i & 1) << 3)
+    .endrepeat
+KeysLo:                                     ; Up Down Left Right -> $40 $80 $20 $10
+    .repeat 16, i
+        .byte (((i >> 3) & 1) << 6) | (((i >> 2) & 1) << 7) | (((i >> 1) & 1) << 5) | ((i & 1) << 4)
+    .endrepeat
 
 .segment "VECTORS"
     .word Nmi, Reset, Irq

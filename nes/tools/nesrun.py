@@ -59,6 +59,10 @@ class Nes:
         lib.retro_get_memory_data.restype = C.c_void_p
         lib.retro_get_memory_size.restype = C.c_size_t
         self.ram = (C.c_uint8 * lib.retro_get_memory_size(2)).from_address(lib.retro_get_memory_data(2))
+        # the cartridge's work RAM ($6000-$7FFF; the header says it has a battery, so the core
+        # hands it out)
+        n = lib.retro_get_memory_size(0)
+        self.wram = (C.c_uint8 * n).from_address(lib.retro_get_memory_data(0)) if n else None
 
     def _env(self, cmd, data):
         if cmd == 10:                                   # SET_PIXEL_FORMAT
@@ -97,14 +101,18 @@ class Nes:
                 self.sym[p[2].lstrip(".")] = int(p[1], 16)
         return self.sym
 
+    def _mem(self, a):
+        return (self.wram, a - 0x6000) if a >= 0x6000 else (self.ram, a)
+
     def peek(self, name, n=1, off=0):
-        a = self.sym[name] + off
-        return self.ram[a] if n == 1 else bytes(self.ram[a:a + n])
+        """n bytes of a variable (a label, or an address): an int for one, else bytes."""
+        mem, a = self._mem((self.sym[name] if isinstance(name, str) else name) + off)
+        return mem[a] if n == 1 else bytes(mem[a:a + n])
 
     def poke(self, name, *values, off=0):
-        a = self.sym[name] + off
+        mem, a = self._mem((self.sym[name] if isinstance(name, str) else name) + off)
         for i, v in enumerate(values):
-            self.ram[a + i] = v & 255
+            mem[a + i] = v & 255
 
     def run(self, frames=1):
         for _ in range(frames):
