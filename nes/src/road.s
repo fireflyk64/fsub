@@ -696,8 +696,12 @@ spanRH:  .res LINES
     sta rotD
     sta rotC
 
+.ifdef NOCHAIN
+    rts
+.else
     jsr ChainLeft
     jmp ChainRight
+.endif
 .endproc
 
 ; ----------------------------------------------------------------------------------------
@@ -915,7 +919,13 @@ next:
     and #$7F
     cmp #$7C
     bcs marker
-    tay
+    ldx cMode                               ; every line has its x: the vertices left over
+    cpx #2                                  ; change nothing (unless a hold steps back up)
+    bcs :+
+    ldx cN
+    cpx #D_END
+    bcs next
+:   tay
     jsr Vertex                              ; A = vNb
     ldx cMode
     cpx #3

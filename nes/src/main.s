@@ -63,7 +63,7 @@ HUD_ROW = 88                ; the status bar's first row of pixels in the third 
 ; horizontal blank (IRQ_DELAY moves them: tools/sweep.py).
 ; ----------------------------------------------------------------------------------------
 .ifndef IRQ_DELAY
-IRQ_DELAY = 12
+IRQ_DELAY = 0
 .endif
 
 .proc Irq
@@ -78,23 +78,23 @@ IRQ_DELAY = 12
     sta PPUADDR
     lda (pRow), y
     sta PPUSCROLL
+    lda IrqLine + 1, y                      ; (the next interrupt's line: this is time
+    sta MMC5_IRQLINE                        ; that has to pass before the blank anyway)
+    inc splitI
+    lda (pLo), y
+    sta irqA
     lda (pX), y
     tax
     lda (pBank), y
-    sta irqA
-    lda (pLo), y
-    tay
-    lda irqA
+    ldy irqA
     .if ::IRQ_DELAY >= 2
         DELAY ::IRQ_DELAY
+    .elseif ::IRQ_DELAY < 0
+        .error "IRQ_DELAY"
     .endif
     sta MMC5_BG
     stx PPUSCROLL
     sty PPUADDR
-    ldy splitI
-    lda IrqLine + 1, y
-    sta MMC5_IRQLINE
-    inc splitI
     pla
     tay
     pla
@@ -422,8 +422,12 @@ Greys:
 .endmacro
 
 .proc DrawPicture
+.ifndef NOROAD
     jsr RenderRoad
+.endif
+.ifndef NOFIN
     jsr Finalize
+.endif
     ; the sky's record and the status bar's (both in the third nametable)
     lda back
     bne :+
