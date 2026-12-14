@@ -6,7 +6,7 @@
 <style>
 /* Nothing on the play area can be selected, long-pressed, highlighted, scrolled or zoomed. */
 *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;box-sizing:border-box}
-html,body{margin:0;background:#111;color:#ddd;font:14px sans-serif;text-align:center;overscroll-behavior:none}
+html,body{margin:0;height:100%;overflow:hidden;background:#111;color:#ddd;font:14px sans-serif;text-align:center;overscroll-behavior:none}
 #wrap{height:100vh;height:100dvh;display:flex;flex-direction:column;align-items:center;touch-action:none;background:#111;
   padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 /* The screen (web/lcd.js draws it as an LCD) in a plain dark surround, drawn as rings of shadow
@@ -17,7 +17,6 @@ canvas{image-rendering:pixelated;aspect-ratio:160/144;background:#3e414c;width:m
 #top{display:flex;gap:8px;align-items:center;justify-content:center;width:100%;padding:6px;flex:none}
 #msg{flex:1;font-size:12px;color:#aaa;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #msg.act{color:#111;background:#fc6;font-weight:bold;border-radius:6px;padding:3px 7px}
-#more .short{display:none}
 body.classic canvas{box-shadow:none;border-radius:0;background:#000}
 /* The guide (web/guide.js): what to press, over the top of the screen, and the touch buttons lit. */
 #guide{position:absolute;z-index:4;pointer-events:none;display:flex;flex-direction:column;align-items:center;gap:.3em;font-family:sans-serif;font-weight:bold;text-align:center;line-height:1.15}
@@ -48,12 +47,13 @@ button.on{background:#555;border-color:#aaa}
 #boost{grid-column:1/3}
 /* Split screen (split.html) is two players at one keyboard: not offered on a touch screen. */
 @media (pointer:coarse){#splitBtn{display:none}}
+/* Not room for everything in the top bar: the downloads and the Prototype are in HELP as well. */
+@media (max-width:1320px){#rom,#romgb,#other{display:none}}
 /* A narrow screen: the buttons on one row, the message on its own below them. */
 @media (max-width:520px){
   #top{flex-wrap:wrap;gap:6px;padding:5px 6px 2px}
   #top button,#more{padding:7px 8px}
-  #more .long{display:none} #more .short{display:inline}
-  #rom,#romgb,#other{display:none}   /* (desktop only: on a phone it is in How to play, below) */
+  #more{display:none}   /* (in HELP) */
   #splitBtn{display:none}
   #guideBtn,#ghostBtn{order:10}
   #msg{order:9;flex:1 1 220px;min-width:0;white-space:normal}
@@ -107,19 +107,69 @@ body.lobby #lobby{transform:none}
   body.lobby #wrap{margin-right:var(--panel)}
   body.lobby #lobbyClose{display:none}
 }
-#help button{padding:6px 11px;font-size:12px;border-radius:8px;margin-right:4px}
-#help button.on{border-color:#8af;color:#8af}
-#help{padding:10px 14px;text-align:left;max-width:640px;margin:auto;-webkit-user-select:text;user-select:text}
-#help *{-webkit-user-select:text;user-select:text}
-summary{font-weight:bold;padding:8px 0} p{margin:.5em 0} a{color:#8af}
+/* How to play: a window over the game (HELP opens and shuts it), so that nothing else moves and
+   the page never scrolls.  (Inside #wrap, to show in full screen too.) */
+#help{position:fixed;z-index:6;top:calc(52px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);width:min(680px,calc(100vw - 16px));max-height:calc(100dvh - 64px);
+  display:flex;flex-direction:column;text-align:left;background:#181818;border:2px solid #666;border-radius:12px;box-shadow:0 10px 40px #000c}
+#help[hidden]{display:none}
+#helpHead{display:flex;align-items:center;padding:8px 8px 8px 14px;border-bottom:1px solid #333;flex:none}
+#helpHead b{flex:1;font-size:15px;color:#8af}
+#help #helpClose{font:bold 20px/1 sans-serif;width:36px;height:32px;padding:0;margin:0}
+#helpText{overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;padding:2px 14px 8px;line-height:1.35}
+#helpText,#helpText *{-webkit-user-select:text;user-select:text}
+#helpText h3{font-size:13px;margin:8px 0 2px;color:#fc6} #helpText ul{margin:0;padding-left:18px} #helpText li{margin:2px 0}
+#helpText table{border-spacing:0} #helpText td{padding:2px 12px 2px 0} #helpText td:first-child{white-space:nowrap}
+#helpText kbd{font:bold 12px sans-serif;color:#ddd;background:#222;border:1px solid #666;border-radius:5px;padding:1px 6px}
+#helpText .small{font-size:12px;color:#999}
+#helpText .touch{display:none}
+@media (pointer:coarse){#helpText .touch{display:block} #helpText .keys{display:none}}
+#helpBtn.on{border-color:#8af;color:#8af}
+p{margin:.5em 0} a{color:#8af}
 </style></head><body>
 <div id="wrap">
-  <div id="top"><button data-k="select">SELECT</button><button data-k="start">START</button><span id="msg">Loading…</span><button id="lobbyBtn" title="Chat, and race somebody in another browser">LOBBY<span class="dot" hidden></span></button><button id="ghostBtn" title="Race your best time on this track: it comes back as the other car (set when you finish a race)">GHOST</button><button id="guideBtn" title="The guide: what to press, and when, shown over the screen as you race. Key: G">GUIDE</button><button id="skinBtn" title="The screen's skin: LCD, Smooth (no lines between the dots) or Classic (the plain pixels). Key: L">SKIN</button><button id="fs">FULL</button><a id="splitBtn" href="split.html" title="Two players at this keyboard, side by side: player 1 on the arrow keys, player 2 on W A S D (no network needed)">2P SPLIT SCREEN</a><a id="rom" href="fsub2.gbc" download="fsub.gbc" title="The game for the Game Boy Color, fsub.gbc: for a Game Boy Color flash cart, or any Game Boy Color emulator (a handheld's Roms/GBC folder)">.gbc ROM</a><a id="romgb" href="fsub2-gb.gbc" download="fsub.gb" title="The same game for the original Game Boy, fsub.gb (30 pictures a second): for a Game Boy flash cart or emulator (a handheld's Roms/GB folder)">.gb ROM</a><a id="other" href="../fsub0/" title="The F-Sub Prototype, the first version, for the original Game Boy">Prototype</a><a id="more" href="../makingfsub/#f2" title="How fsub draws true corners on a Game Boy"><span class="long">How?</span><span class="short">How?</span></a></div>
+  <div id="top"><button data-k="select">SELECT</button><button data-k="start">START</button><span id="msg">Loading…</span><button id="helpBtn" title="How to play: the keys, the menu, the cars">HELP</button><button id="lobbyBtn" title="Chat, and race somebody in another browser">LOBBY<span class="dot" hidden></span></button><button id="ghostBtn" hidden title="Race your best time on this track: it comes back as the other car (set when you finish a race)">GHOST</button><button id="guideBtn" hidden title="The guide: what to press, and when, shown over the screen as you race. Key: G">GUIDE</button><button id="skinBtn" title="The screen's skin: LCD, Smooth (no lines between the dots) or Classic (the plain pixels). Key: L">SKIN</button><button id="fs">FULL</button><a id="splitBtn" href="split.html" title="Two players at this keyboard, side by side: player 1 on the arrow keys, player 2 on W A S D (no network needed)">2P SPLIT SCREEN</a><a id="rom" href="fsub2.gbc" download="fsub.gbc" title="The game for the Game Boy Color, fsub.gbc: for a Game Boy Color flash cart, or any Game Boy Color emulator (a handheld's Roms/GBC folder)">.gbc ROM</a><a id="romgb" href="fsub2-gb.gbc" download="fsub.gb" title="The same game for the original Game Boy, fsub.gb (30 pictures a second): for a Game Boy flash cart or emulator (a handheld's Roms/GB folder)">.gb ROM</a><a id="other" href="../fsub0/" title="The F-Sub Prototype, the first version, for the original Game Boy">Prototype</a><a id="more" href="../makingfsub/#f2" title="How fsub draws true corners on a Game Boy">How?</a></div>
   <canvas id="screen" width="160" height="144"></canvas>
   <div id="pads">
     <div id="stick">drag here, or on the picture, to steer<div id="knob"></div></div>
     <div id="acts"><button id="boost" data-k="up">BOOST</button><button id="brake" data-k="A">BRAKE</button><button id="gas" data-k="B">GAS</button></div>
   </div>
+  <div id="help" role="dialog" aria-label="How to play" hidden><div id="helpHead"><b>How to play</b><button id="helpClose" title="Close (Esc)" aria-label="Close">&times;</button></div>
+<div id="helpText">
+<div class="keys"><h3>Keys</h3>
+<table>
+<tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>steer (a little in the air, too)</td></tr>
+<tr><td><kbd>↑</kbd></td><td>gas (or Space, or X)</td></tr>
+<tr><td><kbd>↓</kbd></td><td>brake (or Z); in the air, nose up: you fly further</td></tr>
+<tr><td><kbd>Enter</kbd></td><td>boost; in the air, nose down: you land sooner</td></tr>
+<tr><td><kbd>Enter</kbd> + <kbd>Shift</kbd></td><td>back to the menu</td></tr>
+<tr><td><kbd>Shift</kbd></td><td>engine sound on or off</td></tr>
+<tr><td><kbd>F</kbd> <kbd>L</kbd></td><td>full screen · the screen's look</td></tr>
+</table>
+<p>The number pad and gamepads work too. In the menu, the arrows choose and Enter starts.</p></div>
+<div class="touch"><h3>Touch</h3>
+<p>Drag left or right to steer. GAS, BRAKE and BOOST are under your other thumb. In the menu, drag to choose and press GAS to start. START + SELECT goes back to the menu.</p></div>
+<h3>Racing</h3>
+<ul>
+<li><b>Boost:</b> you start with one and get another every lap. Braking just before a bend, then back on the gas, gives you a short one free.</li>
+<li><b>Energy:</b> rails, barriers and other cars cost you energy, and at zero you are out. Drive over the strip on the left just after the start line to get some back.</li>
+<li><b>On the road:</b> arrows speed you up, dirt slows you down, ramps make you jump.</li>
+<li><b>Gaps</b> (Old Port, Ring Road): take the ramp in the middle of the road, close to top speed.</li>
+<li><b>Ice</b> (Blue Deep): brake before the bend, or you slide into the rail.</li>
+<li><b>Keep up:</b> be 7th or better after lap 1 and 5th or better after lap 2, or you are out. (HARD and EXPERT are five laps: 4th or better after lap 4.)</li>
+</ul>
+<h3>Menu</h3>
+<ul>
+<li><b>Cars:</b> ARROW does everything well, HORNET is nimble but fragile, BISON is tough but heavy, COMET is the fastest but slides.</li>
+<li><b>Mode:</b> LEARN is a race you are never ranked out of. PRACTICE has no damage.</li>
+</ul>
+<h3>Two players</h3>
+<ul>
+<li class="keys"><b>One keyboard:</b> <a href="split.html">2P split screen</a>.</li>
+<li><b>Online:</b> open the LOBBY and press Race next to a name, or Invite a friend and send them the link. Then both press GAS. Keep the page in front, or the link drops.</li>
+</ul>
+<p class="small">Play it on a Game Boy: <a id="rom2" href="fsub2.gbc" download="fsub.gbc">fsub.gbc (Color)</a> · <a id="rom2gb" href="fsub2-gb.gbc" download="fsub.gb">fsub.gb (original)</a><br>
+<a href="../makingfsub/#f2">How it was made</a> · <a href="../fsub0/">the first version</a> · emulator: <a href="https://github.com/binji/binjgb">binjgb</a> (MIT)</p>
+</div></div>
 </div>
 <aside id="lobby" aria-label="Lobby">
   <div id="lobbyHead"><b>Lobby</b><span id="lobbyState">offline</span><button id="lobbyClose" title="Shut the lobby (it stays connected)">&times;</button></div>
@@ -132,19 +182,6 @@ summary{font-weight:bold;padding:8px 0} p{margin:.5em 0} a{color:#8af}
   <div id="chatHint"></div>
   <div id="lobbyFoot"><button id="invite" title="Opens a race of your own and copies its link: whoever opens the link races you">Invite a friend</button><span class="grow"></span><button id="lobbyLeave" title="Leave the lobby; you stay out until you enter again">Leave lobby</button><button id="lobbyEnter" hidden>Enter the lobby</button></div>
 </aside>
-<details id="help"><summary>How to play</summary>
-<p><b>Touch:</b> drag left or right on the picture or the steering pad to steer (drag up or down to move in the menu); GAS, BRAKE and BOOST are under the other thumb. GAS also starts from the menu.</p>
-<p><b>Menu:</b> ↑↓ pick a line, ←→ change it, Enter (or X / Z) starts. Four tracks: Neo City, Blue Deep (the ocean), Gold Wind (a crosswind over the wheat) and Old Port (corners close together, and two hairpins); five strengths of rival, or none (a time trial); race, practice (no laps, no damage), two-player link, or <b>learn</b> (a race against the rivals in which you are never ranked out: for learning a track). Four cars: <b>ARROW</b> the all-rounder; <b>HORNET</b> quick off the mark, grippy and nimble, but hits hurt it more; <b>BISON</b> tough (hits hurt it half as much) but heavier to steer; <b>COMET</b> the fastest, slow to get there, and it slides.</p>
-<p><b>Keys:</b> ←→ steer · ↑ (or X / Space) = accelerate · ↓ or Z = brake (with ←→ and the gas, a lean: it turns quicker, without braking) · Enter = boost (one per lap); in the air Enter noses down and ↓ noses up · Shift = engine sound on/off · after a race, Enter = go again and Shift = menu · Enter + Shift together = menu · F = fullscreen · L = the screen's skin · G = the guide · gamepads supported (bottom/left face button or right shoulder = accelerate, right/top face button or left shoulder = brake)</p>
-<p>Each track is a fixed lap of straights and corners, the same every time, so you can learn it: a corner shows as a bend on the horizon a couple of seconds before you reach it. The car is yours to steer: the d-pad turns it (and the view swings with it), it straightens up when you let go, and a bend never throws you about. Instead a bend is a choice of line, and your speed makes it: the faster you are, the further from its inside the first half of a bend lets you go (flat out, only its outer third; on a boost, only the strip by the outer rail; slow, the whole road), and past that line you are only eased back out to it, never thrown. The inside is the short way round, by a lot; the outside is the long way (banked: it gives some speed back). From half way round, any speed may take the inside. And braking before a bend (the last chunk and a half before it: you see it coming on the horizon) charges a boost, a hairpin twice as fast, that goes off when you are back on the gas; coasting keeps it. So: brake before the bend, just in time to get down to its speed (6 for a hairpin, 6.5 for a gentle one), coast round the inside, and back on the gas from half way: slow in, fast out. Brake too early and you only lose time. Off the gas the car barely slows, and the brakes take the edge off but never stop you (and they cut a boost short). What is on the road shows up a good second before you reach it. Hit the rail and you glance off it, turned back along the road with the wheel straight, in your hands again (a hard hit takes them for a moment): it slows you and costs health, and at zero the car is gone. Mind the rail, and the two pulsing patches on the left after the start line are the pit: brake down to a crawl over them and they give back about 60% of what you have lost, a little under top speed about half, flat out a third, boosting a sixth (slow down to come out healthier, or blast through to win). Dirt (rough dark patches) slows you to a crawl, and halves your steering. Striped roadblocks are barriers (a hit costs health and knocks you aside); grey patches with flickering arrows are boost pads (cross the middle for the full boost); grey ramps with a dark rim (the tunnel mouth's shape, no arrows) are jumps: drive straight onto one and you fly, with a full boost forward; miss it and nothing happens. There is no steering in the air, so an angle carries you across the road, and the road can turn under you while you fly: nose down (↑) to come down sooner before a bend, nose up (↓) to land gently. Every patch acts just where it is drawn. A mistake lets a rival pounce.</p>
-<p><b>The finish:</b> past the line your car speeds off up the road while the rivals cruise by, and your place (or OUT) is painted onto the road ahead for them to drive through. Your time, best lap and any record are in the line above the picture.</p>
-<p><b>Records and your ghost:</b> each track keeps your best lap and best race in this browser, for each car (the menu shows them). Press <b>GHOST</b> and your best race on the track in that car comes back as the other car, frame for frame: the page sets MODE to LINK for it, so press GAS and race yourself (RIVALS NONE for just the two of you). Against the rivals you must also be in a place by the end of each lap (7th, then 5th; over five laps 7th, 6th, 5th, 4th), or you are OUT: your place blinks while you are behind it (not in MODE LEARN, where you race them and are never put out).</p>
-<p><b>Guide:</b> press <b>GUIDE</b> (or G) and the page reads the race out of the Game Boy's memory and shows what to press a moment before you need to: <b>BOOST</b> on a clear straight, <b>BRAKE</b> before a bend (in time, as a person reacts), <b>COAST</b> round its inside and <b>GAS</b> from half way (slow in, fast out), <b>BRAKE</b> to crawl over the pit when you are hurt, <b>NOSE DOWN</b> or <b>NOSE UP</b> in the air, and which way to steer, round a barrier, off the dirt or onto the inside of a bend (and when to let go). On a touch screen it lights the buttons too.</p>
-<p><b>Two players, two browsers:</b> pair up first: open the LOBBY and press <b>Race</b> next to somebody's name, or press <b>Invite a friend</b> and send them the link. Once you are paired, the menu's MODE is set to <b>LINK</b> for you: both press GAS, and the race starts by itself when you are both waiting (2P). Whoever asked, or invited, hosts: the host's TRACK and RIVALS count for both. Each Game Boy runs its own car and two rivals and shows the other player's too (a few frames late, as a link cable between two consoles would), so each of you races five others; with <b>RIVALS NONE</b> it is just the two of you, heads up. LINK without a partner is an empty track. Keep the page in front: a tab in the background stops, and the link drops.</p>
-<p><b>Two players, one keyboard:</b> <a href="split.html">SPLIT</a> (on a computer) puts two Game Boys side by side, already linked, with no network needed: player 1 has ←→ to steer, ↑ to accelerate, ↓ to brake and Enter to boost; player 2 has A and D, W, S and Tab. In the menu either player picks the TRACK, RIVALS and COLOUR for both, each their own CAR, and Enter or Tab starts; Esc goes back to the menu.</p>
-<p><b>Skin:</b> <button data-look="lcd">LCD</button><button data-look="smooth">Smooth</button><button data-look="classic">Classic</button> (or SKIN, or the L key). LCD is the Game Boy Color's screen: its dots with the gaps between them, colours a little washed out as that unlit screen's were, and a liquid crystal that takes a moment to change. Smooth is the same without the lines between the dots; Classic the plain pixels in full colour.</p>
-<p>Download the ROM: <a id="rom2" href="fsub2.gbc" download="fsub.gbc">fsub.gbc (Game Boy Color)</a> or <a id="rom2gb" href="fsub2-gb.gbc" download="fsub.gb">fsub.gb (original Game Boy)</a> · <a href="../fsub0/">the F-Sub Prototype, the first version (original Game Boy)</a> · emulator: <a href="https://github.com/binji/binjgb">binjgb</a> (MIT), with link-cable hooks · lobby: lobbylink</p>
-</details>
 <script src="binjgb.js"></script>
 <script type="module">
 import { Cable, EV_SERIAL, INFO_MENU, INFO_ALONE } from "./link.js";
@@ -172,6 +209,8 @@ let note='', noteUntil=0, raceLine='', endLine='', ghostLine='', menuBest=()=>''
 const say=(t,ms=2500)=>{note=t; noteUntil=performance.now()+ms;};
 const msg=document.getElementById('msg');
 const keyMap={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',KeyZ:'A',Space:'B',KeyX:'B',Enter:'start',ShiftLeft:'select',ShiftRight:'select'};
+// The number pad is the arrows too (5 as well as 2 for down), and its Enter is Enter, Num Lock on or off.
+const NUMPAD={Numpad8:'ArrowUp',Numpad2:'ArrowDown',Numpad5:'ArrowDown',Numpad4:'ArrowLeft',Numpad6:'ArrowRight',NumpadEnter:'Enter'}, codeOf=ev=>NUMPAD[ev.code]||ev.code;
 (async()=>{
   try{
     // Where the ROM keeps a few things (fsub.sym, written with the ROM), so that the page can tell
@@ -238,17 +277,25 @@ const keyMap={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',
     addEventListener('keydown',ev=>{ac.resume(); if(typing(ev)) return; if(ev.code==='KeyF'&&!ev.repeat){toggleFS();ev.preventDefault();return;}
       if(ev.code==='KeyL'&&!ev.repeat){nextLook(); ev.preventDefault(); return;}
       if(ev.code==='KeyG'&&!ev.repeat){toggleGuide(); ev.preventDefault(); return;}
-      if(!(ev.code in keyMap)) return; ev.preventDefault();
-      if(ev.repeat&&ev.code in held) return;          // (a key keeps what it was pressed as)
-      held[ev.code]=roleOf(ev.code);
-      if(SHIFTS.includes(ev.code)&&held.Enter) held.Enter='start';   // (Enter and Shift, in either order: the menu)
+      const c=codeOf(ev); if(!(c in keyMap)) return; ev.preventDefault();
+      if(ev.repeat&&c in held) return;                // (a key keeps what it was pressed as)
+      held[c]=roleOf(c);
+      if(SHIFTS.includes(c)&&held.Enter) held.Enter='start';   // (Enter and Shift, in either order: the menu)
       keysSet();});
-    addEventListener('keyup',ev=>{if(!(ev.code in held)) return; delete held[ev.code]; keysSet(); ev.preventDefault();});
+    addEventListener('keyup',ev=>{const c=codeOf(ev); if(!(c in held)) return; delete held[c]; keysSet(); ev.preventDefault();});
+    // How to play, over the game: HELP opens and shuts it, its x and Esc shut it.  The game goes
+    // on, and has the keys, meanwhile.
+    const help=document.getElementById('help'), helpBtn=document.getElementById('helpBtn');
+    const showHelp=on=>{help.hidden=!on; helpBtn.classList.toggle('on',on);};
+    helpBtn.addEventListener('click',()=>showHelp(help.hidden));
+    document.getElementById('helpClose').addEventListener('click',()=>showHelp(false));
+    addEventListener('keydown',ev=>{if(ev.key==='Escape'&&!typing(ev)) showHelp(false);});
+    const inHelp=ev=>help.contains(ev.target);          // (its text can be scrolled, selected and copied)
     // Touch.  Nothing here may select text, open a menu, scroll or zoom.
-    for(const t of ['contextmenu','selectstart','dragstart','gesturestart']) wrap.addEventListener(t,ev=>ev.preventDefault());
+    for(const t of ['contextmenu','selectstart','dragstart','gesturestart']) wrap.addEventListener(t,ev=>{if(!inHelp(ev)) ev.preventDefault();});
     // (Links and the buttons that act on a click, LOBBY, SKIN, FULL, still take a tap: cancelling
     // the touch would cancel the click.  The game's own buttons work from the pointer events.)
-    for(const t of ['touchstart','touchmove','touchend']) wrap.addEventListener(t,ev=>{if(!ev.target.closest('a,button:not([data-k])')) ev.preventDefault();},{passive:false});
+    for(const t of ['touchstart','touchmove','touchend']) wrap.addEventListener(t,ev=>{if(!inHelp(ev)&&!ev.target.closest('a,button:not([data-k])')) ev.preventDefault();},{passive:false});
     // A button is down for as long as a finger that started on it stays on the glass.
     // (Held for at least 60 ms: a quick click or tap shorter than a frame would not be seen.)
     document.querySelectorAll('[data-k]').forEach(b=>{const k=b.dataset.k; const ids=new Set(); let downAt=0;
@@ -390,7 +437,9 @@ const keyMap={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',
     const guideBtn=document.getElementById('guideBtn');
     const guide=createGuide({canvas:cv,touch:matchMedia('(pointer: coarse)').matches,
       buttons:{gas:document.getElementById('gas'),brake:document.getElementById('brake'),boost:document.getElementById('boost'),stick:document.getElementById('stick')}});
-    toggleGuide=(v)=>{guide.on=v===undefined?!guide.on:v; guideBtn.classList.toggle('on',guide.on); try{localStorage.setItem('fsub2:guide',guide.on?'1':'0');}catch(err){}
+    // (GHOST and GUIDE read a race under the first fsub2's names: not offered with a ROM without them.)
+    guideBtn.hidden=document.getElementById('ghostBtn').hidden=!full;
+    if(full) toggleGuide=(v)=>{guide.on=v===undefined?!guide.on:v; guideBtn.classList.toggle('on',guide.on); try{localStorage.setItem('fsub2:guide',guide.on?'1':'0');}catch(err){}
       if(v===undefined) say(guide.on?'Guide on: it shows what to press during a race':'Guide off');};
     guideBtn.addEventListener('click',()=>toggleGuide());
     try{ if(localStorage.getItem('fsub2:guide')==='1') toggleGuide(true);}catch(err){}

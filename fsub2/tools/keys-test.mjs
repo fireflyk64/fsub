@@ -32,6 +32,26 @@ await press("ArrowDown"); const row1 = await rd("wMenuRow");
 await press("ArrowUp");
 check("menu: down and up move the cursor", row1 === row0 + 1 && await rd("wMenuRow") === row0, [row0, row1]);
 
+// the number pad is the arrows too (as Num Lock on and off send it: only the key's place counts)
+await press("Numpad2"); const n1 = await rd("wMenuRow"); await press("Numpad5"); const n2 = await rd("wMenuRow"); await press("Numpad8"); await press("Numpad8");
+check("menu: the number pad moves the cursor too", n1 === row0 + 1 && n2 === row0 + 2 && await rd("wMenuRow") === row0, [n1, n2]);
+// the page does not scroll, and HELP is a window over it that moves nothing
+const layout = () => page.evaluate(() => JSON.stringify(["#top", "#msg", "#screen", "#stick", "#acts"].map((q) => { const b = document.querySelector(q).getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; }).concat([[scrollX, scrollY, document.documentElement.scrollHeight - innerHeight, document.documentElement.scrollWidth - innerWidth]])));
+const helpUp = () => page.evaluate(() => !document.getElementById("help").hidden);
+const was = await layout();
+await page.mouse.wheel(0, 400); await sleep(0.2);
+check("the page does not scroll", await layout() === was && JSON.parse(was).at(-1).every((v) => v === 0), JSON.parse(was).at(-1));
+await page.click("#helpBtn"); check("HELP opens, and nothing moves", await helpUp() && await layout() === was);
+await press("ArrowDown"); check("  ... the keys are still the game's", await rd("wMenuRow") === row0 + 1 && await helpUp()); await press("ArrowUp");
+check("  ... all of it fits without scrolling", await page.evaluate(() => { const t = document.getElementById("helpText"); return t.scrollHeight <= t.clientHeight; }));
+check("GHOST and GUIDE are not offered (this ROM has not what they read)", await page.evaluate(() => ["ghostBtn", "guideBtn"].every((i) => document.getElementById(i).offsetParent === null)));
+await page.setViewportSize({ width: 1000, height: 420 }); await sleep(0.2); await page.mouse.move(500, 250); await page.mouse.wheel(0, 300); await sleep(0.3);
+check("  ... in a low window its text scrolls, the page does not", await page.evaluate(() => document.getElementById("helpText").scrollTop > 0 && scrollY === 0 && document.documentElement.scrollHeight <= innerHeight));
+await page.setViewportSize({ width: 1400, height: 800 }); await sleep(0.2);
+await page.click("#helpClose"); check("  ... its x shuts it", !await helpUp());
+await page.click("#helpBtn"); await press("Escape"); check("  ... and Esc", !await helpUp() && await layout() === was);
+// (the button just clicked does not take Space or Enter from the game: a race starts below)
+
 const race = async (key) => { await press(key); const in_ = await until("wInMenu", (v) => v === 0); await down("ArrowUp"); return in_ && await until("wState", (v) => v === 0); };
 check("menu: Space starts", await race("Space"));
 const boosts = await rd("wBoosts");
@@ -46,8 +66,10 @@ await press("ShiftLeft"); check("race: Shift is the engine's sound, as before", 
 await up("ArrowUp"); await sleep(0.5);
 // (read once nobody has taken the wheel: for a few frames off a rail the game ignores the keys)
 const keys = async (k) => { await down(k); let v = 0, none = 0; for (let i = 0; i < 12 && !v; i++) { await sleep(0.05); v = await rd("wDKeys"); if (!v && await rd("wNoControl")) none++; } await up(k); await sleep(0.1); return [k, v, none]; };
-const got = []; for (const k of ["KeyX", "Space", "KeyZ", "ArrowDown"]) got.push(await keys(k));
-check("race: X and Space are the gas, Z and down the brake, as before", got.every(([, v], i) => v & (i < 2 ? 2 : 128)), got);
+const got = []; for (const k of ["KeyX", "Space", "ArrowUp", "Numpad8", "KeyZ", "ArrowDown", "Numpad2", "Numpad5"]) got.push(await keys(k));
+check("race: X, Space and up (the arrows and the number pad) are the gas, Z and down the brake", got.every(([, v], i) => v & (i < 4 ? 2 : 128)), got);
+const lr = []; for (const k of ["ArrowLeft", "Numpad4", "ArrowRight", "Numpad6"]) lr.push(await keys(k));
+check("race: left and right steer, on the arrows and on the number pad", lr.every(([, v], i) => v & (i < 2 ? 32 : 16)), lr);
 
 // back to the menu, in either order, with the gas still held
 for (const [a, b] of [["Enter", "ShiftLeft"], ["ShiftLeft", "Enter"]]) {

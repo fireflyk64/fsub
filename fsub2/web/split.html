@@ -49,6 +49,8 @@ const say=(t,ms=2500)=>{note=t; noteUntil=performance.now()+ms;};
 // Enter (Tab) starts; in a race ↑ (W) is the gas, ↓ (S) the brake and Enter (Tab) the boost
 // (and, once the race is over, the same race again).
 const SEATS=[{ArrowLeft:'L',ArrowRight:'R',ArrowUp:'U',ArrowDown:'D',Enter:'X'},{KeyA:'L',KeyD:'R',KeyW:'U',KeyS:'D',Tab:'X'}];
+// (The number pad is player 1's arrows and Enter too, Num Lock on or off.)
+const NUMPAD={Numpad8:'ArrowUp',Numpad2:'ArrowDown',Numpad5:'ArrowDown',Numpad4:'ArrowLeft',Numpad6:'ArrowRight',NumpadEnter:'Enter'}, codeOf=ev=>NUMPAD[ev.code]||ev.code;
 const KEYS=['up','down','left','right','A','B','select','start'];
 (async()=>{
   try{
@@ -111,8 +113,8 @@ const KEYS=['up','down','left','right','A','B','select','start'];
       if(ev.code==='KeyF'){if(!ev.repeat) toggleFS(); ev.preventDefault(); return;}
       if(ev.code==='KeyL'){if(!ev.repeat) nextLook(); ev.preventDefault(); return;}
       if(ev.code==='Escape'||ev.code==='Backspace'){toMenu(); ev.preventDefault(); return;}
-      for(const g of gbs){const k=SEATS[g.i][ev.code]; if(k){g.held[k]=1; apply(g); ev.preventDefault();}}});
-    addEventListener('keyup',ev=>{for(const g of gbs){const k=SEATS[g.i][ev.code]; if(k){g.held[k]=0; apply(g); ev.preventDefault();}}});
+      for(const g of gbs){const k=SEATS[g.i][codeOf(ev)]; if(k){g.held[k]=1; apply(g); ev.preventDefault();}}});
+    addEventListener('keyup',ev=>{for(const g of gbs){const k=SEATS[g.i][codeOf(ev)]; if(k){g.held[k]=0; apply(g); ev.preventDefault();}}});
     addEventListener('blur',()=>{for(const g of gbs){g.held={}; apply(g);}});
     for(const t of ['pointerdown','click','keydown']) addEventListener(t,()=>{if(ac.state!=='running') ac.resume().catch(()=>{});},true);
     // Controllers: the first is player 1's, the second player 2's (the one-player page's buttons).
