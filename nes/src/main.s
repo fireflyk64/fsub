@@ -325,6 +325,8 @@ OamPages: .byte >oamA, >oamB
 
     lda wTrack
     jsr LoadTrack
+    jsr MapGame                             ; (until a race's start does it: the grid)
+    jsr InitRivals
 
     lda #0
     sta MMC5_EXMODE                         ; the extra RAM is a nametable now
@@ -446,6 +448,8 @@ Greys:
 .ifndef NOROAD
     jsr RenderRoad
 .endif
+    jsr MapGame                             ; the cars' shapes (the game's banks; Finalize
+    jsr PlaceRivals                         ; maps its own)
 .ifndef NOFIN
     jsr Finalize
 .endif

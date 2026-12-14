@@ -18,9 +18,12 @@ build/road%.bin: tools/gen_road.py tools/nesroad.py tools/nesroadgen.py
 roads: $(ROADS)
 build/gen.inc: $(GEN) $(ROADS)
 	$(PY) tools/gen_nes.py
+build/rival_tabs.inc: tools/gen_rivals.py tools/nesroad.py ../fsub2/src/rivals.asm ../fsub2/tools/gen_data.py
+	@mkdir -p build
+	$(PY) tools/gen_rivals.py $@
 build/shapes.inc: tools/shapes_placeholder.inc
 	cp $< $@
-$(OUT)/main.o: $(SRC) build/gen.inc build/shapes.inc
+$(OUT)/main.o: $(SRC) build/gen.inc build/shapes.inc build/rival_tabs.inc
 	@mkdir -p $(OUT)
 	$(CA65) -g $(AFLAGS) -I build -I src -o $@ -l $(OUT)/main.lst src/main.s
 $(OUT)/fixed.bin: $(OUT)/main.o nes.cfg
