@@ -24,7 +24,10 @@ build/shapes.inc: tools/gen_sprites.py tools/nesfin.py
 build/drive_tabs.inc: tools/gen_drive.py ../fsub2/tools/common.py ../fsub2/tools/road.py ../fsub2/design/data/physics.json
 	@mkdir -p build
 	$(PY) tools/gen_drive.py $@
-$(OUT)/main.o: $(SRC) build/gen.inc build/shapes.inc build/drive_tabs.inc
+build/rival_tabs.inc: tools/gen_rivals.py tools/nesroad.py ../fsub2/src/rivals.asm
+	@mkdir -p build
+	$(PY) tools/gen_rivals.py $@
+$(OUT)/main.o: $(SRC) build/gen.inc build/shapes.inc build/drive_tabs.inc build/rival_tabs.inc
 	@mkdir -p $(OUT)
 	$(CA65) -g $(AFLAGS) -I build -I src -o $@ -l $(OUT)/main.lst src/main.s
 $(OUT)/fixed.bin: $(OUT)/main.o nes.cfg

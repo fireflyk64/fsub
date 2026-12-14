@@ -542,6 +542,14 @@ OamPages: .byte >oamA, >oamB
 .ifndef NOROAD
     jsr RenderRoad
 .endif
+    jsr MapGame                             ; the cars' shapes (the game's banks; Finalize
+    lda tMode                               ; maps its own)
+    beq :+
+    jsr OamBegin                            ; (the road's check wants the ground alone)
+    jsr OamEnd
+    jmp :++
+:   jsr PlaceRivals
+:
 .ifndef NOFIN
     jsr Finalize
 .endif
@@ -623,22 +631,12 @@ OamPages: .byte >oamA, >oamB
     sta tIdle + 1
     jsr DrawPicture
     jsr MapGame
-    jsr OamBegin
-    lda tMode                               ; (the road's check wants the ground alone, in
-    bne :+                                  ; the palette it began with)
+    lda tMode                               ; (the road's check wants the palette it began with)
+    bne :+
     jsr SkyStep
     jsr SceneStep
     jsr IceStep
-    lda #128
-    sta shX
-    lda #0
-    sta shX + 1
-    sta shPal
-    lda #GROUND_Y + 2 * (64 - D_TOP) + 1
-    sta shY
-    lda #SH_HERO
-    jsr PutShape
-:   jsr OamEnd
+:
     inc hFrame
     inc tDone
     lda #1

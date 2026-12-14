@@ -121,7 +121,6 @@ tDamage:   .res 1
 
 STATE_DONE  = 2             ; hud
 BOOST_TIME  = 80            ; objects: frames a boost lasts
-RAIL_COST   = 3             ; rivals: energy the rail costs
 SFX_SKID    = 0             ; sound
 SFX_BOOST   = 4
 SFX_ROCK    = 12
