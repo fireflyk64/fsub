@@ -76,6 +76,7 @@ HUD_ROW = 88                ; the status bar's first row of pixels in the third 
 .include "objects.s"
 .include "hud.s"
 .include "sound.s"
+.include "music.s"
 .include "menu.s"
 
 .segment "CODE"
@@ -179,7 +180,13 @@ IrqLine:
     sta MMC5_IRQSTAT
     lda #%00011110                          ; background and sprites, no clipping
     sta PPUMASK
-    pla
+    lda musBank                             ; the music and the sound's registers (music.s):
+    beq :+                                  ; its bank in, and the main program's back
+    sta MMC5_PRG8
+    jsr MusFrame
+    lda prg8
+    sta MMC5_PRG8
+:   pla
     tay
     pla
     tax
@@ -416,7 +423,8 @@ Greys:
     inc src + 1
     dex
     bne :-
-    rts
+    lda wTrack                              ; the track's song
+    jmp MusicStart
 .endproc
 
 ; ----------------------------------------------------------------------------------------

@@ -20,13 +20,27 @@ build/gen.inc: $(GEN) $(ROADS)
 	$(PY) tools/gen_nes.py
 build/shapes.inc: tools/shapes_placeholder.inc
 	cp $< $@
-$(OUT)/main.o: $(SRC) build/gen.inc build/shapes.inc
+# the songs (the Game Boy game's .uge files) and the sound's tables: build/music.inc and
+# what follows the driver in each of the music's banks; then the banks themselves
+MUSIC = tools/gen_music.py ../fsub2/tools/uge.py ../fsub2/include/hUGE_note_table.inc \
+        $(wildcard ../fsub2/design/sound/*.uge)
+build/music.inc: $(MUSIC)
+	@mkdir -p build
+	$(PY) tools/gen_music.py
+# (the bank before the music's, BANK_GAME + 3, is the renderer's on nes-port: an empty one
+# stands in for it here; with the real one, drop build/rend.bin from the pack line)
+build/rend.bin:
+	@mkdir -p build
+	head -c 8192 /dev/zero | tr '\0' '\377' > $@
+$(OUT)/music.bin: $(OUT)/fixed.bin build/music.inc
+	$(PY) tools/gen_music.py --bank $(OUT)/fixed.bin.music $@
+$(OUT)/main.o: $(SRC) build/gen.inc build/shapes.inc build/music.inc
 	@mkdir -p $(OUT)
 	$(CA65) -g $(AFLAGS) -I build -I src -o $@ -l $(OUT)/main.lst src/main.s
 $(OUT)/fixed.bin: $(OUT)/main.o nes.cfg
 	$(LD65) -C nes.cfg -o $@ -m $(OUT)/fsub.map -Ln $(OUT)/fsub.lbl $(OUT)/main.o
-$(OUT)/fsub.nes: $(OUT)/fixed.bin build/gen.inc tools/pack.py
-	$(PY) tools/pack.py $@ build/data.prg build/chr.bin $(OUT)/fixed.bin $(OUT)/fixed.bin.game
+$(OUT)/fsub.nes: $(OUT)/fixed.bin $(OUT)/music.bin build/rend.bin build/gen.inc tools/pack.py
+	$(PY) tools/pack.py $@ build/data.prg build/chr.bin $(OUT)/fixed.bin $(OUT)/fixed.bin.game build/rend.bin $(OUT)/music.bin
 clean:
 	rm -rf build
 .PHONY: all roads clean

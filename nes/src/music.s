@@ -1,0 +1,661 @@
+; The music, and every write to the sound's registers.
+;
+; The Game Boy game's songs (fsub2/design/sound/*.uge, played there by hUGEDriver) as
+; tools/gen_music.py makes them for this driver: see its head for the format and for which
+; voice plays what.  The driver and the songs are in banks of their own, BANK_MUSIC and the
+; next (MUSIC_BANKS): each is this driver (MUSIC_DRV bytes at $8000, the same bytes in every
+; one) and then the tables and some of the songs.
+;
+;   MusicStart   A = the track (0..4): its song from the top; the car's sounds as at the
+;                start of a race (sound.s's variables cleared, the engine's note as
+;                EngineApply leaves it).  Only notes the request: any bank, any time.
+;   MusicStop    all sound off, until the next MusicStart.
+;   MusFrame     the vertical blank calls it once a frame with a music bank at $8000 (Nmi in
+;                main.s: `musBank`, and the main program's bank put back after).
+;
+; Who writes what: this file writes all the sound's registers ($4000-$4015, $5000-$5015),
+; in MusFrame, and nothing else does.  The main program's DriveSound (sound.s) only sets
+; variables (sEng*, sNoi*, wSfxMuted), which MusFrame reads when sndBusy is clear.
+;
+; The voices: the console's pulse 1 and 2 are the Game Boy's (the same duties; the envelope
+; and the length counter stepped here, in the Game Boy's time: 64 and 256 a second); the
+; Game Boy's wave channel is the triangle or the MMC5's second pulse, as the instrument's
+; note table says for each note; noise is the console's noise, the song's drums or the
+; car's effect (the effect has it while wSfxMuted is set, as on the Game Boy); the engine's
+; note is the MMC5's first pulse, so the song keeps its second channel.
+;
+; Effects: of hUGEDriver's sixteen the five songs use two, Bxx (position jump) and Fxx (set
+; speed), and those are here; gen_music.py stops at any other.
+;
+; Time: MusFrame runs inside the vertical blank's interrupt, interrupts held off: at most
+; about 1,100 cycles (a new pattern and a note on all four channels), 420 on average, long
+; before the first line interrupt (6,800 cycles after the blank starts).  It never uses the
+; MMC5's multiplier.
+
+.include "music.inc"
+
+; (BANK_GAME + 3 is the integrator's BANK_REND: until that bank is in this tree the Makefile
+; packs an empty one in its place)
+BANK_MUSIC = BANK_GAME + 4
+
+MMC5_SND = $5000                            ; the MMC5's two pulses: $5000-$5003, $5004-$5007
+MMC5_SNDON = $5015
+
+.segment "ZEROPAGE"
+musBank: .res 1                             ; the music's bank at $8000 in the vertical blank (0: none yet)
+mNew:    .res 1                             ; asked for: 1 + the track to start, $FF: stop
+mP:      .res 2                             ; (the driver's two pointers)
+mQ:      .res 2
+
+.segment "WBSS"
+.ifdef MUSDEBUG
+musMute: .res 1                             ; a test's: bits 0..4 silence pulse 1, 2, the bass,
+.endif                                      ; noise, the engine
+musVars:
+musOn:   .res 1
+mSong:   .res 2                             ; the song (its bank is musBank)
+mOrdBase: .res 2                            ; ... its orders: 8 bytes each
+mOrders: .res 1
+mTempo:  .res 1                             ; frames a row (hUGEDriver's ticks_per_row)
+mTick:   .res 1
+mRow:    .res 1
+mOrder:  .res 1
+mBreak:  .res 1                             ; a position jump waits for the row's end
+mNext:   .res 1                             ; ... to this order + 1 (0: the next one)
+mCell:   .res 1
+mNote:   .res 1
+mIns:    .res 1
+chPatLo: .res 4                             ; the four channels: where in the pattern,
+chPatHi: .res 4
+chWait:  .res 4                             ; ... empty rows to go,
+chDictLo: .res 4                            ; ... the cells
+chDictHi: .res 4
+vCtl:    .res 2                             ; the pulses: $30 | duty << 6
+vLo:     .res 2                             ; ... the timer
+vHi:     .res 2
+vLast:   .res 2                             ; ... its high byte as last written ($FF: not yet)
+eVol:    .res 4                             ; the envelopes (channels 1, 2 and 4): the volume now
+ePace:   .res 4                             ; ... 64ths of a second a step (0: steady)
+eUp:     .res 4                             ; ... not 0: rising
+eAccLo:  .res 4                             ; ... 64ths gone, 8.8
+eAccHi:  .res 4
+eLen:    .res 4                             ; ... frames until the length counter cuts (0: none)
+bOn:     .res 1                             ; the wave channel: a note is playing
+bMute:   .res 1                             ; ... its instrument is silent
+bTab:    .res 2                             ; ... its instrument's note table
+bLo:     .res 1
+bHi:     .res 1
+bCtl:    .res 1                             ; ... 0 the triangle, or the MMC5 pulse's byte
+bLast:   .res 1
+nPer:    .res 1                             ; noise: $400E
+nWait:   .res 1                             ; ... frames until the first bit is out (255: never)
+gVol:    .res 1                             ; the engine: volume, timer
+gLo:     .res 1
+gHi:     .res 1
+gLast:   .res 1
+dNoiTrig: .res 1                            ; DriveSound's requests as last seen
+dNoiPit: .res 1
+musVarsEnd:
+
+; ----------------------------------------------------------------------------------------
+; The fixed bank's part
+; ----------------------------------------------------------------------------------------
+.segment "CODE"
+
+.proc MusicStart
+    clc
+    adc #1
+    .byte $2C                               ; (bit abs: skips the next two bytes)
+.endproc
+.proc MusicStop
+    lda #$FF
+    sta mNew
+    lda musBank
+    bne :+
+    lda #BANK_MUSIC | $80
+    sta musBank
+:   rts
+.endproc
+
+; ----------------------------------------------------------------------------------------
+; The driver: MUSIC_DRV bytes at $8000 of every music bank
+; ----------------------------------------------------------------------------------------
+.segment "MUSIC"
+
+.ifdef MUSDEBUG
+.macro DBGMUTE bit, quiet
+    pha
+    lda musMute
+    and #bit
+    beq :+
+    pla
+    lda #quiet
+    pha
+:   pla
+.endmacro
+.else
+.macro DBGMUTE bit, quiet
+.endmacro
+.endif
+
+.proc MusFrame
+    lda mNew
+    beq :+
+    jsr MusNew
+:   lda musOn
+    bne :+
+    rts
+:
+    ; --- the envelopes and the length counters
+    ldx #3
+    jsr MusEnv
+    ldx #1
+    jsr MusEnv
+    dex
+    jsr MusEnv
+    ldx nWait
+    beq :+
+    inx                                     ; (255: for ever)
+    beq :+
+    dec nWait
+:
+    ; --- the song: a row every mTempo frames
+    lda mSong
+    sta mQ
+    lda mSong + 1
+    sta mQ + 1
+    lda mTick
+    bne @tick
+    ldx #0
+:   jsr MusRow
+    inx
+    cpx #4
+    bne :-
+@tick:
+    inc mTick
+    lda mTick
+    cmp mTempo
+    bne @song
+    lda #0
+    sta mTick
+    lda mBreak
+    beq @row
+    lda #0
+    sta mBreak
+    ldx mNext
+    beq @order
+    sta mNext
+    dex
+    txa
+    jmp @load
+@row:
+    inc mRow
+    lda mRow
+    cmp #64
+    bne @song
+@order:
+    ldx mOrder
+    inx
+    txa
+    cmp mOrders
+    bcc @load
+    lda #0
+@load:
+    jsr MusOrder
+@song:
+
+    ; --- the car's sounds, as DriveSound (sound.s) asks
+    lda sndBusy
+    bne @car
+    lda sNoiTrig
+    cmp dNoiTrig
+    beq @pitch
+    sta dNoiTrig                            ; a new noise: the Game Boy's NR42 and NR43 bytes
+    lda sNoiPit
+    sta dNoiPit
+    ldy sNoiPoly
+    lda NoisePer, y
+    sta nPer
+    lda NoiseWait, y
+    sta nWait
+    ldx #3
+    lda #0
+    sta eLen + 3
+    lda sNoiEnv
+    jsr MusSetEnv
+    jmp @engine
+@pitch:
+    lda sNoiPit
+    cmp dNoiPit
+    beq @engine
+    sta dNoiPit                             ; the sound going, at another pitch
+    ldy sNoiPoly
+    lda NoisePer, y
+    sta nPer
+@engine:
+    lda sEngVol
+    sta gVol
+    beq @car
+    sec                                     ; the Game Boy's period register x -> the timer:
+    lda #0                                  ; (2048 - x) * 0.8534 - 1, by the tables
+    sbc sEngFreq
+    tay
+    lda #8
+    sbc sEngFreq + 1
+    tax
+    clc
+    lda EngF, y
+    adc EngAF, x
+    lda EngI, y
+    adc EngAL, x
+    sta gLo
+    lda EngAH, x
+    adc #0
+    sta gHi
+@car:
+
+    ; --- the registers
+    lda vCtl
+    ora eVol
+    DBGMUTE 1, $30
+    sta $4000
+    lda vLo
+    sta $4002
+    lda vHi
+    cmp vLast                               ; (a write to the high byte restarts the wave: only
+    beq :+                                  ; when it changes)
+    sta vLast
+    ora #$08
+    sta $4003
+:   lda vCtl + 1
+    ora eVol + 1
+    DBGMUTE 2, $30
+    sta $4004
+    lda vLo + 1
+    sta $4006
+    lda vHi + 1
+    cmp vLast + 1
+    beq :+
+    sta vLast + 1
+    ora #$08
+    sta $4007
+:
+    ldx #$80                                ; x, y: the triangle's and the MMC5 pulse's bytes
+    ldy #$30
+    lda bOn
+    beq @bass
+    lda bMute
+    bne @bass
+    .ifdef MUSDEBUG
+        lda musMute
+        and #4
+        bne @bass
+    .endif
+    lda bCtl
+    beq @tri
+    tay
+    lda bLo
+    sta MMC5_SND + 6
+    lda bHi
+    cmp bLast
+    beq @bass
+    sta bLast
+    ora #$08
+    sta MMC5_SND + 7
+    bne @bass
+@tri:
+    ldx #$FF
+    lda bLo
+    sta $400A
+    lda bHi
+    ora #$08
+    sta $400B
+@bass:
+    stx $4008
+    sty MMC5_SND + 4
+
+    lda nWait
+    beq :+
+    lda #0
+    beq @noise
+:   lda eVol + 3
+@noise:
+    ora #$30
+    DBGMUTE 8, $30
+    sta $400C
+    lda nPer
+    sta $400E
+
+    lda gVol
+    ora #$70                                ; 25% duty, as the Game Boy's
+    DBGMUTE 16, $30
+    sta MMC5_SND
+    lda gLo
+    sta MMC5_SND + 2
+    lda gHi
+    cmp gLast
+    beq :+
+    sta gLast
+    ora #$08
+    sta MMC5_SND + 3
+:   rts
+.endproc
+
+; X = the channel (0, 1, 3): its length counter and its envelope, a frame on.  Keeps X.
+.proc MusEnv
+    lda eLen, x
+    beq @env
+    dec eLen, x
+    bne @env
+    lda #0                                  ; cut
+    sta eVol, x
+    sta ePace, x
+@env:
+    lda ePace, x
+    beq @out
+    clc                                     ; a frame is 1.065 64ths of a second
+    lda eAccLo, x
+    adc #$11
+    sta eAccLo, x
+    lda eAccHi, x
+    adc #1
+@again:
+    cmp ePace, x
+    bcc @keep
+    sbc ePace, x
+    ldy eUp, x
+    bne @up
+    ldy eVol, x
+    beq @again
+    dec eVol, x
+    jmp @again
+@up:
+    ldy eVol, x
+    cpy #15
+    bcs @again
+    inc eVol, x
+    jmp @again
+@keep:
+    sta eAccHi, x
+@out:
+    rts
+.endproc
+
+; A = the Game Boy's envelope byte (volume << 4 | 8 if rising | pace), X = the channel:
+; the envelope starts.  Keeps X, Y.
+.proc MusSetEnv
+    pha
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    sta eVol, x
+    pla
+    pha
+    and #7
+    sta ePace, x
+    pla
+    and #8
+    sta eUp, x
+    lda #$80                                ; (the Game Boy's first step comes anywhere in the
+    sta eAccLo, x                           ; first 64th: half of one, on average)
+    lda #0
+    sta eAccHi, x
+    rts
+.endproc
+
+; X = the channel (0..3): its row.  mQ = the song.  Keeps X.
+.proc MusRow
+    lda chWait, x
+    beq @read
+    dec chWait, x
+    rts
+@read:
+    lda chPatLo, x
+    sta mP
+    lda chPatHi, x
+    sta mP + 1
+    ldy #0
+    lda (mP), y
+    iny
+    cmp #$C0
+    bcc @plain
+    cmp #$CF                                ; an effect: $CF set speed, $CB position jump
+    bne @jump
+    lda (mP), y
+    sta mTempo
+    bne @fxDone
+@jump:
+    lda (mP), y
+    sta mNext
+    lda #1
+    sta mBreak
+@fxDone:
+    iny
+    lda (mP), y
+    iny
+@plain:
+    sta mCell
+    tya
+    clc
+    adc chPatLo, x
+    sta chPatLo, x
+    bcc :+
+    inc chPatHi, x
+:   lda mCell
+    bpl @cell
+    cmp #$F0
+    beq @none
+    and #$3F                                ; empty rows
+    sta chWait, x
+@none:
+    rts
+@cell:
+    asl a
+    tay
+    lda chDictLo, x
+    sta mP
+    lda chDictHi, x
+    sta mP + 1
+    lda (mP), y
+    sta mNote
+    iny
+    lda (mP), y
+    sta mIns
+    cpx #2
+    beq @wave
+    bcs @noise
+    ldy mNote                               ; a pulse: the note's timer; with an instrument,
+    lda NoteLo, y                           ; its duty, and the envelope starts
+    sta vLo, x
+    lda NoteHi, y
+    sta vHi, x
+    ldy mIns
+    beq @none
+    lda (mQ), y
+    sta vCtl, x
+@env:
+    iny
+    lda (mQ), y
+    jsr MusSetEnv
+    iny
+    lda (mQ), y
+    sta eLen, x
+    rts
+@noise:
+    lda wSfxMuted                           ; (the car's effect has the channel)
+    bne @none
+    ldy mNote
+    lda NoisePer, y
+    sta nPer
+    lda mIns
+    beq @none
+    lda NoiseWait, y
+    sta nWait
+    ldy mIns
+    bne @env
+@wave:
+    ldy mIns
+    beq @tab
+    lda (mQ), y
+    sta bMute
+    iny
+    lda (mQ), y
+    sta bTab
+    iny
+    lda (mQ), y
+    sta bTab + 1
+@tab:
+    lda bTab + 1
+    beq @none
+    sta mP + 1
+    lda bTab
+    sta mP
+    ldy mNote
+    lda (mP), y
+    sta bLo
+    tya
+    clc
+    adc #72
+    tay
+    lda (mP), y
+    sta bHi
+    tya
+    adc #72
+    tay
+    lda (mP), y
+    sta bCtl
+    lda #1
+    sta bOn
+    rts
+.endproc
+
+; A = the order: its four patterns, from their tops
+.proc MusOrder
+    sta mOrder
+    ldy #0
+    sty mRow
+    sty mP + 1
+    asl a
+    asl a                                   ; (under 128 orders)
+    rol mP + 1
+    asl a
+    rol mP + 1
+    clc
+    adc mOrdBase
+    sta mP
+    lda mP + 1
+    adc mOrdBase + 1
+    sta mP + 1
+    ldy #7
+    ldx #3
+:   lda (mP), y
+    sta chPatHi, x
+    dey
+    lda (mP), y
+    sta chPatLo, x
+    dey
+    lda #0
+    sta chWait, x
+    dex
+    bpl :-
+    rts
+.endproc
+
+; A = mNew: a song to start, or all sound to stop
+.proc MusNew
+    pha
+    lda #0
+    sta mNew
+    sta musOn
+    lda #$0F                                ; the channels on, and silent
+    sta APUSTATUS
+    lda #$03
+    sta MMC5_SNDON
+    lda #$30
+    sta $4000
+    sta $4004
+    sta $400C
+    sta MMC5_SND
+    sta MMC5_SND + 4
+    lda #$80
+    sta $4008
+    lda #$08                                ; no sweep; the length counters loaded (and held)
+    sta $4001
+    sta $4005
+    sta $400B
+    sta $400F
+    pla
+    cmp #MUSIC_SONGS + 1
+    bcc :+
+    rts                                     ; stop
+:   pha
+    lda #0
+    ldx #musVarsEnd - musVars
+:   sta musVars - 1, x
+    dex
+    bne :-
+    ldx #sndVarsEnd - sndVars               ; the car's sounds as at a race's start
+:   sta sndVars - 1, x
+    dex
+    bne :-
+    lda wEngine
+    bne :+
+    lda #4                                  ; (EngineApply)
+    sta sEngVol
+    lda #<ENGINE_BASE
+    sta sEngFreq
+    lda #>ENGINE_BASE
+    sta sEngFreq + 1
+:   lda #$FF
+    sta vLast
+    sta vLast + 1
+    sta bLast
+    sta gLast
+    lda #$30
+    sta vCtl
+    sta vCtl + 1
+    pla
+    tax
+    lda SongBank - 1, x                     ; the song's bank in: the driver is the same bytes
+    clc                                     ; there, so the next instruction is the next
+    adc #BANK_MUSIC
+    ora #$80
+    sta musBank
+    sta MMC5_PRG8
+    lda SongLo - 1, x
+    sta mSong
+    sta mQ
+    lda SongHi - 1, x
+    sta mSong + 1
+    sta mQ + 1
+    ldy #0
+    lda (mQ), y
+    sta mTempo
+    iny
+    lda (mQ), y
+    sta mOrders
+    ldx #0
+:   iny
+    lda (mQ), y
+    sta chDictLo, x
+    iny
+    lda (mQ), y
+    sta chDictHi, x
+    inx
+    cpx #4
+    bne :-
+    iny
+    lda (mQ), y
+    sta mOrdBase
+    iny
+    lda (mQ), y
+    sta mOrdBase + 1
+    lda #0
+    jsr MusOrder
+    lda #1
+    sta musOn
+    rts
+.endproc
+
+.assert MusFrame = $8000, error, "MusFrame is the music bank's entry"

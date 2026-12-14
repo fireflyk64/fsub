@@ -1,8 +1,321 @@
-; The car's sounds (fsub2/src/sound.asm).  To be ported.
+; The car's sounds (fsub2/src/sound.asm): the engine's note, the effects, the brakes' scrub.
+;
+; The interface is the Game Boy's:
+;
+;   Sfx          A = which effect (SFX_SKID, SFX_HIT, SFX_BOOST, SFX_BOOM, SFX_ALARM,
+;                SFX_CRUNCH, SFX_ROCK): it plays unless one that matters more is playing or
+;                asked for (SfxPriority).  Keeps X and Y.  It only notes the request, in
+;                wSfxNew (the effect's number + 1) and wSfxNewPri; DriveSound starts it.
+;                    lda #SFX_HIT
+;                    jsr Sfx
+;   DriveSound   once a step of the game (GameSteps), after the others: the effect asked
+;                for starts, the one playing plays on; the engine's note follows wSpeed
+;                and the gas (wRev), the brakes scrub.  Reads hKeys, wSpeed, hDriven
+;                (the Game Boy's hGameFrame in its DMG build), wEngine.
+;   EngineApply  after wEngine changes (1: no engine note), as on the Game Boy.
+;   MusicStart   (music.s) also puts all of this as at the start of a race.
+;
+; On the Game Boy the engine takes the song's second channel and the effects the drums'
+; channel while one plays.  Here the engine has a channel of its own (the MMC5's first
+; pulse) and the song keeps its second; the effects share the console's noise with the
+; drums as there (the effect wins: wSfxMuted).  The effects are the Game Boy's bytes
+; (fsub2/design/sound/sfx.txt): its envelope and noise registers, which music.s's tables
+; turn into the console's.
+;
+; Nothing here writes a sound register.  DriveSound leaves what is to be heard in sEng* and
+; sNoi*, and the vertical blank's MusFrame (music.s) writes the registers from them; while
+; DriveSound is changing them sndBusy is set, and MusFrame waits a frame.
+
+ENGINE_BASE = $02C0                         ; engine note at rest (a Game Boy frequency register value, ~97 Hz)
+REV_GAS     = 64                            ; how far the note rides above the speed on the gas
+REV_TOP     = 16                            ; ... on the gas at top speed
+REV_LIFT    = <-40                          ; ... and below it off the gas
+RASP        = 6                             ; the engine's flutter, every other pair of frames
+SFX_SKID    = 0
+SFX_HIT     = 2
+SFX_BOOST   = 4
+SFX_BOOM    = 6
+SFX_ALARM   = 8
+SFX_CRUNCH  = 10                            ; a rival hit: a crunch falling in pitch
+SFX_ROCK    = 12                            ; the rail: a rattle, rocking between two pitches
+
+.ifndef SPEED_MAX
+SPEED_MAX   = $0800
+.endif
+
+.segment "WBSS"
+.ifndef wSpeed
+wSpeed:    .res 2                           ; (drive.s's, when it is ported: then this goes)
+.endif
+sndVars:                                    ; (MusicStart clears these)
+wRev:      .res 1                           ; the engine note's rev above (or below) the speed's
+wSfxPtr:   .res 2                           ; the effect playing: where in SfxData; + 1: not 0 while it plays
+wSfxWait:  .res 1
+wSfxPri:   .res 1
+wSfxNew:   .res 1
+wSfxNewPri: .res 1
+wSfxMuted: .res 1                           ; the effect has the noise channel, not the song's drums
+hEngineMode: .res 1                         ; the engine's voice: 1 coasting, 2 on the gas
+sndBusy:   .res 1                           ; DriveSound is changing what follows
+sEngFreq:  .res 2                           ; the engine's note: the Game Boy's frequency register (11 bits)
+sEngVol:   .res 1                           ; ... its volume (0: none)
+sNoiEnv:   .res 1                           ; noise: the Game Boy's NR42 (envelope) and NR43 bytes
+sNoiPoly:  .res 1
+sNoiTrig:  .res 1                           ; ... counts the sounds started (envelope and pitch)
+sNoiPit:   .res 1                           ; ... counts the changes of pitch alone
+sndKeys:   .res 1
+sndAim:    .res 1
+sndD:      .res 1
+sndE:      .res 1
+sndX:      .res 1
+sndVarsEnd:
 
 .segment "GAME"
 
-.proc DriveSound
+; The engine note as the menu has it: on or off.
+.proc EngineApply
+    lda wEngine
+    beq @on
+    lda #0
+    sta sEngVol
+    rts
+@on:
+    lda #1
+    sta sndBusy
+    lda #0
+    sta hEngineMode
+    lda #<ENGINE_BASE
+    sta sEngFreq
+    lda #>ENGINE_BASE
+    sta sEngFreq + 1
+    lda #4
+    sta sEngVol
+    lda #0
+    sta sndBusy
     rts
 .endproc
 
+; A = which effect (SFX_*): it plays unless one that matters more is playing.  Keeps X, Y.
+.proc Sfx
+    stx sndX
+    lsr a
+    tax
+    lda wSfxPtr + 1
+    beq @notPlaying
+    lda wSfxPri
+    cmp SfxPriority, x
+    beq @notPlaying                         ; (the same again: starts over)
+    bcs @busy                               ; (something that matters more is playing)
+@notPlaying:
+    lda wSfxNew
+    beq @ask
+    lda wSfxNewPri
+    cmp SfxPriority, x
+    beq @ask
+    bcs @busy                               ; (something that matters more is asked for)
+@ask:
+    lda SfxPriority, x
+    sta wSfxNewPri
+    inx
+    stx wSfxNew                             ; (its number + 1)
+@busy:
+    ldx sndX
+    rts
+.endproc
+
+; A sound effect asked for starts (the noise channel taken from the music if it is not ours
+; already), and the one playing plays on.  Each step is (envelope, or 0 to change only the
+; pitch of the sound already going; the noise register; frames to hold), an envelope of
+; $FF ending it; the last hold lets the sound die away before the music has the channel back.
+.proc SfxStep
+    ldx wSfxNew
+    beq @playing
+    lda SfxSeqs - 1, x
+    sta wSfxPtr
+    lda #1
+    sta wSfxPtr + 1
+    sta wSfxMuted                           ; the music leaves the noise channel alone until it is over
+    lda wSfxNewPri
+    sta wSfxPri
+    lda #0
+    sta wSfxNew
+    sta wSfxWait
+@playing:
+    lda wSfxPtr + 1
+    beq @out
+    lda wSfxWait
+    beq @next
+    dec wSfxWait
+@out:
+    rts
+@next:
+    ldx wSfxPtr
+    lda SfxData, x
+    cmp #$FF
+    beq @over
+    cmp #0
+    beq @pitch
+    sta sNoiEnv                             ; a new sound
+    lda SfxData + 1, x
+    sta sNoiPoly
+    inc sNoiTrig
+    bne @hold
+@pitch:
+    lda SfxData + 1, x                      ; the same sound, at another pitch
+    sta sNoiPoly
+    inc sNoiPit
+@hold:
+    lda SfxData + 2, x
+    sta wSfxWait
+    inx
+    inx
+    inx
+    stx wSfxPtr
+    rts
+@over:
+    lda #0
+    sta wSfxPtr + 1
+    sta wSfxPri
+    sta wSfxMuted                           ; the music's drums again
+    rts
+.endproc
+
+SfxPriority:                                ; (a more important one is not cut short by a lesser)
+    .byte 1, 2, 2, 4, 1, 3, 3
+SfxSeqs:
+    .byte SfxSkid - SfxData, SfxHit - SfxData, SfxBoost - SfxData, SfxBoom - SfxData
+    .byte SfxAlarm - SfxData, SfxCrunch - SfxData, SfxRock - SfxData
+SfxData:
+SfxSkid:                                    ; a short hiss
+    .byte $51, $23, 6, $FF
+SfxHit:                                     ; a thud
+    .byte $F2, $65, 28, $FF
+SfxBoost:                                   ; a rush
+    .byte $A5, $14, 48, $FF
+SfxBoom:                                    ; the wreck: a long low roar
+    .byte $F7, $73, 100, $FF
+SfxAlarm:                                   ; low health: a sharp tick
+    .byte $B1, $01, 10, $FF
+SfxCrunch:                                  ; loud, falling from a hiss to a metallic crack to a thud
+    .byte $F2, $34, 2,  0, $45, 2,  0, $56, 2,  0, $6E, 3,  0, $77, 20, $FF
+SfxRock:                                    ; rattling along the rail: four knocks, two pitches, dying
+    .byte $D1, $66, 4,  $B1, $55, 4,  $91, $66, 4,  $71, $55, 8, $FF
+
+; Every step: the effect playing plays on; the engine note follows the speed, riding above
+; it on the gas while there is speed to gain and dropping when you lift, with a rasp; the
+; brakes scrub lower as the car slows.
+.proc DriveSound
+    lda #1
+    sta sndBusy
+    jsr SfxStep
+    lda hKeys                               ; sndKeys: the keys (A brakes, as Down does)
+    lsr a
+    lda hKeys
+    bcc :+
+    ora #$80
+:   sta sndKeys
+    ldx #REV_LIFT
+    and #PADF_B
+    beq @aim
+    ldx #REV_GAS
+    lda wSpeed + 1
+    cmp #>SPEED_MAX - 1                     ; (the speed only creeps up to the top)
+    bcc @aim
+    ldx #REV_TOP
+@aim:
+    stx sndAim
+    lda wRev                                ; (eased there, 3 a frame)
+    cmp sndAim
+    beq @held
+    sec
+    sbc sndAim
+    bmi @up
+    lda wRev
+    sec
+    sbc #3
+    jmp @set
+@up:
+    lda wRev
+    clc
+    adc #3
+@set:
+    sta wRev
+@held:
+    lda wSpeed + 1                          ; frequency: base + speed / 4 + the rev (+ the rasp)
+    sta sndD
+    lda wSpeed
+    lsr sndD
+    ror a
+    lsr sndD
+    ror a
+    clc
+    adc wRev
+    sta sndE
+    bcc :+
+    inc sndD
+:   lda wRev
+    bpl :+
+    dec sndD
+:   lda hDriven
+    and #2
+    beq @smooth
+    lda sndE
+    clc
+    adc #RASP
+    sta sndE
+    bcc @smooth
+    inc sndD
+@smooth:
+    lda wEngine
+    beq :+
+    lda #0
+    sta sEngVol
+    beq @brakes
+:   clc
+    lda sndE
+    adc #<ENGINE_BASE
+    sta sEngFreq
+    lda sndD
+    adc #>ENGINE_BASE
+    and #7
+    sta sEngFreq + 1
+    ldx #1                                  ; the voice: 1 coasting, 2 on the gas
+    lda sndKeys
+    and #PADF_B
+    beq :+
+    inx
+:   stx hEngineMode
+    lda EngineVol - 1, x
+    sta sEngVol
+@brakes:
+    lda sndKeys                             ; the brakes
+    bpl @out
+    lda wSpeed + 1
+    cmp #2
+    bcc @out
+    lda hDriven
+    and #7
+    bne @out
+    lda wSfxPtr + 1                         ; (a sound effect has the noise channel)
+    bne @out
+    lda #9
+    sec
+    sbc wSpeed + 1
+    and #7
+    asl a
+    asl a
+    asl a
+    asl a
+    ora #5
+    sta sNoiPoly
+    lda #$31
+    sta sNoiEnv
+    inc sNoiTrig
+@out:
+    lda #0
+    sta sndBusy
+    rts
+.endproc
+
+EngineVol:                                  ; coasting: thin and quiet; on the gas: louder
+    .byte 4, 6                              ; (the Game Boy's envelopes $40 and $60)
