@@ -41,7 +41,10 @@ build/rend.bin:
 	head -c 8192 /dev/zero | tr '\0' '\377' > $@
 $(OUT)/music.bin: $(OUT)/fixed.bin build/music.inc
 	$(PY) tools/gen_music.py --bank $(OUT)/fixed.bin.music $@
-$(OUT)/main.o: $(SRC) build/gen.inc build/shapes.inc build/drive_tabs.inc build/rival_tabs.inc build/music.inc
+build/object_tabs.inc: tools/gen_objects.py tools/nesroad.py
+	@mkdir -p build
+	$(PY) tools/gen_objects.py $@
+$(OUT)/main.o: $(SRC) build/gen.inc build/shapes.inc build/drive_tabs.inc build/rival_tabs.inc build/music.inc build/object_tabs.inc
 	@mkdir -p $(OUT)
 	$(CA65) -g $(AFLAGS) -I build -I src -o $@ -l $(OUT)/main.lst src/main.s
 $(OUT)/fixed.bin: $(OUT)/main.o nes.cfg

@@ -124,14 +124,6 @@ BOOST_TIME  = 80            ; objects: frames a boost lasts
 
 .segment "GAME"
 
-; A = energy lost (the rail): the objects module's Damage (none in PRACTICE; the car's
-; wArmour; wHealth).  It may use A, X, Y and the multiplier, not Drive's zero page.
-.proc Damage
-    clc
-    adc tDamage
-    sta tDamage
-    rts
-.endproc
 ; --- end of the other modules' -------------------------------------------------------------
 
 .include "drive_tabs.inc"
