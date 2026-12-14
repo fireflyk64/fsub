@@ -33,6 +33,7 @@ hSteps:  .res 1             ; the game's steps still to make for this picture
 hStepsN: .res 1             ; ... and how many it was (the frames the last picture stood)
 hFrame:  .res 1             ; counts pictures
 hDriven: .res 1             ; counts the game's steps
+hSkyX:   .res 1             ; the sky's scroll for the picture being made
 idle:    .res 2             ; turns of the wait for the vertical blank: the time to spare
 trkBank: .res 1
 trkStyle: .res 1
@@ -66,8 +67,6 @@ wLevel:  .res 1
 wMode:   .res 1
 wEngine: .res 1
 wColour: .res 1
-
-HUD_ROW = 88                ; the status bar's first row of pixels in the third nametable
 
 .include "road.s"
 .include "sprites.s"
@@ -127,7 +126,7 @@ IRQ_DELAY = 0
 .endproc
 
 IrqLine:
-    .byte SKY_Y - 1
+    .byte SKY_Y - 1, BAND_Y - 1
     .repeat LINES, i
         .byte GROUND_Y - 1 + 2 * i
     .endrepeat
@@ -306,28 +305,12 @@ OamPages: .byte >oamA, >oamB
     inx
     bne :-
 
-    lda #CHR_BLANK
+    lda #CHR_SPRITES
     sta MMC5_SPR0
     sta MMC5_SPR1
-    sta topBank
-
-    ; palettes: the ground's four greys (entry n is shade 3 - n)
-    lda #$3F
-    sta PPUADDR
-    lda #$00
-    sta PPUADDR
-    ldx #0
-:   lda Greys, x
-    sta PPUDATA
-    inx
-    cpx #32
-    bne :-
 
     lda wTrack
     jsr LoadTrack
-
-    lda #0
-    sta MMC5_EXMODE                         ; the extra RAM is a nametable now
     lda #0
     sta back
     jsr DrawPicture
@@ -343,11 +326,6 @@ OamPages: .byte >oamA, >oamB
     cli
     jmp Main
 .endproc
-
-Greys:
-    .repeat 8
-        .byte $0F, $00, $10, $30
-    .endrepeat
 
 ; copy X pages from (src) to (dst)
 .proc CopyPages
@@ -416,6 +394,39 @@ Greys:
     inc src + 1
     dex
     bne :-
+    ; the third nametable (the course map, the sky, the status bar) and the palettes
+    BANK8 BANK_SCREEN
+    lda wTrack
+    asl a
+    asl a                                   ; 1 KB a track
+    clc
+    adc #>ScreenImg
+    sta src + 1
+    lda #<EXRAM
+    sta src
+    sta dst
+    lda #>EXRAM
+    sta dst + 1
+    lda #2
+    sta MMC5_EXMODE                         ; (plain RAM while it is filled)
+    ldx #4
+    jsr CopyPages
+    lda #0
+    sta MMC5_EXMODE
+    lda #$3F
+    sta PPUADDR
+    lda #$00
+    sta PPUADDR
+    ldx #0
+:   lda GreyPal, x
+    sta PPUDATA
+    inx
+    cpx #32
+    bne :-
+    lda wTrack
+    clc
+    adc #CHR_TOP0
+    sta topBank
     rts
 .endproc
 
@@ -423,22 +434,34 @@ Greys:
 ; One picture into the back buffer
 ; ----------------------------------------------------------------------------------------
 .macro EDGE_RECS buf
-    lda #8
-    sta buf
+    lda #8                                  ; the sky, the far band and the bar: all in the
+    sta buf                                 ; third nametable
+    sta buf + 1
     sta buf + RECS - 1
-    lda #SKY_Y
+    lda #SKY_ROW
     sta buf + RECS
+    lda #BAND_ROW
+    sta buf + RECS + 1
     lda #HUD_ROW
     sta buf + 2 * RECS - 1
-    lda #0
+    lda hSkyX                               ; the sky's own scroll
     sta buf + 2 * RECS
-    sta buf + 3 * RECS - 1
-    lda #(SKY_Y & $38) << 2
+    sta buf + 2 * RECS + 1
+    lsr a
+    lsr a
+    lsr a
+    ora #(SKY_ROW & $38) << 2
     sta buf + 3 * RECS
+    eor #((SKY_ROW & $38) << 2) ^ ((BAND_ROW & $38) << 2)
+    sta buf + 3 * RECS + 1
+    lda #0
+    sta buf + 3 * RECS - 1
     lda #(HUD_ROW & $38) << 2
     sta buf + 4 * RECS - 1
     lda topBank
     sta buf + 4 * RECS
+    sta buf + 4 * RECS + 1
+    lda #CHR_BAR
     sta buf + 5 * RECS - 1
 .endmacro
 
@@ -517,6 +540,20 @@ Greys:
     lda idle + 1
     sta tIdle + 1
     jsr DrawPicture
+    jsr MapGame
+    jsr OamBegin
+    lda tMode                               ; (the road's check wants the ground alone)
+    bne :+
+    lda #128
+    sta shX
+    lda #0
+    sta shX + 1
+    sta shPal
+    lda #GROUND_Y + 2 * (64 - D_TOP) + 1
+    sta shY
+    lda #SH_HERO
+    jsr PutShape
+:   jsr OamEnd
     inc hFrame
     inc tDone
     lda #1

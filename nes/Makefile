@@ -7,7 +7,7 @@ LD65  ?= $(TOOLS)/cc65/bin/ld65
 PY    ?= python3
 OUT   ?= build
 SRC   = $(wildcard src/*.s) $(wildcard src/*.inc)
-GEN   = tools/gen_nes.py tools/nesfin.py tools/nesground.py tools/nesroad.py
+GEN   = tools/gen_nes.py tools/gen_screen.py tools/nesfin.py tools/nesground.py tools/nesroad.py
 ROADS = build/road0.bin build/road1.bin build/road2.bin build/road3.bin build/road4.bin
 
 all: $(OUT)/fsub.nes
@@ -16,10 +16,11 @@ build/road%.bin: tools/gen_road.py tools/nesroad.py tools/nesroadgen.py
 	$(PY) tools/gen_road.py $*
 .PRECIOUS: build/road%.bin
 roads: $(ROADS)
-build/gen.inc: $(GEN) $(ROADS)
+build/gen.inc: $(GEN) $(ROADS) build/shapes.inc
 	$(PY) tools/gen_nes.py
-build/shapes.inc: tools/shapes_placeholder.inc
-	cp $< $@
+build/shapes.inc: tools/gen_sprites.py tools/nesfin.py
+	@mkdir -p build
+	$(PY) tools/gen_sprites.py build
 $(OUT)/main.o: $(SRC) build/gen.inc build/shapes.inc
 	@mkdir -p $(OUT)
 	$(CA65) -g $(AFLAGS) -I build -I src -o $@ -l $(OUT)/main.lst src/main.s

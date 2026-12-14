@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""The sprites: fsub2's art (design/art, 8 x 8 Game Boy pixels to the cell) at 1.5 times the
+size, cut into 8 x 16 pieces; the shapes the game draws by (PutShape in src/sprites.s).
+
+    -> build/sprites.chr   4 KB pages: one for each of the four cars the player can have
+                           (the 24-pixel car is in the same places in each), all else the same
+       build/shapes.inc    the shapes: SH_* numbers and each one's list of pieces
+usage: gen_sprites.py [OUTDIR] [PREVIEW.png]
+"""
+import os
+import sys
+
+import numpy as np
+from PIL import Image
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import nesfin as F  # noqa: E402  (tile_bytes; and fsub2's gen_data as F.GD)
+
+GD = F.GD
+ART = os.path.join(GD.DESIGN, "art")
+CARS = ("arrow", "hornet", "bison", "comet")
+
+
+def art(name, step=8):
+    return GD.colour_numbers(os.path.join(ART, name))[::step, ::step]
+
+
+def scale3x(a):
+    """Scale3x (AdvMAME3x): three times the size, edges kept."""
+    h, w = a.shape
+    p = np.pad(a, 1, mode="edge")
+    out = np.zeros((3 * h, 3 * w), dtype=a.dtype)
+    for y in range(h):
+        for x in range(w):
+            A, B, C = p[y, x], p[y, x + 1], p[y, x + 2]
+            D, E, Fv = p[y + 1, x], p[y + 1, x + 1], p[y + 1, x + 2]
+            G, H, I = p[y + 2, x], p[y + 2, x + 1], p[y + 2, x + 2]
+            o = [E] * 9
+            if B != H and D != Fv:
+                o[0] = D if D == B else E
+                o[1] = B if (D == B and E != C) or (B == Fv and E != A) else E
+                o[2] = Fv if B == Fv else E
+                o[3] = D if (D == B and E != G) or (D == H and E != A) else E
+                o[5] = Fv if (B == Fv and E != I) or (H == Fv and E != C) else E
+                o[6] = D if D == H else E
+                o[7] = H if (D == H and E != I) or (H == Fv and E != G) else E
+                o[8] = Fv if H == Fv else E
+            out[3 * y:3 * y + 3, 3 * x:3 * x + 3] = np.array(o).reshape(3, 3)
+    return out
+
+
+def half(a):
+    """Half the size: of each 2 x 2 the colour most seen (the darker on a tie: outlines stay)."""
+    h, w = a.shape[0] // 2, a.shape[1] // 2
+    out = np.zeros((h, w), dtype=int)
+    for y in range(h):
+        for x in range(w):
+            blk = a[2 * y:2 * y + 2, 2 * x:2 * x + 2].flatten().tolist()
+            out[y, x] = max(set(blk), key=lambda v: (blk.count(v), v))
+    return out
+
+
+def x15(a):
+    return half(scale3x(a))
+
+
+def tall15(a):
+    """One and a half times as tall, as wide as it was (the patches' pieces)."""
+    h, w = a.shape
+    rows = (np.arange(h * 3 // 2) * 2 + 1) // 3
+    return a[rows]
+
+
+class Sheet:
+    """The sprite tiles (8 x 16 each, numbered in twos) and the shapes."""
+
+    def __init__(self):
+        self.cells = []                 # 16 x 8 arrays
+        self.index = {}
+        self.shapes = []                # (name, [(dx, rows up, cell, flips, half)])
+        self.names = {}
+
+    def cell(self, px):
+        key = px.tobytes()
+        if key not in self.index:
+            self.index[key] = len(self.cells)
+            self.cells.append(px.copy())
+        return self.index[key]
+
+    def cut(self, pic, mirror=False, lean=True):
+        """A picture -> pieces: its bottom row is the shape's bottom row, its middle column the
+        shape's middle.  mirror: the right half is the left one flipped."""
+        h, w = pic.shape
+        rows = -(-h // 16)
+        canvas = np.zeros((rows * 16, -(-w // 8) * 8), dtype=int)
+        canvas[rows * 16 - h:, :w] = pic
+        pieces = []
+        for r in range(rows):
+            for c in range(canvas.shape[1] // 8):
+                px = canvas[r * 16:r * 16 + 16, c * 8:c * 8 + 8]
+                if not px.any():
+                    continue
+                x0 = c * 8
+                dx = x0 - w // 2
+                side = 0
+                if lean:
+                    side = 1 if dx + 8 <= 0 else (2 if dx >= 0 else 0)
+                if mirror and w % 8 == 0 and x0 >= (w + 1) // 2:
+                    continue                                    # (the left one's twin)
+                pieces.append((dx, (rows - r) * 16 - 1, self.cell(px), 0, side))
+                if mirror and w % 8 == 0 and x0 + 8 <= w // 2:
+                    pieces.append((w - x0 - 8 - w // 2, (rows - r) * 16 - 1, self.cell(px), 0x40,
+                                   2 if side == 1 else side))
+        return pieces
+
+    def shape(self, name, pieces, count=1):
+        if name not in self.names:
+            self.names[name] = len(self.shapes)
+        self.shapes.append((name, pieces))
+
+
+def recolour(a, m):
+    out = np.zeros_like(a)
+    for k, v in m.items():
+        out[a == k] = v
+    return out
+
+
+def build():
+    sh = Sheet()
+    blank = sh.cell(np.zeros((16, 8), dtype=int))                # tile 0: nothing
+    # the player's car, 24 x 24: its six places are the first after the blank in every page
+    cars = [x15(art(f"car_{n}.png")) for n in CARS]
+    hero_cells = []
+    for r in range(2):
+        for c in range(3):
+            hero_cells.append(len(sh.cells))
+            sh.cells.append(None)                                  # (a page's own)
+    hero = []
+    for i, (r, c) in enumerate((r, c) for r in range(2) for c in range(3)):
+        hero.append((c * 8 - 12, (2 - r) * 16 - 1, hero_cells[i], 0, (1, 0, 2)[c]))
+    for k in range(4):
+        sh.shape("SH_HERO" if k == 0 else None, hero)
+    sh.shape("SH_RIV24", hero)
+    # rivals further off: the 12-pixel car at 16, the 8 at 12, the 4 at 6
+    r12 = art("rival_12px.png")
+    full12 = np.concatenate([r12[4:, 2:], r12[4:, 2:][:, ::-1]], axis=1)      # 12 x 12
+    idx = (np.arange(16) * 12) // 16
+    sh.shape("SH_RIV18", sh.cut(x15(full12)[1:17, 1:17] if False else full12[idx][:, idx]))
+    sh.shape("SH_RIV12", sh.cut(x15(art("rival_8px.png")[8:, :])))
+    sh.shape("SH_RIV6", sh.cut(x15(art("rival_4px.png")[12:, 2:6]), lean=False))
+    # the car's shadow in the air: a blob 21 x 6
+    blob = np.zeros((4, 14), dtype=int)
+    for y, x0 in ((0, 4), (1, 1), (2, 1), (3, 4)):
+        blob[y, x0:14 - x0] = 3
+    sh.shape("SH_SHADOW", sh.cut(x15(blob), lean=False))
+    # the patches' pieces: 8 wide, 12, 18 and 24 scanlines deep.  The art's colour numbers are
+    # roles (1 arrows, 2 body, 3 specks); here in the sprites' palette 3 (1 light, 2 dirt,
+    # 3 black), the recharge in palette 2 (the green livery: 1 body, 2 shade, 3 black)
+    roles = {"DIRT": {1: 2, 2: 2, 3: 3}, "HEAL": {1: 3, 2: 1, 3: 2}, "JUMP": {1: 1, 2: 3, 3: 3},
+             "PAD": {1: 3, 2: 1, 3: 1}}
+    for kind in ("DIRT", "HEAL", "JUMP", "PAD"):
+        for i, (name, deep) in enumerate((("patch_8.png", 8), ("patch_12.png", 12), ("patch_16.png", 16))):
+            pic = tall15(recolour(art(name)[16 - deep:, :], roles[kind]))
+            pieces = sh.cut(pic, lean=False)
+            sh.shape(f"SH_{kind}" if i == 0 else None, [(-4,) + p[1:] for p in pieces])
+    # barriers and ramps, as fsub2's gen_data.py draws them, at five sizes: 40, 32, 24, 12, 6
+    c = art("barrier_32.png")
+    m = np.where(c == 3, 3, np.where(c == 0, 0, 1))
+    for y in [y for y in range(16) if (c[y] == 0).any()]:
+        m[y] = np.where(c[y] == 0, 3, 0)
+    barrier = np.concatenate([m, m[:, ::-1]], axis=1)             # 32 x 16
+    ramp = np.zeros((16, 32), dtype=int)
+    for y in range(3, 16):
+        inset = (15 - y) * 7 // 12
+        ramp[y, inset:32 - inset] = 3
+    ramp[3:5, 7:25] = 1
+    for top in (6, 10):
+        for k in range(5):
+            for x in (15 - k, 16 + k, 14 - k, 17 + k, 13 - k, 18 + k):
+                if top + k < 15:
+                    ramp[top + k, x] = 1
+    for name, full in (("SH_BAR", barrier), ("SH_RAMP", ramp)):
+        for i, w in enumerate((40, 32, 24, 12, 6)):
+            h = w // 2
+            small = full[(np.arange(h) * 16) // h][:, (np.arange(w) * 32) // w]
+            if w == 6 and name == "SH_BAR":
+                small = np.full((3, 6), 3)
+            sh.shape(name if i == 0 else None, sh.cut(small, mirror=w >= 24, lean=False))
+    # the wreck: noise, four pieces dense and four thin (as fsub2's)
+    reg = 0xA5
+    for thin in (False, True):
+        for k in range(4):
+            px = np.zeros((16, 8), dtype=int)
+            for y in range(16):
+                planes = []
+                for _ in range(2):
+                    reg = (reg >> 1) ^ (0xB8 if reg & 1 else 0)
+                    v = reg & ((reg >> 1) | ((reg & 1) << 7)) if thin else reg
+                    planes.append(v)
+                for x in range(8):
+                    px[y, x] = ((planes[0] >> (7 - x)) & 1) | (((planes[1] >> (7 - x)) & 1) << 1)
+            sh.shape("SH_WRECK" if not thin and k == 0 else None, [(-4, 15, sh.cell(px), 0, 0)])
+    # the player's mark on the course map
+    mk = np.zeros((16, 8), dtype=int)
+    for y, xs in enumerate(((1,), (0, 1, 2), (0, 2))):
+        for x in xs:
+            mk[y, x] = 1
+    sh.shape("SH_MARK", [(-1, 2, sh.cell(mk), 0, 0)])
+    # the place past the flag: 1ST .. 8TH, three 16 x 16 glyphs each (fsub2's result_glyphs)
+    res = GD.result_glyphs()
+    for place in range(8):
+        pieces = []
+        for g in range(3):
+            for tx in range(2):
+                raw = res[place * 192 + g * 64 + tx * 32:place * 192 + g * 64 + tx * 32 + 32]
+                px = np.zeros((16, 8), dtype=int)
+                for y in range(16):
+                    lo, hi = raw[2 * y], raw[2 * y + 1]
+                    for x in range(8):
+                        px[y, x] = ((lo >> (7 - x)) & 1) | (((hi >> (7 - x)) & 1) << 1)
+                pieces.append((g * 16 + tx * 8 - 24, 15, sh.cell(px), 0, 0))
+        sh.shape("SH_PLACE" if place == 0 else None, pieces)
+    return sh, cars
+
+
+def main():
+    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "build")
+    sh, cars = build()
+    assert len(sh.cells) <= 128, len(sh.cells)
+    pages = []
+    for car in cars:
+        page = bytearray()
+        canvas = np.zeros((32, 24), dtype=int)
+        canvas[32 - car.shape[0]:, :car.shape[1]] = car
+        hero = [canvas[r * 16:r * 16 + 16, c * 8:c * 8 + 8] for r in range(2) for c in range(3)]
+        k = 0
+        for px in sh.cells:
+            if px is None:
+                px = hero[k]
+                k += 1
+            page += F.tile_bytes(px[:8]) + F.tile_bytes(px[8:])
+        pages.append(bytes(page).ljust(4096, b"\0"))
+    with open(os.path.join(out, "sprites.chr"), "wb") as f:
+        f.write(b"".join(pages))
+    lines = ["; generated by tools/gen_sprites.py"]
+    for i, (name, _p) in enumerate(sh.shapes):
+        if name:
+            lines.append(f"{name} = {i}")
+    lines.append(f"SH_COUNT = {len(sh.shapes)}")
+    lines.append("ShapeTab:")
+    for i in range(len(sh.shapes)):
+        lines.append(f"    .word Shape{i}")
+    for i, (_n, pieces) in enumerate(sh.shapes):
+        lines.append(f"Shape{i}:\n    .byte {len(pieces)}")
+        for dx, up, cell, flips, side in pieces:
+            lines.append(f"    .byte <({dx}), {up}, {2 * cell}, ${flips:02X}, {side}")
+    with open(os.path.join(out, "shapes.inc"), "w") as f:
+        f.write("\n".join(lines) + "\n")
+    print(f"gen_sprites: {len(sh.cells)} sprite tiles of 128, {len(sh.shapes)} shapes")
+    if len(sys.argv) > 2:                               # a sheet of every shape, to look at
+        grey = np.array([40, 255, 150, 0], dtype=np.uint8)
+        sheet = np.full((70, 60 * len(sh.shapes) + 300), 90, dtype=np.uint8)
+        hero = None
+        x0 = 4
+        for i, (_n, pieces) in enumerate(sh.shapes):
+            if not pieces:
+                continue
+            lo = min(p[0] for p in pieces)
+            hi = max(p[0] for p in pieces) + 8
+            for dx, up, cell, flips, side in pieces:
+                px = sh.cells[cell]
+                if px is None:
+                    car = cars[min(i, 3)]
+                    canvas = np.zeros((32, 24), dtype=int)
+                    canvas[32 - car.shape[0]:, :car.shape[1]] = car
+                    k = [c for c, v in enumerate(sh.cells) if v is None].index(cell)
+                    px = canvas[(k // 3) * 16:(k // 3) * 16 + 16, (k % 3) * 8:(k % 3) * 8 + 8]
+                if flips & 0x40:
+                    px = px[:, ::-1]
+                y = 60 - up
+                for yy in range(16):
+                    for xx in range(8):
+                        if px[yy, xx]:
+                            sheet[y + yy, x0 + dx - lo + xx] = grey[px[yy, xx]]
+            x0 += hi - lo + 4
+        Image.fromarray(sheet[:, :x0]).resize((x0 * 3, 210), Image.NEAREST).save(sys.argv[2])
+
+
+if __name__ == "__main__":
+    main()

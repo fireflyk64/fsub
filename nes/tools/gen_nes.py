@@ -11,6 +11,7 @@ import sys
 
 import numpy as np
 
+import gen_screen
 import nesfin as F
 import nesground as NG
 import nesroad as R
@@ -209,6 +210,22 @@ def chr_pages(rom):
     rom.const("CHR_GROUND_PAGES", len(pages))
     rom.const("CHR_BLANK", len(pages))
     pages.append(bytes(4096))
+    # the sprites (tools/gen_sprites.py): a page for each car the player can have
+    spr = open(os.path.join(OUT, "sprites.chr"), "rb").read()
+    rom.const("CHR_SPRITES", len(pages))
+    pages += [spr[i:i + 4096] for i in range(0, len(spr), 4096)]
+    # the course map and the sky of each track, then the status bar's page (tools/gen_screen.py)
+    top, screens, mapxy, consts, greys = gen_screen.build(OUT)
+    rom.const("CHR_TOP0", len(pages))
+    rom.const("CHR_BAR", len(pages) + len(top) - 1)
+    pages += top
+    for k, v in consts.items():
+        rom.const(k, v)
+    b = Bank(rom, 0x8000)
+    b.put("ScreenImg", b"".join(screens))             # 1024 bytes a track: the third nametable
+    b.put("MapXY", b"".join(mapxy), 256)              # 512 a track: the course map's x, y by step
+    b.put("GreyPal", greys)
+    rom.add("SCREEN", b.done())
     return pages
 
 

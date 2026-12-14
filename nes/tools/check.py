@@ -87,8 +87,8 @@ def main():
                 errs.append(f"span line {d}: got {got} want {(left[d], right[d])}")
                 break
         buf = "bufA" if nes.peek("back") else "bufB"            # (the one that went up)
-        raw = nes.peek(buf, 5 * 66)
-        got_recs = [tuple(raw[f * 66 + 1 + i] for f in range(5)) for i in range(64)]
+        raw = nes.peek(buf, 5 * 67)
+        got_recs = [tuple(raw[f * 67 + 2 + i] for f in range(5)) for i in range(64)]
         for i in range(64):
             if got_recs[i] != recs[i]:
                 errs.append(f"record {i}: got {got_recs[i]} want {recs[i]}")
@@ -125,7 +125,7 @@ def main():
 sym_const = json.load(open(os.path.join(HERE, "..", "build", "layout.json")))
 # the four greys of the test palette ($0F, $00, $10, $30) as the emulator shows them -> entry
 GREYS = np.full(256, 9)
-for lo_, hi_, n_ in ((0, 40, 0), (80, 130, 1), (150, 200, 2), (230, 256, 3)):
+for lo_, hi_, n_ in ((0, 40, 0), (60, 130, 1), (150, 200, 2), (230, 256, 3)):
     GREYS[lo_:hi_] = n_
 
 

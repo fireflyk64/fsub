@@ -1368,12 +1368,12 @@ endDone:
     lda RowXB, x                            ; x = xb[w] - l (a borrow: the right half)
     sec
     sbc spanLL, y
-    sta recX + 1, y
+    sta recX + REC0, y
     sta finX
     lda #$FF
     adc #0
     and #4
-    sta recNT + 1, y
+    sta recNT + REC0, y
     lda RowW, x
     jmp store
 
@@ -1385,24 +1385,24 @@ slowL:
     beq right
     bcs full
     lda NoneLNT, y                          ; the road is off the left
-    sta recNT + 1, y
+    sta recNT + REC0, y
     lda NoneLRow, y
-    sta recRow + 1, y
+    sta recRow + REC0, y
     lda NoneLX, y
-    sta recX + 1, y
+    sta recX + REC0, y
     lda NoneLLo, y
-    sta recLo + 1, y
+    sta recLo + REC0, y
     lda NoneLBase, y
     jmp done
 full:
     lda FullRec
-    sta recNT + 1, y
+    sta recNT + REC0, y
     lda FullRec + 1
-    sta recRow + 1, y
+    sta recRow + REC0, y
     lda FullRec + 2
-    sta recX + 1, y
+    sta recX + REC0, y
     lda FullRec + 3
-    sta recLo + 1, y
+    sta recLo + REC0, y
     lda FullRec + 4
     jmp done
 
@@ -1423,13 +1423,13 @@ rpage1:
     sbc RowXB + 256, x
     sec
     sbc spanRL, y
-    sta recX + 1, y
+    sta recX + REC0, y
     sta finX
     lda #0
     rol a
     asl a
     asl a
-    sta recNT + 1, y
+    sta recNT + REC0, y
     lda RowW + 256, x
     jmp store
 rightX:
@@ -1438,13 +1438,13 @@ rightX:
     sbc RowXB, x
     sec
     sbc spanRL, y
-    sta recX + 1, y
+    sta recX + REC0, y
     sta finX
     lda #0
     rol a
     asl a
     asl a
-    sta recNT + 1, y
+    sta recNT + REC0, y
     lda RowW, x
     jmp store
 
@@ -1464,52 +1464,52 @@ lpage1:
     lda RowXB + 256, x
     sec
     sbc spanLL, y
-    sta recX + 1, y
+    sta recX + REC0, y
     sta finX
     lda #$FF
     adc #0
     and #4
-    sta recNT + 1, y
+    sta recNT + REC0, y
     lda RowW + 256, x
     jmp store
 leftX:
     lda RowXB, x
     sec
     sbc spanLL, y
-    sta recX + 1, y
+    sta recX + REC0, y
     sta finX
     lda #$FF
     adc #0
     and #4
-    sta recNT + 1, y
+    sta recNT + REC0, y
     lda RowW, x
     jmp store
 
 noneR:
     lda NoneRNT, y
-    sta recNT + 1, y
+    sta recNT + REC0, y
     lda NoneRRow, y
-    sta recRow + 1, y
+    sta recRow + REC0, y
     lda NoneRX, y
-    sta recX + 1, y
+    sta recX + REC0, y
     lda NoneRLo, y
-    sta recLo + 1, y
+    sta recLo + REC0, y
     lda NoneRBase, y
     jmp done
 store:                                      ; A = the row
-    sta recRow + 1, y
+    sta recRow + REC0, y
     tax
     lda finX
     lsr a
     lsr a
     lsr a
     ora RowLo, x
-    sta recLo + 1, y
+    sta recLo + REC0, y
     lda RowBase, x
 done:
     clc
     adc (stripe), y
-    sta recBank + 1, y
+    sta recBank + REC0, y
 .endmacro
 
 .macro FINALIZE buf

@@ -35,10 +35,14 @@ MMC5_MULB    = $5206
 EXRAM        = $5C00
 
 ; the screen, top to bottom
-MAP_Y    = 0                ; the course map: 40 scanlines (the first 8 seldom seen)
-SKY_Y    = 40               ; the sky: 48
+MAP_Y    = 0                ; the band the course map is in: 56 scanlines (the first 8 seldom seen)
+SKY_Y    = 56               ; the sky: 24 scanlines, then
+BAND_Y   = 80               ; ... the far city band: 8
 GROUND_Y = 88               ; the ground: 64 pairs
 HUD_Y    = 216              ; the status bar
+SKY_ROW  = 64               ; where those are in the third nametable (rows of pixels)
+BAND_ROW = 96
+HUD_ROW  = 112
 
 ; the controller as the game reads it (hKeys, hNewKeys): the Game Boy's bits
 PADF_DOWN   = $80
@@ -52,7 +56,8 @@ PADF_A      = $01
 
 BANK_GAME = DATA_BANKS      ; the game's code: three banks, at $8000-$DFFF while it runs
 
-RECS     = LINES + 2        ; a buffer's records: the sky's, the ground's lines, the bar's
+RECS     = LINES + 3        ; a buffer's records: the sky's, the far band's, the ground's
+REC0     = 2                ; lines (from REC0), the bar's
 PIC_FRAMES = 2              ; a picture is shown for two frames at least
 
 ; (the bank at $8000 is also noted in prg8: the vertical blank puts the music's bank there
