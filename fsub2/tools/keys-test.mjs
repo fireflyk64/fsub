@@ -44,9 +44,10 @@ check("race: Enter, with the up arrow held, fires the boost", await rd("wBoosts"
 check("race: ... and the race goes on", await rd("wInMenu") === 0 && await rd("wState") === 0 && await speedHi() >= 4);
 await press("ShiftLeft"); check("race: Shift is the engine's sound, as before", await rd("wEngine") !== engine); await press("ShiftLeft");
 await up("ArrowUp"); await sleep(0.5);
-const keys = async (k) => { await down(k); await sleep(0.15); const v = await rd("wDKeys"); await up(k); await sleep(0.1); return v; };
-check("race: X and Space are the gas, Z and down the brake, as before",
-  (await keys("KeyX") & 2) && (await keys("Space") & 2) && (await keys("KeyZ") & 128) && (await keys("ArrowDown") & 128));
+// (read once nobody has taken the wheel: for a few frames off a rail the game ignores the keys)
+const keys = async (k) => { await down(k); let v = 0, none = 0; for (let i = 0; i < 12 && !v; i++) { await sleep(0.05); v = await rd("wDKeys"); if (!v && await rd("wNoControl")) none++; } await up(k); await sleep(0.1); return [k, v, none]; };
+const got = []; for (const k of ["KeyX", "Space", "KeyZ", "ArrowDown"]) got.push(await keys(k));
+check("race: X and Space are the gas, Z and down the brake, as before", got.every(([, v], i) => v & (i < 2 ? 2 : 128)), got);
 
 // back to the menu, in either order, with the gas still held
 for (const [a, b] of [["Enter", "ShiftLeft"], ["ShiftLeft", "Enter"]]) {
