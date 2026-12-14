@@ -27,10 +27,11 @@ body.classic canvas{box-shadow:none;border-radius:0;background:#000}
 <div id="wrap">
   <div id="top"><a id="solo" href="./" title="Back to the one-player page (and the lobby, for a race against another browser)">1 PLAYER</a><button id="menuBtn" title="Both players back to the menu. Key: Esc">MENU</button><span id="msg">Loading…</span><button id="skinBtn" title="The screen's skin: LCD, Smooth or Classic. Key: L">SKIN</button><button id="fs" title="Key: F">FULL</button></div>
   <div id="screens">
-    <div class="seat"><canvas id="screen1" width="160" height="144"></canvas>
-      <div class="keys"><b>PLAYER 1</b><br><kbd>←</kbd> <kbd>→</kbd> steer · <kbd>↑</kbd> accelerate · <kbd>↓</kbd> brake · <kbd>Enter</kbd> boost</div></div>
+    <!-- (player 2 on the left, player 1 on the right: as their keys are on the keyboard) -->
     <div class="seat"><canvas id="screen2" width="160" height="144"></canvas>
       <div class="keys"><b>PLAYER 2</b><br><kbd>A</kbd> <kbd>D</kbd> steer · <kbd>W</kbd> accelerate · <kbd>S</kbd> brake · <kbd>Tab</kbd> boost</div></div>
+    <div class="seat"><canvas id="screen1" width="160" height="144"></canvas>
+      <div class="keys"><b>PLAYER 1</b><br><kbd>←</kbd> <kbd>→</kbd> steer · <kbd>↑</kbd> accelerate · <kbd>↓</kbd> brake · <kbd>Enter</kbd> boost</div></div>
   </div>
 </div>
 <script src="binjgb.js"></script>
@@ -74,7 +75,7 @@ const KEYS=['up','down','left','right','A','B','select','start'];
       if(!e) throw new Error('Invalid ROM');
       m._emulator_set_default_joypad_callback(e,m._joypad_new());
       const out=ac.createStereoPanner?ac.createStereoPanner():ac.createGain();
-      if(out.pan) out.pan.value=i?0.5:-0.25;
+      if(out.pan) out.pan.value=i?-0.5:0.25;   // (player 2 sits on the left)
       out.connect(ac.destination);
       return {i,m,e,out,audioT:0,left:0,target:0,gen:-1,
         fb:new Uint8Array(m.HEAP8.buffer,m._get_frame_buffer_ptr(e),m._get_frame_buffer_size(e)),

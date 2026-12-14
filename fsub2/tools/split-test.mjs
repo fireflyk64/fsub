@@ -50,6 +50,8 @@ const shot = (name) => page.screenshot({ path: path.join(shots, name + ".png") }
 const colour = sym.wColour !== undefined && !query.includes("build=gb");
 
 await sleep(0.5);
+const seats = await page.evaluate(() => [...document.querySelectorAll(".seat")].map((e) => [Math.round(e.getBoundingClientRect().x), e.querySelector("canvas").id, e.querySelector("b").textContent, e.querySelector("kbd").textContent]));
+check("player 2 (W A S D) is on the left, player 1 (the arrows) on the right", seats[0][0] < seats[1][0] && seats.map((x) => x.slice(1).join()).join(" ") === "screen2,PLAYER 2,A screen1,PLAYER 1,←", seats);
 check("both in the menu, MODE set to LINK on both", (await both("wInMenu")).join() === "1,1" && (await both("wMode")).join() === "2,2", [await both("wInMenu"), await both("wMode")]);
 check("no connection opened, nothing fetched from elsewhere", sockets.length === 0 && requests.length === 0, [sockets, requests]);
 
