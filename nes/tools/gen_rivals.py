@@ -97,8 +97,11 @@ def grid(env):
 
 
 def gb_line(d):
-    """A Game Boy ground line as ours (a threshold: the nearest whole line)."""
-    return int(round(d * LINE))
+    """A threshold in Game Boy ground lines as ours: a line is the rounded H / z on both, so
+    "line d or nearer" there is a depth (16640 / (d - 1/2) or less), and ours is the line
+    whose depth is nearest that."""
+    z = GB_H / (d - 0.5)
+    return min(range(2, D_END), key=lambda t: abs(H / (t - 0.5) - z))
 
 
 def picture(env):
@@ -126,8 +129,9 @@ def picture(env):
     c["RIV_X_BASE"] = c["RIV_X_MIN"] - 1                # R_X = (x + 768 - this) / 2
     assert c["RIV_X_BASE"] % 2 == 0 and (c["RIV_X_END"] - 1 - c["RIV_X_BASE"]) // 2 < 256
     # An edge the Game Boy has is on its screen or within 47 px of it (x + 48 in a byte);
-    # ours are 16 bits, and one this far off the screen is still used as it is:
-    c["RIV_EDGE_M"] = int(os.environ.get("RIV_EDGE_M", "64"))
+    # ours are 16 bits, and one as far off the screen as that is still used as it is:
+    c["RIV_EDGE_M"] = int(os.environ.get("RIV_EDGE_M", str(int(47 * XS))))
+    assert 1 <= c["RIV_EDGE_M"] <= 127
     t = {}
     t["DNear"] = [min(int(round(H / (RIV_NEAR_Z + i))), 255) for i in range(256)]
     t["DFar"] = [min(int(round(H / max(8 * i + 4, 1))), 255) for i in range(256)]

@@ -14,10 +14,11 @@
 ; (tools/gen_rivals.py): its ground line from its depth, its x its fraction of the way
 ; between the road's two edges on that line.
 ;
-; RIVTEST (make AFLAGS=-DRIVTEST OUT=build/rivtest) is the build the checks run
-; (tools/check_rivals.py, tools/check_place.py): the same code, with what a step reads of
-; other modules put in before each step, the two tests of the screen's timing answered by
-; the check, and every PutShape noted.
+; RIVTEST (ca65 -DRIVTEST: tools/check_rivals.py builds it into build/rivtest) is the build
+; the checks run (check_rivals.py, check_place.py): the same code, with what a step reads
+; of other modules put in before each step, the two tests of the screen's timing answered
+; by the check, and every PutShape noted.  RIV_NOMOVE, RIV_NOPLACE leave a routine out, to
+; measure what it costs (check_place.py --prof).
 
 .include "rival_tabs.inc"
 
@@ -598,7 +599,7 @@ TinHi: .byte >tRivIn, >(tRivIn + TIN_SIZE), >(tRivIn + 2 * TIN_SIZE), >(tRivIn +
     inc wRivals + R_LAPS, x
     sec
     sbc #$40
-    bcs @lapSet                             ; (always)
+    jmp @lapSet
 @lapDown:
     dec wRivals + R_LAPS, x
     clc

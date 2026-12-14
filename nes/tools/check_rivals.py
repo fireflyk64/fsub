@@ -260,9 +260,21 @@ def capture(path, frames, script, track=0, level=3, car=0, extra_env=None):
 # ----------------------------------------------------------------------------------------
 # The NES's side
 # ----------------------------------------------------------------------------------------
+_BUILT = []
+
+
 def build_test_rom(quiet=True):
-    """The RIVTEST build -> build/rivtest/fsub.nes (and its labels)."""
+    """The RIVTEST build -> build/rivtest/fsub.nes (and its labels); once a run of a check."""
     out = os.path.join(NESDIR, "build", "rivtest")
+    if _BUILT:
+        return _BUILT[0]
+    import glob
+    rom = os.path.join(out, "fsub.nes")
+    srcs = glob.glob(os.path.join(NESDIR, "src", "*")) + glob.glob(os.path.join(NESDIR, "build", "*.inc")) \
+        + [os.path.join(HERE, "gen_rivals.py"), os.path.join(GBDIR, "src", "rivals.asm")]
+    if os.path.exists(rom) and os.path.getmtime(rom) > max(os.path.getmtime(f) for f in srcs):
+        _BUILT.append((rom, os.path.join(out, "fsub.lbl")))
+        return _BUILT[0]
     os.makedirs(out, exist_ok=True)
     py = sys.executable
     run = lambda *a: subprocess.run(a, cwd=NESDIR, check=True, capture_output=quiet)
@@ -274,7 +286,8 @@ def build_test_rom(quiet=True):
         "build/rivtest/main.o")
     run(py, "tools/pack.py", "build/rivtest/fsub.nes", "build/data.prg", "build/chr.bin",
         "build/rivtest/fixed.bin", "build/rivtest/fixed.bin.game")
-    return os.path.join(out, "fsub.nes"), os.path.join(out, "fsub.lbl")
+    _BUILT.append((os.path.join(out, "fsub.nes"), os.path.join(out, "fsub.lbl")))
+    return _BUILT[0]
 
 
 def start_nes(track):
@@ -415,9 +428,10 @@ def check_run(track, driver, level, frames, keep=None, verbose=False):
                     diffs.append(f"picture {pi} (frame {end.f}, {n} steps): {byte_name(name, i)}: "
                                  f"{got[i]} for {want[i]}")
                     put(name, want[i], off=i)
-        # a bump: a rival that was not reeling has STUN_TIME (the cars are moved at the last step)
+        # a bump: a rival that was not reeling (or stopped in this picture: its count is taken
+        # down first) has STUN_TIME (the cars are moved at the last step)
         bumps = sum(1 for r in range(7)
-                    if steps[-1][0].get("wRivals", 1, 16 * r + 4) == 0 and end.get("wRivals", 1, 16 * r + 4) == 90)
+                    if steps[-1][0].get("wRivals", 1, 16 * r + 4) <= n and end.get("wRivals", 1, 16 * r + 4) == 90)
         notes["bumps"] += bumps
         sfx, dmg = nes.peek("tRivSfx"), nes.peek("tRivDmg")
         if ((sfx - sfx0) & 255, (dmg - dmg0) & 255) != (bumps, bumps):
@@ -454,9 +468,18 @@ def main():
         total = check_run(track, driver, level, frames, keep, verbose)
     else:
         total, runs = 0, 0
-        for track in range(5):
-            for di, driver in enumerate(("auto", "weave", "wall")):
-                total += check_run(track, driver, (track + 2 * di + 3) % 5, 2400, keep, verbose)
+        build_test_rom()
+        for track in range(5):                  # (a process a run: the emulator's core is
+            for di, driver in enumerate(("auto", "weave", "wall")):     # loaded once in one)
+                out = subprocess.run([sys.executable, os.path.abspath(__file__), str(track), driver,
+                                      str((track + 2 * di + 3) % 5), "2400"] + sys.argv[1:],
+                                     capture_output=True, text=True)
+                print(out.stdout, end="", flush=True)
+                if out.returncode and "differences" not in out.stdout:
+                    print(out.stderr[-2000:])
+                    total += 1
+                else:
+                    total += int(out.stdout.splitlines()[0].rsplit(": ", 1)[1].split()[0])
                 runs += 1
         print(f"check_rivals: {runs} runs, {total} differences")
     sys.exit(1 if total else 0)
