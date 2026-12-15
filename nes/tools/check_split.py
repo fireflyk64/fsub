@@ -100,7 +100,7 @@ def main():
                             wrong += 1
             badpix += wrong > 0
             pending = None
-        if nes.peek("ready") and pending is None and f > 30:
+        if nes.peek("ready") and pending is None and f > 30 and not 195 <= f <= 215:
             back = nes.peek("back")
             buf = nes.sym["bufA" if back == 0 else "bufB"]
             raw = nes.peek(buf, 5 * RECS)

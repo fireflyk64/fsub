@@ -123,39 +123,51 @@ def rot_banks(rom):
             bytes(0xC0 + 3 * pair(j) + 2 for j in range(R.SUBS)))
 
 
+def style_bank(rom, g, si, split=False):
+    """A style's bank of its far stripes and its Finalize tables (at $A000); split: its twin for
+    a split screen, the same but for the width tables (three and six scanlines a line for two
+    and four), the no-road records and the gap's rows (the same addresses: FinalizeSplit maps it
+    in the style bank's place)."""
+    roww, xb, roww4, xb4, none = g.fin
+    gaps = g.gaps
+    if split:
+        roww, xb, roww4, xb4, none = g.split
+        gaps = g.gaps_split
+    b = Bank(rom, 0xA000)
+
+    def put(name, data, align=1):
+        a = b.put(name if si == 0 and not split else None, data, align)
+        if si or split:
+            assert a == rom.layout[name], name
+        return a
+    put("FarRows", b"".join(bytes(r).ljust(16, b"\0") for r in g.far), 256)
+    put("RowW", bytes(roww), 256)
+    put("RowXB", bytes(v & 255 for v in xb), 256)
+    put("RowW4", bytes(roww4), 256)               # (the same for a line of four scanlines)
+    put("RowXB4", bytes(v & 255 for v in xb4), 256)
+    base = lambda m: g.page0 + len(g.pairs) * g.band_of[m // 8]
+    put("RowBase", bytes(base(m) for m in range(240)), 256)
+    put("RowLo", bytes((m & 0x38) << 2 for m in range(240)))
+    for side in "lr":
+        recs = [F.record(g, m, x, 0) for m, x in none[side]]
+        for k, field in enumerate(("NT", "Row", "X", "Lo", "Base")):
+            put(f"None{side.upper()}{field}", bytes(r[k] for r in recs))
+    rows, base_, half = gaps
+    put("GapRowT", bytes(rows))
+    put("GapLoT", bytes((r & 0x38) << 2 for r in rows))
+    put("GapBaseT", bytes(base_))
+    put("GapHalfT", bytes(half))
+    full = F.record(g, F.FULL_ROW, 0, 0)
+    put("FullRec", bytes(full))
+    return b.done()
+
+
 def style_banks(rom):
-    """For each style of ground: a bank of its far stripes and its Finalize tables (at $A000),
-    two of its near stripes (at $8000: distances 0..127, 128..255; a row is 64 bytes)."""
+    """For each style of ground: its bank of far stripes and tables (at $A000), two of its near
+    stripes (at $8000: distances 0..127, 128..255; a row is 64 bytes)."""
     for si, style in enumerate(F.STYLES):
         g = F.ground(style)
-        roww, xb, roww4, xb4, none = g.fin
-        b = Bank(rom, 0xA000)
-
-        def put(name, data, align=1):
-            a = b.put(name if si == 0 else None, data, align)
-            if si:
-                assert a == rom.layout[name], name
-            return a
-        put("FarRows", b"".join(bytes(r).ljust(16, b"\0") for r in g.far), 256)
-        put("RowW", bytes(roww), 256)
-        put("RowXB", bytes(v & 255 for v in xb), 256)
-        put("RowW4", bytes(roww4), 256)               # (the same for a line of four scanlines)
-        put("RowXB4", bytes(v & 255 for v in xb4), 256)
-        base = lambda m: g.page0 + len(g.pairs) * g.band_of[m // 8]
-        put("RowBase", bytes(base(m) for m in range(240)), 256)
-        put("RowLo", bytes((m & 0x38) << 2 for m in range(240)))
-        for side in "lr":
-            recs = [F.record(g, m, x, 0) for m, x in none[side]]
-            for k, field in enumerate(("NT", "Row", "X", "Lo", "Base")):
-                put(f"None{side.upper()}{field}", bytes(r[k] for r in recs))
-        rows, base, half = g.gaps
-        put("GapRowT", bytes(rows))
-        put("GapLoT", bytes((r & 0x38) << 2 for r in rows))
-        put("GapBaseT", bytes(base))
-        put("GapHalfT", bytes(half))
-        full = F.record(g, F.FULL_ROW, 0, 0)
-        put("FullRec", bytes(full))
-        rom.add(f"STYLE{si}", b.done())
+        rom.add(f"STYLE{si}", style_bank(rom, g, si))
         near = b"".join(bytes(r).ljust(64, b"\0") for r in g.near)
         rom.add(f"NEAR{si}", near)
     rom.const("FAR_N", F.FAR_N)
@@ -163,30 +175,9 @@ def style_banks(rom):
 
 
 def split_banks(rom):
-    """For each style of ground, a split screen's tables (at $8000 while FinalizeSplit runs):
-    the road's width -> its row and x for a line of three scanlines, the no-road records."""
+    """For each style of ground, its style bank's twin for a split screen."""
     for si, style in enumerate(F.STYLES):
-        g = F.ground(style)
-        roww3, xb3, roww6, xb6, none = g.split
-        b = Bank(rom, 0x8000)
-
-        def put(name, data, align=1):
-            a = b.put(name if si == 0 else None, data, align)
-            if si:
-                assert a == rom.layout[name], name
-        put("RowW3", bytes(roww3), 256)
-        put("RowXB3", bytes(v & 255 for v in xb3), 256)
-        put("RowW6", bytes(roww6), 256)
-        put("RowXB6", bytes(v & 255 for v in xb6), 256)
-        for side in "lr":
-            recs = [F.record(g, m, x, 0) for m, x in none[side]]
-            for k, field in enumerate(("NT", "Row", "X", "Lo", "Base")):
-                put(f"None{side.upper()}{field}3", bytes(r[k] for r in recs))
-        rows, base, _half = g.gaps_split
-        put("GapRowT3", bytes(rows))
-        put("GapLoT3", bytes((r & 0x38) << 2 for r in rows))
-        put("GapBaseT3", bytes(base))
-        rom.add(f"SPLIT{si}", b.done())
+        rom.add(f"SPLIT{si}", style_bank(rom, F.ground(style), si, split=True))
 
 
 def rtab_bank(rom, fwd_bank, fwd_addr, rot):

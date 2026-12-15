@@ -1202,6 +1202,11 @@ hidden2:
 .proc ObjProjectLine
     sta hRd
     tax
+    bit splitOn                             ; (a split screen: the line with a record at or
+    bpl :+                                  ; above it)
+    lda SplitSnap, x
+    tax
+:
     lda spanLL - D_TOP, x
     sta oL
     lda spanLH - D_TOP, x

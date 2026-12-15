@@ -1495,6 +1495,11 @@ MODE_LINK = 2
 ProjectLine:
     sta hRd
     tay
+    bit splitOn                             ; (a split screen: the line with a record at or
+    bpl :+                                  ; above it: the road's edges are worked out there)
+    lda SplitSnap, y
+    tay
+:
     clc
     lda hRa
     adc #64
@@ -1748,3 +1753,15 @@ LeanBit: .byte 1, 2, 4, 8, 16, 32, 64, 128
     sta wSegGone
     rts
 .endproc
+
+; a split screen: a line -> the line with a record at or above it (road.s SplitGapT)
+SplitSnap:
+    .repeat 128, k
+        .if k < D_TOP || k >= D_END
+            .byte k
+        .elseif k - D_TOP < SPLIT_SIX
+            .byte D_TOP + ((k - D_TOP) & $FE)
+        .else
+            .byte D_TOP + SPLIT_SIX + ((k - D_TOP - SPLIT_SIX) & $FC)
+        .endif
+    .endrepeat

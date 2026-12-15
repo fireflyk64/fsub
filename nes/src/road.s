@@ -880,12 +880,42 @@ Shl5:
 
 ; ----------------------------------------------------------------------------------------
 ; One chain of the picture at picP into a pair of span arrays.
+; A split screen's walk (CHAIN): from line Y, while under `upto` and the segment's end
+; (wN1), x stored and moved on `by` lines (op: adc or sbc, with its carry `cc`)
+.macro SPLIT_RUN spanLo, spanHi, op, cc, slope, by, upto
+    .local run, out
+run:
+    cpy wN1
+    bcs out
+    cpy #upto
+    bcs out
+    lda wX1
+    sta spanLo - D_TOP, y
+    lda wX2
+    sta spanHi - D_TOP, y
+    cc
+    lda wX0
+    op slope
+    sta wX0
+    lda wX1
+    op slope + 1
+    sta wX1
+    lda wX2
+    op slope + 2
+    sta wX2
+    .repeat by
+        iny
+    .endrepeat
+    jmp run
+out:
+.endmacro
+
 ; ----------------------------------------------------------------------------------------
 .macro CHAIN spanLo, spanHi, noneLo, noneHi
     .local next, vertex, marker, end, gap, hold, holda, modeHold, lines, noLines, fromNone
     .local fill, fillLoop, fillDone, setCur, walk, up, down, upLoop, downLoop, upNext, downNext
     .local walkDone, flat, endFill, endNone, endLoop, endDone, clampN, ddOk, slopeOk, slopeMax
-    .local pre, preDone, preUp, accDone, noHi, holdFill, holdLoop, holdDone, holdTop, setCurJ
+    .local pre, preDone, preUp, accDone, noHi, holdFill, holdLoop, holdDone, holdTop, setCurJ, splitW, splitDown
     lda #D_TOP
     sta cN
     lda #0
@@ -1037,7 +1067,10 @@ walk:
     bcc :+
     lda #D_END
 :   sta wN1
-    ldx wX1
+    bit splitOn                             ; (a split screen: the lines with records only)
+    bpl :+
+    jmp splitW
+:   ldx wX1
     bit wDir
     bmi downLoop
 upLoop:
@@ -1077,6 +1110,27 @@ downNext:
     iny
     cpy wN1
     bne downLoop
+    jmp fillDone
+splitW:                                     ; (x as the line by line walk has it: the same sums)
+    jsr SplitSlopes
+:   cpy wN1                                 ; on to the first line with a record
+    bcc :+
+    jmp fillDone
+:   lda SplitGapT - D_TOP, y
+    beq :+
+    jsr StepX
+    iny
+    jmp :--
+:   bit wDir
+    bpl :+
+    jmp splitDown
+:
+    SPLIT_RUN spanLo, spanHi, adc, clc, wS2, 2, D_TOP + SPLIT_SIX
+    SPLIT_RUN spanLo, spanHi, adc, clc, wS4, 4, D_END
+    jmp fillDone
+splitDown:
+    SPLIT_RUN spanLo, spanHi, sbc, sec, wS2, 2, D_TOP + SPLIT_SIX
+    SPLIT_RUN spanLo, spanHi, sbc, sec, wS4, 4, D_END
     jmp fillDone
 
 setCur:
@@ -1316,6 +1370,43 @@ endDone:
     bcs @done
     dec wX2
 @done:
+    rts
+.endproc
+
+; A split screen's walk: the lines it has records for (tools/nesfin.py SPLIT_LINES)
+SplitGapT:                                  ; by line: 0 if it has a record, else not
+    .repeat LINES, k
+        .if (k < SPLIT_SIX && (k & 1) = 0) || (k >= SPLIT_SIX && ((k - SPLIT_SIX) & 3) = 0)
+            .byte 0
+        .else
+            .byte 1
+        .endif
+    .endrepeat
+
+.segment "ZEROPAGE"
+wS2:     .res 3             ; the slope two lines, and four
+wS4:     .res 3
+.segment "CODE"
+
+.proc SplitSlopes
+    lda wSl
+    asl a
+    sta wS2
+    lda wSl + 1
+    rol a
+    sta wS2 + 1
+    lda #0
+    rol a
+    sta wS2 + 2
+    lda wS2
+    asl a
+    sta wS4
+    lda wS2 + 1
+    rol a
+    sta wS4 + 1
+    lda wS2 + 2
+    rol a
+    sta wS4 + 2
     rts
 .endproc
 
@@ -1569,13 +1660,14 @@ each:
     bcs :+
     tya
     lsr a
-    bcs next
-    bcc :++
+    bcc :++                                 ; (an even line: it has)
+    jmp next
 :   tya
     sec
     sbc #SPLIT_SIX
     and #3
-    bne next
+    beq :+
+    jmp next
 :
 .else
     cpy #QUAD_FROM                          ; (a line with no record of its own: nothing)
@@ -1634,18 +1726,13 @@ set:
     sta buf + base, y
     lda .ident(.concat("GapRowT", sfx)), y
     sta buf + RECS + base, y
-.if split
-    lda (finP), y                           ; (the picture's pairs of shades: combos)
-.else
     cpy #FAR_N
     bcs far
     lda (finP), y
     jmp :+
 far:
     lda (finQ), y
-:
-.endif
-    clc
+:   clc
     adc .ident(.concat("GapBaseT", sfx)), y
     sta buf + 4 * RECS + base, y
 next:
@@ -1747,23 +1834,29 @@ done:
 ; 1 + the line, the second's at 2 + the line (the line interrupt's tables go through them in
 ; their order).  tools/nesfin.py finalize_split is this.
 ; ----------------------------------------------------------------------------------------
-.segment "WBSS"
-combos:  .res LINES         ; the picture's pair of shades on each line
 .segment "REND"
 
 .macro FIN_SPLIT buf, base
-    .local three, six
+    .local far, near, six
     ldy #0
-three:
-    FIN_LINE buf + base - REC0, buf + RECS + base - REC0, buf + 2 * RECS + base - REC0, buf + 3 * RECS + base - REC0, buf + 4 * RECS + base - REC0, finP, ::RowW3, ::RowXB3, "3"
+far:
+    FIN_LINE buf + base - REC0, buf + RECS + base - REC0, buf + 2 * RECS + base - REC0, buf + 3 * RECS + base - REC0, buf + 4 * RECS + base - REC0, finP, ::RowW, ::RowXB, ""
+    iny
+    iny
+    cpy #FAR_N + 1
+    beq :+
+    jmp far
+:
+near:
+    FIN_LINE buf + base - REC0, buf + RECS + base - REC0, buf + 2 * RECS + base - REC0, buf + 3 * RECS + base - REC0, buf + 4 * RECS + base - REC0, finQ, ::RowW, ::RowXB, ""
     iny
     iny
     cpy #SPLIT_SIX
     beq :+
-    jmp three
+    jmp near
 :
 six:
-    FIN_LINE buf + base - REC0, buf + RECS + base - REC0, buf + 2 * RECS + base - REC0, buf + 3 * RECS + base - REC0, buf + 4 * RECS + base - REC0, finP, ::RowW6, ::RowXB6, "3"
+    FIN_LINE buf + base - REC0, buf + RECS + base - REC0, buf + 2 * RECS + base - REC0, buf + 3 * RECS + base - REC0, buf + 4 * RECS + base - REC0, finQ, ::RowW4, ::RowXB4, ""
     iny
     iny
     iny
@@ -1771,33 +1864,19 @@ six:
     cpy #64
     beq :+
     jmp six
-:   GAP_SCROLL buf, base, "3", 1
+:   GAP_SCROLL buf, base, "", 1
     rts
 .endmacro
+.assert (FAR_N & 1) = 1 && FAR_N + 1 < SPLIT_SIX, error, "FIN_SPLIT's far lines"
 
-; A = the player (0, 1)
+; A = the player (0, 1).  (The style's split twin at $A000: three and six scanlines a line.)
 .proc FinalizeSplit
     pha
     jsr StripesAt                           ; (as Finalize: finP, finQ)
-    ldy #0                                  ; each line's pair of shades, while the near
-:   lda (finP), y                           ; stripes' bank is in
-    sta combos, y
-    iny
-    cpy #FAR_N
-    bne :-
-:   lda (finQ), y
-    sta combos, y
-    iny
-    cpy #LINES
-    bne :-
-    lda #<combos
-    sta finP
-    lda #>combos
-    sta finP + 1
-    lda trkStyle                            ; the split screen's tables at $8000
+    lda trkStyle
     clc
     adc #BANK_SPLIT0 | $80
-    BANK8_A
+    sta MMC5_PRGA
     pla
     asl a
     ora back

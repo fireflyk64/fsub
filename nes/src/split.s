@@ -160,9 +160,7 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
     lda hNewKeys2
     sta hNewKeys
     jsr SplitSteps
-    lda #0
-    jsr SetPlayer
-    jsr SplitSync
+    jsr SplitSync                           ; (from the second player's game, ends in it)
     lda idle
     sta tIdle
     lda idle + 1
@@ -194,9 +192,7 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
     jsr SplitSteps
     lda #1
     jsr SetPlayer
-    jsr SplitSteps
-    lda #0
-    jmp SetPlayer
+    jmp SplitSteps
 .endproc
 
 ; one player's steps for the picture (their bank in)
@@ -255,9 +251,10 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
 .proc SplitDraw
     jsr MapGame
     jsr OamStart
-    lda #0
+    lda player                              ; (whoever's game is in first: no switch)
     jsr SplitView
-    lda #1
+    lda player
+    eor #1
     jsr SplitView
     lda #0
     jsr SetPlayer
@@ -321,16 +318,16 @@ IrqNextRecS:
 ; where the other's game has them (the Game Boy's LinkApply, its packet taken straight from
 ; the other game: no glide, no lateness)
 .proc SplitSync
-    jsr @take                               ; the first player's (theirs is in) ...
+    jsr @take                               ; the second player's (theirs is in) ...
     ldx #PK_N - 1
 :   lda pkt, x
     sta pkt2, x
     dex
     bpl :-
-    lda #1
+    lda #0
     jsr SetPlayer
-    jsr @take                               ; ... the second's
-    ldx #PK_N - 1                           ; (the first's into the second's game)
+    jsr @take                               ; ... the first's
+    ldx #PK_N - 1                           ; (the second's into the first's game)
 :   lda pkt2, x
     ldy pkt, x
     sta pkt, x
@@ -339,9 +336,9 @@ IrqNextRecS:
     dex
     bpl :-
     jsr @give
-    lda #0
+    lda #1
     jsr SetPlayer
-    ldx #PK_N - 1                           ; the second's into the first's
+    ldx #PK_N - 1                           ; the first's into the second's
 :   lda pkt2, x
     sta pkt, x
     dex

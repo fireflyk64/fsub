@@ -83,7 +83,7 @@ Boy's link cable, each sees the other player and the other's rival as remote riv
 (`src/split.s` SplitSync, after LinkApply).  So four race: the two players and a rival each
 (RIVALS NONE: the two alone).  A view is 22 records: three scanlines for each of the far 24
 lines, six for each four of the rest, 1.5 scanlines a line all down.  Both views are drawn for
-every picture: about 17 pictures a second.
+every picture: about 18 pictures a second (three frames a picture, four when it is heavy).
 
 ## Checks
 
@@ -108,7 +108,7 @@ pieces).
 
 * A run on the real console (everything is measured in Mesen, which is cycle-accurate).
 * The places painted on the road at the finish, the tunnel short cut, signs: as fsub2.
-* A split screen has no frame-between slide; its pictures are 17 a second, not 20.
+* A split screen has no frame-between slide; its pictures are 18 a second, not 20.
 
 ## Files
 
