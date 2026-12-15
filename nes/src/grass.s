@@ -49,10 +49,36 @@ wGrassMoved: .res 1         ; the nametables are not as LoadTrack put them
 @grassDone:
 .endmacro
 
+; The vertical blank's room, measured (tools/check_grass_nmi.py, a build with NMITEST): where
+; the blank's writes to the screen end, a delay of 10 x tNmiPad cycles, then the MMC5's "in
+; frame" flag into tNmiLate (bit 6: the PPU has begun the picture).
+.ifdef NMITEST
+.segment "WBSS"
+tNmiPad:    .res 1
+tNmiLate:   .res 1
+.endif
+.macro GRASS_NMI_TEST
+.ifdef NMITEST
+    ldx tNmiPad
+    beq @nmiTest
+@nmiPad:
+    bit z:dummy
+    nop
+    dex
+    bne @nmiPad
+@nmiTest:
+    lda MMC5_IRQSTAT
+    sta tNmiLate
+.endif
+.endmacro
+
 .segment "CODE"
 
 ; once a picture, after it is drawn (play only)
 .proc GrassStep
+.ifdef NOGRASS
+    rts                                     ; (a build without the wind: its cost, tools/prof.py)
+.endif
     lda wTrack
     cmp #GRASS_TRACK
     beq :+
@@ -95,18 +121,17 @@ wGrassMoved: .res 1         ; the nametables are not as LoadTrack put them
     beq @next
     sta wGrassN
     tax                                     ; (into the queue from the top down: the blank
-@copy:                                      ; takes the script's first first)
+@copy:                                      ; takes the script's first first; 41 cycles
+    iny                                     ; a cell)
+    lda (src), y
+    sta gqHi - 1, x
+    iny
+    lda (src), y
+    sta gqLo - 1, x
+    iny
+    lda (src), y
+    sta gqVal - 1, x
     dex
-    iny
-    lda (src), y
-    sta gqHi, x
-    iny
-    lda (src), y
-    sta gqLo, x
-    iny
-    lda (src), y
-    sta gqVal, x
-    cpx #0
     bne @copy
     lda wGrassN
     sta gqN                                 ; (last: the blank may take them now)

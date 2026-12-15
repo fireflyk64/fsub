@@ -261,6 +261,7 @@ IrqNextRec:
     lda #%00001010                          ; the background alone
     sta PPUMASK
 @shown:
+    GRASS_NMI_TEST                          ; (nothing but in the build tools/check_grass_nmi.py makes)
     lda musBank                             ; the music and the sound's registers (music.s):
     beq :+                                  ; its bank in, and the main program's back
     sta MMC5_PRG8
