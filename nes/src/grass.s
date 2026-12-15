@@ -69,12 +69,6 @@ wGrassMoved: .res 1         ; the nametables are not as LoadTrack put them
     rts                                     ; ahead of the car's gusts: wait
 :
     lda wGrassAt
-    tax
-    clc
-    adc #1
-    and #GRASS_STEPS - 1
-    sta wGrassAt
-    txa
     bne @go
     ldx wS + 2                              ; a new round: which way does it blow here?  (as
     lda wWind, x                            ; it did, where it does not)
@@ -126,6 +120,11 @@ wGrassMoved: .res 1         ; the nametables are not as LoadTrack put them
     lda src + 1
     adc #0
     sta wGrassPtr + 1
+    ldx wGrassAt                            ; (the step is made: after the queue, for
+    inx                                     ; tools/check_grass.py)
+    txa
+    and #GRASS_STEPS - 1
+    sta wGrassAt
     BANK8 BANK_GAME
     rts
 .endproc
