@@ -61,23 +61,20 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
 .proc SetPlayer
     cmp player
     beq @done
-    pha
-    ldx #CAR_ZP - 1                         ; this one's car out of zero page ...
-:   lda wS, x
-    sta zpSave, x
-    dex
-    bpl :-
-    pla
     sta player
+    .repeat ::CAR_ZP, k                       ; this one's car out of zero page ...
+        lda wS + k
+        sta zpSave + k
+    .endrepeat
+    lda player
     beq :+
     lda #4
 :   sta ramBank                             ; (the shadow first: the vertical blank puts it back)
     sta MMC5_RAMBANK
-    ldx #CAR_ZP - 1                         ; ... the other's in
-:   lda zpSave, x
-    sta wS, x
-    dex
-    bpl :-
+    .repeat ::CAR_ZP, k                       ; ... the other's in
+        lda zpSave + k
+        sta wS + k
+    .endrepeat
 @done:
     rts
 .endproc
@@ -115,6 +112,8 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
     jsr SetPlayer
     jsr SplitSync
     jsr SplitBar
+    lda #$80                                ; (both views in full in both buffers)
+    sta splitFull
     lda #0
     sta back
     jsr SplitDraw
@@ -122,6 +121,7 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
     sta back
     jsr SplitDraw
     lda #0
+    sta splitFull
     jsr SetFront
     lda #1
     sta back
@@ -251,11 +251,23 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
 .proc SplitDraw
     jsr MapGame
     jsr OamStart
-    lda player                              ; (whoever's game is in first: no switch)
+    bit splitFull                           ; (a race's first pictures: both in full)
+    bpl @half
+    lda #0
     jsr SplitView
-    lda player
+    lda #1
+    jsr SplitView
+    jmp @done
+@half:
+    lda splitTurn                           ; one player's view drawn in full, the other's
+    jsr SplitView                           ; moved on from its last (SplitOld): each in full
+    lda splitTurn                           ; every second picture
     eor #1
-    jsr SplitView
+    jsr SplitOld
+    lda splitTurn
+    eor #1
+    sta splitTurn
+@done:
     lda #0
     jsr SetPlayer
     jsr MapGame
@@ -283,6 +295,14 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
     tax
     lda hSkyX
     sta splitSky, x
+    lda wA                                  ; (what their view is drawn for: SplitOld's slide)
+    sta wARender
+    lda wA + 1
+    sta wARender + 1
+    lda wTheta + 1
+    sta wThetaRender
+    lda wTheta + 2
+    sta wThetaRender + 1
     jsr RenderRoad
     jsr MapGame
     jsr PlaceRivals                         ; (its shapes to their view: PutShape)
@@ -293,6 +313,184 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
 
 .segment "BSS"
 splitSky: .res 2
+splitN0:  .res 1            ; SplitOld: where its sprites begin
+
+.segment "ZEROPAGE"
+splitTurn: .res 1           ; whose view is drawn in full this picture
+splitFull: .res 1           ; bit 7: both (a race's first pictures)
+
+.segment "CODE"
+
+; this player's records from the front buffer `from` to the back buffer `to`
+.macro OLD_RECS from, to
+    .local each
+    ldx player
+    inx                                     ; (record 1 + the player + the line)
+    ldy #0
+each:
+    .repeat 5, f
+        lda from + f * RECS, x
+        sta to + f * RECS, x
+    .endrepeat
+    jsr SplitNextRec
+    bcc each
+.endmacro
+
+; this player's records' tiles for the stripes where the car is now (not the gap's lines)
+.macro OLD_STRIPES buf
+    .local each, next, near
+    ldx player
+    inx
+    ldy #0
+each:
+    lda buf, x
+    and #8
+    bne next
+    stx splitN0
+    lda buf + RECS, x                       ; the row ...
+    tax
+    lda RowBase, x                          ; ... its band's page, + the line's pair of shades
+    cpy #FAR_N
+    bcs near
+    clc
+    adc (finP), y
+    ldx splitN0
+    sta buf + 4 * RECS, x
+    jmp next
+near:
+    clc
+    adc (finQ), y
+    ldx splitN0
+    sta buf + 4 * RECS, x
+next:
+    jsr SplitNextRec
+    bcc each
+.endmacro
+
+.macro SLIDE_RECS buf
+    .local each, same, two
+    ldx player
+    inx
+    ldy #0
+each:
+    lda buf + 2 * RECS, x                   ; x less the slide (the nametable's half the ninth)
+    sec
+    sbc midG + 1
+    sta buf + 2 * RECS, x
+    ror midT                                ; (bit 7: no borrow)
+    lsr a
+    lsr a
+    lsr a
+    sta midT + 1
+    lda buf + 3 * RECS, x
+    and #$E0
+    ora midT + 1
+    sta buf + 3 * RECS, x
+    lda midT
+    eor midG + 1                            ; a borrow, or the slide to the left, not both:
+    bmi same                                ; the other half
+    lda buf, x
+    eor #4
+    sta buf, x
+same:
+    lda #2                                  ; the slide two lines on, or four
+    cpy #SPLIT_SIX
+    bcc two
+    lda #4
+two:
+    sta midT
+:   clc
+    lda midG
+    adc midStep
+    sta midG
+    lda midG + 1
+    adc midStep + 1
+    sta midG + 1
+    dec midT
+    bne :-
+    jsr SplitNextRec
+    bcc each
+.endmacro
+
+; A = the player: their view as last drawn (the front buffer's records), moved on to where
+; their car is now: copied to the back buffer, slid and turned by the car's move since (the
+; frame-between's sums: SlideParams), the stripes for where it is now; the shapes placed
+; afresh (on the road's edges as last worked out, slid the same)
+.proc SplitOld
+    pha
+    jsr SetPlayer
+    jsr MapGame
+    jsr SkyStep
+    pla
+    tax
+    lda hSkyX
+    sta splitSky, x
+    lda back
+    beq :+
+    jmp OldB
+:   OLD_RECS bufB, bufA                     ; (from the front to the back)
+    jmp OldOn
+.endproc
+.proc OldB
+    OLD_RECS bufA, bufB
+    jmp OldOn
+.endproc
+.proc OldOn
+    BANKC BANK_REND
+    jsr StripesAt                           ; (the style's tables, the near stripes, finP, finQ)
+    lda back
+    beq :+
+    jmp OldStripesB
+:   OLD_STRIPES bufA
+    jmp OldShapes
+.endproc
+.proc OldStripesB
+    OLD_STRIPES bufB
+    jmp OldShapes
+.endproc
+.proc OldShapes
+    jsr MapGame
+    lda oamN
+    sta splitN0
+    jsr PlaceRivals
+    lda #4                                  ; (the limits: four steps, eight units)
+    sta slideT
+    asl a
+    sta slideT2
+    sta slideA
+    asl a
+    sta slideA2
+    jsr SlideParams
+    bcs @done
+    jsr SlideOld
+@done:
+    rts
+.endproc
+
+
+
+; X = a record, Y = its line -> the next record and line of the player's view; carry set
+; past the last
+.proc SplitNextRec
+    cpy #SPLIT_SIX
+    bcs :+
+    iny
+    iny
+    inx
+    inx
+    clc
+    rts
+:   iny
+    iny
+    iny
+    iny
+    inx
+    inx
+    inx
+    inx
+    cpy #LINES
+    rts
+.endproc
 
 .segment "CODE"
 
@@ -523,3 +721,100 @@ IrqNextRecS:
     sta MMC5_EXMODE
     rts
 .endproc
+
+.segment "GAME"
+
+; The slide (SlideParams: midAcc at line D_TOP, midStep a line) onto this player's records in
+; the back buffer (x less it, 9 bits) and onto the sprites just put for their view (splitN0 on)
+.proc SlideOld
+    lda midAcc
+    sta midG
+    lda midAcc + 1
+    sta midG + 1
+    lda back
+    beq :+
+    jmp SlideB
+:   SLIDE_RECS bufA
+    jmp SlideSprites
+.endproc
+.proc SlideB
+    SLIDE_RECS bufB
+    jmp SlideSprites
+.endproc
+
+
+; the sprites put for this view: x less the slide at their foot's line (not the player's car
+; nor its shadow: MidKeep marks them)
+.proc SlideSprites
+    ldx player
+    lda SplitTop, x
+    sta midT                                ; (the view's first scanline, less one)
+    ldy splitN0
+@each:
+    cpy oamN
+    bcs @done
+    lda (oamP), y                           ; the foot's scanline into the view
+    clc
+    adc #16
+    sec
+    sbc midT
+    bcc @next
+    cmp #96
+    bcs @next
+    tax
+    iny
+    iny
+    lda (oamP), y
+    dey
+    dey
+    and #$10
+    bne @next
+    lda SplitLineOf, x                      ; its line: the slide there
+    jsr SlideAt
+    sta midT + 1
+    ldx player                              ; (SlideAt took X)
+    lda SplitTop, x
+    sta midT
+    iny
+    iny
+    iny
+    lda (oamP), y
+    sec
+    sbc midT + 1
+    sta (oamP), y
+    dey
+    dey
+    dey
+@next:
+    iny
+    iny
+    iny
+    iny
+    bne @each
+@done:
+    rts
+.endproc
+
+; A = a line index -> A = the slide there, px (midAcc + line x midStep: its high byte)
+.proc SlideAt
+    sta midT + 1
+    sta MMC5_MULA
+    lda midStep
+    sta MMC5_MULB
+    clc
+    lda MMC5_MULA
+    adc midAcc
+    lda MMC5_MULB
+    adc midAcc + 1
+    ldx midStep + 1                         ; (a line's share is small: its high byte 0 or -1,
+    beq :+                                  ; then less the line x 256)
+    sec
+    sbc midT + 1
+:   rts
+.endproc
+
+; a split view's scanline (0..95) -> the one-player line index there (1.5 scanlines a line)
+SplitLineOf:
+    .repeat 96, k
+        .byte (k * 2) / 3
+    .endrepeat

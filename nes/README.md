@@ -84,8 +84,15 @@ the work RAM (the MMC5's two 8 KB chips: one write switches player), and, as on 
 Boy's link cable, each sees the other player and the other's rival as remote rival records
 (`src/split.s` SplitSync, after LinkApply).  So four race: the two players and a rival each
 (RIVALS NONE: the two alone).  A view is 22 records: three scanlines for each of the far 24
-lines, six for each four of the rest, 1.5 scanlines a line all down.  Both views are drawn for
-every picture: about 18 pictures a second (three frames a picture, four when it is heavy).
+lines, six for each four of the rest, 1.5 scanlines a line all down.
+
+A picture every three frames, steady (20 a second, the NTSC rate over three).  To fit, each
+picture draws one player's view in full, the two in turn; the other's is its last picture
+moved on (`SplitOld`): slid and turned by that car's move since (the frame-between's sums,
+`SlideParams`), its stripes (the city going by) for where the car is now, its cars and what
+lies on the road placed afresh.  So each view's road is drawn in full 10 times a second and
+moved on 10 times between.  (Drawing both every picture made 17 or 18 pictures a second,
+three frames or four.)
 
 ## Checks
 
@@ -113,7 +120,8 @@ another moment changes the pilot's next press), and the late ones are 0 to 41 in
 
 * A run on the real console (everything is measured in Mesen, which is cycle-accurate).
 * The places painted on the road at the finish, the tunnel short cut, signs: as fsub2.
-* A split screen has no frame-between slide; its pictures are 18 a second, not 20.
+* A split screen at 30 pictures a second: a picture costs some 49,000 cycles on average
+  (54,000 at most) of the 45,000 two frames leave.
 
 ## Files
 

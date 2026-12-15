@@ -106,7 +106,12 @@ def main():
             raw = nes.peek(buf, 5 * RECS)
             views = []
             errs = []
+            full = 1 - nes.peek("splitTurn")         # (the view drawn in full; the other moved on)
             for p in (0, 1):
+                got = [tuple(raw[fld * RECS + 1 + p + i] for fld in range(5)) for i in F.SPLIT_LINES]
+                if p != full:
+                    views.append(got)
+                    continue
                 S, A, T = car(nes, p)
                 pp = R.frame_params(S, A, T, 3 * levels[(S >> 16) & 63])
                 left, right = R.render_spans(pics[pp["si"]][pp["cell"]], pp)
@@ -117,7 +122,6 @@ def main():
                 gap = (ga("hGapD"), ga("hGapN"))
                 want = F.gap_scroll(g, want, left, right, combos, gap, split=True)
                 gaps += gap[1] > 0
-                got = [tuple(raw[fld * RECS + 1 + p + i] for fld in range(5)) for i in F.SPLIT_LINES]
                 for i, a, b in zip(F.SPLIT_LINES, got, want):
                     if a != b:
                         errs.append(f"player {p + 1} line {i}: got {a} want {b}")

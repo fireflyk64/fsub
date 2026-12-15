@@ -60,7 +60,7 @@ def main():
         s.mem.rb = nes.peek("ramBank")
         s.mpu = MPU(memory=s.mem)
         s.poke("ready", 0)
-        s.poke("splitKeep", 3, off=1)
+        s.poke("splitKeep", 2, off=1)
         tot = 0
         for r in ("SplitTwoSteps", "SplitSync", "SplitDraw"):
             c, p = s.call(r)

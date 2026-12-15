@@ -70,7 +70,8 @@ finP:    .res 2             ; Finalize: the far lines' stripes, the near lines'
 finQ:    .res 2
 finX:    .res 1
 
-.segment "BSS"
+.segment "WBSS"             ; (each player's own in a split screen: kept between their pictures;
+.align 256                  ; a page of their own: no page crossed in the hot loops)
 spanLL:  .res LINES         ; the road's left edge on each line: x + 768, low and high byte
 spanLH:  .res LINES
 spanRL:  .res LINES         ; ... and one past its right edge
@@ -1847,6 +1848,7 @@ far:
     beq :+
     jmp far
 :
+.if ::FAR_N + 1 < ::SPLIT_SIX
 near:
     FIN_LINE buf + base - REC0, buf + RECS + base - REC0, buf + 2 * RECS + base - REC0, buf + 3 * RECS + base - REC0, buf + 4 * RECS + base - REC0, finQ, ::RowW, ::RowXB, ""
     iny
@@ -1855,6 +1857,7 @@ near:
     beq :+
     jmp near
 :
+.endif
 six:
     FIN_LINE buf + base - REC0, buf + RECS + base - REC0, buf + 2 * RECS + base - REC0, buf + 3 * RECS + base - REC0, buf + 4 * RECS + base - REC0, finQ, ::RowW4, ::RowXB4, ""
     iny
@@ -1867,7 +1870,7 @@ six:
 :   GAP_SCROLL buf, base, "", 1
     rts
 .endmacro
-.assert (FAR_N & 1) = 1 && FAR_N + 1 < SPLIT_SIX, error, "FIN_SPLIT's far lines"
+.assert (FAR_N & 1) = 1 && FAR_N + 1 <= SPLIT_SIX, error, "FIN_SPLIT's far lines"
 
 ; A = the player (0, 1).  (The style's split twin at $A000: three and six scanlines a line.)
 .proc FinalizeSplit
