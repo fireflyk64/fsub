@@ -106,6 +106,7 @@ wScenery: .res 64
 .include "bar.s"
 .include "mid.s"
 .include "split.s"
+.include "grass.s"
 
 .segment "CODE"
 
@@ -192,6 +193,7 @@ IrqNextRec:
     pha
     lda #0                                  ; (the shared work RAM: the music's, the palettes)
     sta MMC5_RAMBANK
+    GRASS_VBLANK                            ; (grass.s: first, to be done inside the blank)
     inc frames
     inc since
     lda ready
@@ -287,7 +289,8 @@ IrqNextRec:
     sta hMid
     cli
     jsr MidApply
-:   lda musBank                             ; the music and the sound's registers (music.s):
+:   GRASS_NMI_TEST                          ; (nothing but in the build tools/check_grass_nmi.py makes)
+    lda musBank                             ; the music and the sound's registers (music.s):
     beq :+                                  ; its bank in, and the main program's back
     sta MMC5_PRG8
     jsr MusFrame
@@ -685,6 +688,7 @@ OamPages: .byte >oamA, >oamB
     lda tMode
     cmp #2
     beq @logic
+    jsr GrassUndo                           ; (grass.s: the ground as LoadTrack puts it)
     lda wTrack
     clc
     adc #BANK_TRK0
@@ -742,6 +746,7 @@ OamPages: .byte >oamA, >oamB
     bne :+
     jsr SceneStep
     jsr IceStep
+    jsr GrassStep
 :
     inc hFrame
     inc tDone
@@ -823,6 +828,7 @@ OamPages: .byte >oamA, >oamB
     sta MMC5_IRQSTAT
     sta ready
     sta xqN
+    sta gqN
     rts
 .endproc
 

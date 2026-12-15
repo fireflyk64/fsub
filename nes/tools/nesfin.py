@@ -53,20 +53,32 @@ class Ground:
         px = NG.picture(style)
         self.px = px
         rows = [[px[ty * 8:ty * 8 + 8, tx * 8:tx * 8 + 8] for tx in range(64)] for ty in range(30)]
+        # (grass: the four ways a cell the wind moves can be drawn are in its row's band too,
+        # .wind[(ty, tx)] their tile numbers: NG.grass_variant)
+        extra = [[] for _ in range(30)]
+        self.wind = {}
+        if style == "grass":
+            for ty, tx in NG.grass_cells():
+                extra[ty].append((tx, [NG.grass_variant(ty, tx, k) for k in range(4)]))
         self.bands, self.tiles, self.band_of = [], [], []
         self.map = np.zeros((30, 64), dtype=int)
         index = None
         for ty in range(30):
-            keys = [c.tobytes() for c in rows[ty]]
+            blocks = rows[ty] + [b for _tx, bs in extra[ty] for b in bs]
+            keys = [c.tobytes() for c in blocks]
             if index is None or len(set(index) | set(keys)) > 256:
                 index = {}
                 self.bands.append(ty)
                 self.tiles.append([])
-            for tx, k in enumerate(keys):
+            for b, k in zip(blocks, keys):
                 if k not in index:
                     index[k] = len(index)
-                    self.tiles[-1].append(rows[ty][tx])
-                self.map[ty, tx] = index[k]
+                    self.tiles[-1].append(b)
+            for tx in range(64):
+                self.map[ty, tx] = index[keys[tx]]
+            for tx, bs in extra[ty]:
+                self.wind[ty, tx] = tuple(index[b.tobytes()] for b in bs)
+                assert self.wind[ty, tx][NG.grass_calm(ty, tx)] == self.map[ty, tx], (ty, tx)
             self.band_of.append(len(self.bands) - 1)
         # the strips of the two sets of buildings (or pits, or tufts) and the pairs of shades
         # a line can have
@@ -86,11 +98,12 @@ class Ground:
 
     def pages(self):
         """The 4 KB pages: for each band, for each pair of shades, its tiles in those shades.
-        A pixel's value is the palette entry: entry n is shade 3 - n (0 the darkest)."""
+        A pixel's value is the palette entry: entry n is shade 3 - n (0 the darkest).  (Values
+        4..7, only in the grass's lit cells: entry value - 4 whatever the stripes.)"""
         out = []
         for tiles in self.tiles:
             for (sa, sb) in self.pairs:
-                lut = np.array([3 - self.c0, 2, 3 - sa, 3 - sb])
+                lut = np.array([3 - self.c0, 2, 3 - sa, 3 - sb, 0, 1, 2, 3])
                 page = b"".join(tile_bytes(lut[t]) for t in tiles)
                 out.append(page.ljust(4096, b"\0"))
         return out

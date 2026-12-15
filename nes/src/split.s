@@ -169,8 +169,9 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
     sta tIdle + 1
     jsr SplitDraw
     jsr MapGame
-    jsr SceneStep                           ; (the ground's colours: the first player's place)
-    jsr IceStep
+    jsr SceneStep                           ; (the ground's colours, the wind in the grass:
+    jsr IceStep                             ; the first player's place)
+    jsr GrassStep
     inc hFrame
     inc tDone
     lda #1

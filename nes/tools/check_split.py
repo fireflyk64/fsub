@@ -62,6 +62,8 @@ def main():
     for f in range(frames):
         nes.pad, nes.pad2 = steer(nes, 0), steer(nes, 1)
         nes.run()
+        if pending is not None and F.style_of(track) == "grass":
+            pending = None                          # (the wind moves the grass's cells: tools/check_grass.py)
         if pending is not None and nes.peek("since") == 0 and nes.peek("back") != pending[0]:
             # the picture went up in this frame's blank: the next frame shows it
             nes.run()

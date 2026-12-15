@@ -11,6 +11,7 @@ import sys
 
 import numpy as np
 
+import gen_grass
 import gen_screen
 import nesfin as F
 import nesground as NG
@@ -269,6 +270,23 @@ def ground_maps(rom):
     rom.add("MAPS", b.done())
 
 
+def grass_banks(rom):
+    """GOLD WIND's wind in the grass (tools/gen_grass.py): its two scripts, the wind to the
+    right and to the left, a bank each (at $8000: src/grass.s)."""
+    (pos, neg), st = gen_grass.scripts()
+    data = b""
+    for s in (pos, neg):
+        assert len(s) <= BANK, len(s)
+        data += s.ljust(BANK, b"\xff")
+    rom.add("GRASS", data)
+    rom.const("GRASS_TRACK", gen_grass.grass_track())
+    rom.const("GRASS_STEPS", gen_grass.STEPS)
+    rom.const("GRASS_MOST", gen_grass.GRASS_MOST)
+    rom.const("GRASS_NMI", gen_grass.GRASS_NMI)
+    print(f"gen_nes: grass: {st['cells']} cells, scripts {st['sizes'][0]} + {st['sizes'][1]} bytes, "
+          f"at most {st['most']} cells a step, {st['dropped']} heads left out (outer columns)")
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     rom = Rom()
@@ -280,6 +298,7 @@ def main():
     rtab_bank(rom, fwd_bank, fwd_addr, rot)
     track_banks(rom, road_first, dirs)
     ground_maps(rom)
+    grass_banks(rom)
     pages = chr_pages(rom)
     rom.const("DATA_BANKS", len(rom.banks))
     for k, v in (("D_TOP", R.D_TOP), ("D_END", R.D_END), ("D_STORE", R.D_STORE), ("S_STEP", R.S_STEP),

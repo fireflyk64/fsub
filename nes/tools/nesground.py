@@ -130,12 +130,47 @@ def grass_cell(ty, tx, mirror=False):
     return out[:, ::-1] if mirror else out
 
 
+# The wind in the grass (fsub2/tools/gen_data.py grass_cells, grass_calm; tools/gen_grass.py
+# the script): the cells that are grass and nothing else, which way each leans when no wind is
+# on it, and the four ways one can be drawn.
+GRASS_LIT = (5, 5, 7, 7)    # a lit cell's colour numbers: 4 + the palette's entry, whatever the
+#                             stripes (nesfin.Ground.pages): the dark between two blades in the
+#                             walls' colour, the blades in the lit roofs' (the lightest)
+
+
+def grass_cells():
+    """(ty, tx) of the map's cells with no pixel of the road, its kerb or the dark strip beside
+    it on any of their lines (rows past the last of road, all road, have none), from the
+    second tile row on (the first is never shown: as on the Game Boy)."""
+    out = []
+    for ty in range(1, MAP_ROWS // 8):
+        if ty * 8 + 8 > ROWS:
+            continue
+        lo = min(void_left(m) for m in range(ty * 8, ty * 8 + 8))
+        out += [(ty, tx) for tx in range(W // 8) if tx * 8 + 8 <= lo or tx * 8 >= W - lo]
+    return out
+
+
+def grass_calm(ty, tx):
+    """1: the cell is mirrored (its blades lean left) when no wind is on it (the Game Boy's
+    rule: no rhythm to it)."""
+    return ((tx * 11 + ty * 5 + (tx * ty) // 2) * 2246822519 >> 9) & 1
+
+
+def grass_variant(ty, tx, k):
+    """The cell drawn as k: 0 its blades leaning right, 1 left, 2 right and lit, 3 left and lit."""
+    c = grass_cell(ty, tx, mirror=k & 1)
+    return np.array(GRASS_LIT)[c] if k & 2 else c
+
+
 def grass():
     g = city()
     out = np.zeros_like(g)
+    pure = set(grass_cells())
     for ty in range((ROWS + 7) // 8):
         for tx in range(W // 8):
-            out[ty * 8:ty * 8 + 8, tx * 8:tx * 8 + 8] = grass_cell(ty, tx)[:min(8, ROWS - ty * 8)]
+            c = grass_cell(ty, tx, mirror=(ty, tx) in pure and grass_calm(ty, tx))
+            out[ty * 8:ty * 8 + 8, tx * 8:tx * 8 + 8] = c[:min(8, ROWS - ty * 8)]
     for m in range(ROWS):
         lo = void_left(m)
         out[m, lo:W - lo] = g[m, lo:W - lo]
