@@ -43,6 +43,10 @@ SFX_ROCK    = 12                            ; the rail: a rattle, rocking betwee
 SPEED_MAX   = $0800
 .endif
 
+.segment "ZEROPAGE"
+wSfxNew:   .res 1         ; (in zero page: either player's game asks for effects; the work
+wSfxNewPri: .res 1        ; RAM's bank is that player's)
+
 .segment "WBSS"
 .ifndef wSpeed
 wSpeed:    .res 2                           ; (drive.s's, when it is ported: then this goes)
@@ -55,8 +59,6 @@ wRev:      .res 1                           ; the engine note's rev above (or be
 wSfxPtr:   .res 2                           ; the effect playing: where in SfxData; + 1: not 0 while it plays
 wSfxWait:  .res 1
 wSfxPri:   .res 1
-wSfxNew:   .res 1
-wSfxNewPri: .res 1
 wSfxMuted: .res 1                           ; the effect has the noise channel, not the song's drums
 hEngineMode: .res 1                         ; the engine's voice: 1 coasting, 2 on the gas
 sndBusy:   .res 1                           ; DriveSound is changing what follows

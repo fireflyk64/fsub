@@ -34,10 +34,10 @@ shT:     .res 1
 ; picture had sprites: beyond that they are off already)
 .proc OamEnd
     ldx back
-    lda a:oamWas, x
+    lda oamWas, x
     sta shT                                 ; (where the last picture's ended)
     lda oamN
-    sta a:oamWas, x
+    sta oamWas, x
     tay
     cpy shT
     bcs @done
@@ -53,7 +53,7 @@ shT:     .res 1
     rts
 .endproc
 
-.segment "WBSS"
+.segment "ZEROPAGE"
 oamWas:  .res 2             ; for each buffer: the end of its last picture's sprites
 .segment "GAME"
 

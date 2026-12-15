@@ -11,6 +11,7 @@ RecipHi  = $6100
 
 .segment "ZEROPAGE"
 dummy:   .res 1
+ramBank: .res 1             ; the work RAM's bank at $6000 (0, or 4: the second player's)
 prg8:    .res 1             ; the bank at $8000 (with bit 7), as the main program set it
 frames:  .res 1             ; counts vertical blanks
 since:   .res 1             ; ... since the picture on the screen went up
@@ -58,6 +59,11 @@ src:     .res 2
 dst:     .res 2
 zpGame:                     ; (a race's start clears the zero page from here)
 
+.segment "LOWBSS"           ; (not in the work RAM: its bank is a player's in a split screen)
+xqLo:    .res 48            ; cells of the third nametable for the vertical blank to write:
+xqHi:    .res 48            ; the address in the extra RAM, the tile
+xqVal:   .res 48
+
 .segment "OAM"
 oamA:    .res 256
 oamB:    .res 256
@@ -77,9 +83,6 @@ wMenuRow: .res 1
 hRand:   .res 1
 wKeptEnd:                   ; (a race's start clears work RAM from here)
 palBG:   .res 32            ; the palettes: the background's 16 colours, the sprites' 16
-xqLo:    .res 48            ; cells of the third nametable for the vertical blank to write:
-xqHi:    .res 48            ; the address in the extra RAM, the tile
-xqVal:   .res 48
 wCurve3: .res 64            ; the track's tables, copied from its bank, all by chunk: 3 x the
 wPaceTab: .res 64           ; bend, the field's pace, what lies on the road, the crosswind,
 wThings: .res 64            ; the scenery (bit 7: ice)
@@ -182,6 +185,8 @@ IrqNextRec:
     pha
     tya
     pha
+    lda #0                                  ; (the shared work RAM: the music's, the palettes)
+    sta MMC5_RAMBANK
     inc frames
     inc since
     lda ready
@@ -283,7 +288,9 @@ IrqNextRec:
     jsr MusFrame
     lda prg8
     sta MMC5_PRG8
-:   pla
+:   lda ramBank                             ; (the main program's bank again)
+    sta MMC5_RAMBANK
+    pla
     tay
     pla
     tax

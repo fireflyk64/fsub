@@ -285,7 +285,7 @@ MID_SPARE = 1100            ; (not when the last picture had under this x 14 cyc
     tax
     lda OamPages, x
     sta src + 1
-    lda a:oamWas, x                         ; (as far as its sprites go)
+    lda oamWas, x                         ; (as far as its sprites go)
     beq @out
     sta dst
     lda #0
