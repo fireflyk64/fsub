@@ -2,8 +2,8 @@
 """The whole game against the Game Boy's, picture for picture.
 
 The Game Boy's side is the original Game Boy's build of fsub2 run by tools/gbtrace.cjs (its
-scripted drivers, the menu's lines; MORTAL=1 always: the energy is the game's own), all its RAM
-after every frame.  Each picture it made (gbtrace.py: hFrame went up) gives the keys its steps
+scripted drivers, the menu's lines; MORTAL=1, the energy the game's own, but for --suite's
+runs that say otherwise), all its RAM after every frame.  Each picture it made (gbtrace.py: hFrame went up) gives the keys its steps
 saw and how many steps it had (hStepsN); the pictures made while Start was still held, before
 the trace's first frame, come from the trace's head ("pre").
 
@@ -11,29 +11,45 @@ The NES's side is the ROM in its test mode 3 (src/main.s): play in every way (th
 the course map, the game's steps, the picture with every sprite, the sky, the scenery, the
 ice), but the keys and the number of steps for each picture are put in (tKeys, tNew, tSteps,
 tReq) and not read from the pad or the frames gone by.  The race is started from the menu with
-the same lines (nes.start: wTrack, wCar, wLevel, wMode; wColour 0, the Game Boy's).
+the same lines (nes.start: wTrack, wCar, wLevel, wMode; wEngine and wColour 0: the Game Boy's
+original build has no COLOUR line, and its wColour is 0).
 
 After every picture every variable the two have by name (a "w" or "h" name here is the Game
 Boy's, same size, same meaning: PORTING.md) is compared byte for byte: sizes from the Game
 Boy's declarations (ds) in fsub2/src, which are checked against the room the NES's label file
 gives each.  What is left out is in EXCLUDE (whole variables) and EXCLUDE_BYTES (fields of a
-record), each with the reason; nothing else.  A difference is printed and the NES is then made
+record), each with the reason; four are compared through a map (MAPPED: wSfxPtr, wResTile)
+or a narrow rule (R_HOP, wSceneNow: in one()); nothing else.  A difference is printed and the NES is then made
 the Game Boy's again (that variable), so that one cause is one line and the rest runs on.
 
 The Game Boy takes nothing from its hardware in the game's logic: hRand (the menu's frame
 count) is read by nothing of the game; rLY and hTicks are read only by PlaceRivals, for whether
-the picture is late, which is the drawing's (EXCLUDE: the rivals' drawn fields).
+the picture is late, which is the drawing's (EXCLUDE: the rivals' drawn fields, and R_HOP's
+rule).  DIV and the timer are read only by link play.
 
 POKE=name[+off]=value@frame (as gbtrace.cjs) is done on both: on the NES before the picture
 whose steps come first after that frame (a poke must fall between two pictures: it is told if
 not).
 
+A race's first picture (and the two made while Start was held) is not compared: the Game Boy
+makes the next picture's steps in the frame the first is finished in, so its RAM then is half
+a picture on.  Start past the flag (the same race again) is followed: a picture with Start
+and no steps is given, and the new race's from its start.
+
 usage: check_game.py [--tracks 0,1,2,3,4] [--drivers auto,weave,wall,rand,racer] [--cars 0]
                      [--levels 3] [--modes 0] [--frames 2400] [--poke P] [--nose D|U]
-                     [--second] [-j 3] [-v] [--keep DIR] [--first N]
-       --second: the race is the NES's second (one raced first, then Select and Start to the
-                 menu), as a player's next race is
-       every combination of the lists is a run; prints a line a run and the differences.
+                     [--script S ...] [--rotate] [--second] [-j 3] [--keep DIR] [--first N]
+         every combination of the lists is a run (--rotate: one driver a combination, in
+         turn); --script: gbtrace.cjs scripts in place of the drivers; --second: the race is
+         the NES's second (one raced first, then Select and Start to the menu), as a player's
+         next race is
+       check_game.py --suite all|NAME,...  [--mortal]
+         check_objects.py's SUITE (every thing on the road, the gaps, races to the flag and
+         past it, ranked out, the wreck, PRACTICE ...), MORTAL as each run says (the energy
+         of the others topped up after every picture, as gbtrace.cjs does every frame), or
+         every one MORTAL
+       check_game.py --list      what is compared, what is left out and why
+   prints a line a run, the first differences, and what the narrow rules let through.
 """
 import argparse
 import json
