@@ -7,7 +7,7 @@ LD65  ?= $(TOOLS)/cc65/bin/ld65
 PY    ?= python3
 OUT   ?= build
 SRC   = $(wildcard src/*.s) $(wildcard src/*.inc)
-GEN   = tools/gen_nes.py tools/gen_screen.py tools/nesfin.py tools/nesground.py tools/nesroad.py
+GEN   = tools/gen_nes.py tools/gen_grass.py tools/gen_screen.py tools/nesfin.py tools/nesground.py tools/nesroad.py
 ROADS = build/road0.bin build/road1.bin build/road2.bin build/road3.bin build/road4.bin
 
 all: $(OUT)/fsub.nes

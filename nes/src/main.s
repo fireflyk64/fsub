@@ -94,6 +94,7 @@ wScenery: .res 64
 .include "menu.s"
 .include "scene.s"
 .include "bar.s"
+.include "grass.s"
 
 .segment "CODE"
 
@@ -181,6 +182,7 @@ IrqNextRec:
     pha
     tya
     pha
+    GRASS_VBLANK                            ; (grass.s: first, to be done inside the blank)
     inc frames
     inc since
     lda ready
@@ -633,6 +635,7 @@ OamPages: .byte >oamA, >oamB
     lda tMode
     cmp #2
     beq @logic
+    jsr GrassUndo                           ; (grass.s: the ground as LoadTrack puts it)
     lda wTrack
     clc
     adc #BANK_TRK0
@@ -684,6 +687,7 @@ OamPages: .byte >oamA, >oamB
     jsr SkyStep
     jsr SceneStep
     jsr IceStep
+    jsr GrassStep
 :
     inc hFrame
     inc tDone
@@ -754,6 +758,7 @@ OamPages: .byte >oamA, >oamB
     sta MMC5_IRQSTAT
     sta ready
     sta xqN
+    sta gqN
     rts
 .endproc
 
