@@ -32,8 +32,6 @@ SPLIT_RBLANK = 65
 CAR_ZP      = 8             ; the car in zero page: wS, wA, wTheta (drive.s), one after another
 
 .segment "ZEROPAGE"
-player:   .res 1            ; whose game is in: 0, 1
-splitOn:  .res 1            ; bit 7: a split screen
 hKeys2:   .res 1            ; the second controller (PADF_*)
 hNewKeys2: .res 1
 
@@ -61,23 +59,20 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
 .proc SetPlayer
     cmp player
     beq @done
-    pha
-    ldx #CAR_ZP - 1                         ; this one's car out of zero page ...
-:   lda wS, x
-    sta zpSave, x
-    dex
-    bpl :-
-    pla
     sta player
+    .repeat ::CAR_ZP, k                     ; this one's car out of zero page ...
+        lda wS + k
+        sta zpSave + k
+    .endrepeat
+    lda player
     beq :+
     lda #4
 :   sta ramBank                             ; (the shadow first: the vertical blank puts it back)
     sta MMC5_RAMBANK
-    ldx #CAR_ZP - 1                         ; ... the other's in
-:   lda zpSave, x
-    sta wS, x
-    dex
-    bpl :-
+    .repeat ::CAR_ZP, k                     ; ... the other's in
+        lda zpSave + k
+        sta wS + k
+    .endrepeat
 @done:
     rts
 .endproc
@@ -127,6 +122,7 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
     sta back
     lda #0
     sta inMenu
+    sta preDone
     jsr ScreenOn
     jmp Main
 .endproc
@@ -134,10 +130,59 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
 ; The main loop's picture, two players: both games stepped, each placed in the other's,
 ; both views drawn
 .proc SplitPicture
+    bit preDone                             ; (the steps made while the last picture waited)
+    bmi @draw
     lda steps
     bne :+
-    lda #PIC_FRAMES
-:   sta splitKeep + 1                       ; (the steps: both games take as many)
+    lda #SPLIT_FRAMES
+:   jsr BothSteps
+    bcc @draw
+    jmp SplitMenu
+@draw:
+    lda #0
+    sta preDone
+    lda idle
+    sta tIdle
+    lda idle + 1
+    sta tIdle + 1
+    jsr SplitDraw
+    jsr MapGame
+    jsr SceneStep                           ; (the ground's colours, the wind in the grass:
+    jsr IceStep                             ; the first player's place)
+    jsr GrassStep
+    inc hFrame
+    inc tDone
+    lda #1
+    sta ready
+    ; The next picture's steps, while this one waits to go up: as many as the frames it will
+    ; have stood (the vertical blank's count, + 1, PIC_FRAMES at least), or the count the
+    ; blank has already set (it has gone up)
+    lda preOff                              ; (tools/check_split.py: the cars as drawn)
+    bne @main
+    lda since
+    ldx ready
+    beq @up
+    clc
+    adc #1
+    cmp #SPLIT_FRAMES
+    bcs @pre
+    lda #SPLIT_FRAMES
+    bne @pre
+@up:
+    lda steps
+@pre:
+    jsr BothSteps
+    bcs @main                               ; (the menu: left to the picture's turn)
+    lda #$80
+    sta preDone
+@main:
+    jmp Main
+.endproc
+
+; A = the steps: both players' games stepped as many times, each placed in the other's
+; (SplitSync).  Carry set: Select and Start held together (the menu), nothing stepped.
+.proc BothSteps
+    sta splitKeep + 1                       ; (the steps: both games take as many)
     jsr ReadKeys
     jsr MapGame
     lda hKeys                               ; Select and Start together, either player: the menu
@@ -145,7 +190,8 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
     and #PADF_SELECT | PADF_START
     cmp #PADF_SELECT | PADF_START
     bne :+
-    jmp SplitMenu
+    sec
+    rts
 :   lda hDriven
     sta splitKeep
     lda #0
@@ -161,21 +207,14 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
     sta hNewKeys
     jsr SplitSteps
     jsr SplitSync                           ; (from the second player's game, ends in it)
-    lda idle
-    sta tIdle
-    lda idle + 1
-    sta tIdle + 1
-    jsr SplitDraw
-    jsr MapGame
-    jsr SceneStep                           ; (the ground's colours, the wind in the grass:
-    jsr IceStep                             ; the first player's place)
-    jsr GrassStep
-    inc hFrame
-    inc tDone
-    lda #1
-    sta ready
-    jmp Main
+    clc
+    rts
 .endproc
+
+.segment "BSS"
+preDone:  .res 1            ; bit 7: the next picture's steps are made
+preOff:   .res 1            ; not 0: no steps ahead (tools/check_split.py)
+.segment "CODE"
 
 .proc SplitMenu
     lda #0

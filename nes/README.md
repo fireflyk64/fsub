@@ -84,8 +84,12 @@ the work RAM (the MMC5's two 8 KB chips: one write switches player), and, as on 
 Boy's link cable, each sees the other player and the other's rival as remote rival records
 (`src/split.s` SplitSync, after LinkApply).  So four race: the two players and a rival each
 (RIVALS NONE: the two alone).  A view is 22 records: three scanlines for each of the far 24
-lines, six for each four of the rest, 1.5 scanlines a line all down.  Both views are drawn for
-every picture: about 18 pictures a second (three frames a picture, four when it is heavy).
+lines, six for each four of the rest, 1.5 scanlines a line all down.  Both views are drawn in
+full for every picture.  The next picture's game steps are made while the last waits to go up
+(their count is known then: the frames it will have stood), so the steps' time is no longer
+added to a picture's: 21 to 23 pictures a second (two frames a picture or three, two drivers
+on autopilot).  Built with `make AFLAGS=-DSPLIT_FRAMES=3`: three frames a picture at least, a
+steady 20 (track 4: 22 pictures in 500 take four).
 
 ## Checks
 
@@ -113,7 +117,7 @@ another moment changes the pilot's next press), and the late ones are 0 to 41 in
 
 * A run on the real console (everything is measured in Mesen, which is cycle-accurate).
 * The places painted on the road at the finish, the tunnel short cut, signs: as fsub2.
-* A split screen has no frame-between slide; its pictures are 18 a second, not 20.
+* A split screen has no frame-between slide.
 
 ## Files
 

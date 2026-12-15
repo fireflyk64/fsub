@@ -68,8 +68,8 @@ oamWas:  .res 2             ; for each buffer: the end of its last picture's spr
 .segment "GAME"
 
 ; (each piece: x, y, tile, attributes into the sprite memory at X; carry clear on the way out)
-.macro FAST_PIECES oam
-    .local piece
+.macro FAST_PIECES oam, lean
+    .local piece, level
 piece:
     lda (shP), y                            ; x from the middle
     clc
@@ -87,6 +87,14 @@ piece:
     ora shPal
     sta oam + 2, x
     iny
+.if lean
+    lda (shP), y                            ; the half on the inside of the turn: lower
+    cmp shLean
+    bne level
+    inc oam, x
+    inc oam, x
+level:
+.endif
     iny
     inx
     inx
@@ -130,8 +138,7 @@ piece:
     iny
     ; the common case at a speed: all of it on the screen, no lean, none of it above the
     ; screen's top, room for every piece
-    lda shLean
-    ora shX + 1
+    lda shX + 1
     bne @piece
     lda shX
     cmp #<(-SH_DXMIN)
@@ -149,10 +156,17 @@ piece:
     cmp #253
     bcs @piece
     ldx oamN
+    lda shLean
+    bne @lean
     lda back
     bne :+
     jmp FastPiecesA
 :   jmp FastPiecesB
+@lean:
+    lda back
+    bne :+
+    jmp FastLeanA
+:   jmp FastLeanB
 @piece:
     lda (shP), y                            ; x
     sta shT
@@ -231,11 +245,17 @@ piece:
 .endproc
 
 .proc FastPiecesA
-    FAST_PIECES oamA
+    FAST_PIECES oamA, 0
 .endproc
 
 .proc FastPiecesB
-    FAST_PIECES oamB
+    FAST_PIECES oamB, 0
+.endproc
+.proc FastLeanA
+    FAST_PIECES oamA, 1
+.endproc
+.proc FastLeanB
+    FAST_PIECES oamB, 1
 .endproc
 
 ; a split screen: a scanline of the one-player screen's ground -> 1 + its view's (0: not on it)

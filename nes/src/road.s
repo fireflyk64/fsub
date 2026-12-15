@@ -69,8 +69,12 @@ wFill:   .res 2
 finP:    .res 2             ; Finalize: the far lines' stripes, the near lines'
 finQ:    .res 2
 finX:    .res 1
+wS2:     .res 3             ; the slope two lines, and four (a split screen's walk)
+wS4:     .res 3
+wEnd:    .res 1             ; SPLIT_RUN's last line (one past)
 
-.segment "BSS"
+.segment "WBSS"             ; (a page of their own: no page crossed in the hot loops; in a split
+.align 256                  ; screen, the work RAM of the player whose view is being drawn)
 spanLL:  .res LINES         ; the road's left edge on each line: x + 768, low and high byte
 spanLH:  .res LINES
 spanRL:  .res LINES         ; ... and one past its right edge
@@ -882,14 +886,20 @@ Shl5:
 ; One chain of the picture at picP into a pair of span arrays.
 ; A split screen's walk (CHAIN): from line Y, while under `upto` and the segment's end
 ; (wN1), x stored and moved on `by` lines (op: adc or sbc, with its carry `cc`)
-.macro SPLIT_RUN spanLo, spanHi, op, cc, slope, by, upto
-    .local run, out
-run:
-    cpy wN1
+.macro SPLIT_RUN spanLo, spanHi, op, cc, slope, by, upto, up
+    .local out, fast, slow, fastOn
+    lda wN1                                 ; (to the segment's end or upto, the first)
+    cmp #upto
+    bcc :+
+    lda #upto
+:   sta wEnd
+    cpy wEnd
     bcs out
-    cpy #upto
-    bcs out
-    lda wX1
+    ldx wX1                                 ; (x's middle byte in X)
+    lda slope + 2
+    bne slow
+fast:                                       ; (a slope under 256 px the step: the top byte
+    txa                                     ; carried only)
     sta spanLo - D_TOP, y
     lda wX2
     sta spanHi - D_TOP, y
@@ -897,16 +907,45 @@ run:
     lda wX0
     op slope
     sta wX0
-    lda wX1
+    txa
     op slope + 1
-    sta wX1
+    tax
+.if up
+    bcc fastOn
+    inc wX2
+.else
+    bcs fastOn
+    dec wX2
+.endif
+fastOn:
+    .repeat by
+        iny
+    .endrepeat
+    cpy wEnd
+    bcc fast
+    stx wX1
+    jmp out
+slow:
+    txa
+    sta spanLo - D_TOP, y
+    lda wX2
+    sta spanHi - D_TOP, y
+    cc
+    lda wX0
+    op slope
+    sta wX0
+    txa
+    op slope + 1
+    tax
     lda wX2
     op slope + 2
     sta wX2
     .repeat by
         iny
     .endrepeat
-    jmp run
+    cpy wEnd
+    bcc slow
+    stx wX1
 out:
 .endmacro
 
@@ -1125,12 +1164,12 @@ splitW:                                     ; (x as the line by line walk has it
     bpl :+
     jmp splitDown
 :
-    SPLIT_RUN spanLo, spanHi, adc, clc, wS2, 2, D_TOP + SPLIT_SIX
-    SPLIT_RUN spanLo, spanHi, adc, clc, wS4, 4, D_END
+    SPLIT_RUN spanLo, spanHi, adc, clc, wS2, 2, D_TOP + SPLIT_SIX, 1
+    SPLIT_RUN spanLo, spanHi, adc, clc, wS4, 4, D_END, 1
     jmp fillDone
 splitDown:
-    SPLIT_RUN spanLo, spanHi, sbc, sec, wS2, 2, D_TOP + SPLIT_SIX
-    SPLIT_RUN spanLo, spanHi, sbc, sec, wS4, 4, D_END
+    SPLIT_RUN spanLo, spanHi, sbc, sec, wS2, 2, D_TOP + SPLIT_SIX, 0
+    SPLIT_RUN spanLo, spanHi, sbc, sec, wS4, 4, D_END, 0
     jmp fillDone
 
 setCur:
@@ -1383,10 +1422,6 @@ SplitGapT:                                  ; by line: 0 if it has a record, els
         .endif
     .endrepeat
 
-.segment "ZEROPAGE"
-wS2:     .res 3             ; the slope two lines, and four
-wS4:     .res 3
-.segment "CODE"
 
 .proc SplitSlopes
     lda wSl

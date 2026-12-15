@@ -11,6 +11,8 @@ RecipHi  = $6100
 
 .segment "ZEROPAGE"
 dummy:   .res 1
+player:  .res 1             ; a split screen (src/split.s): whose game is in: 0, 1
+splitOn: .res 1             ; bit 7: a split screen
 ramBank: .res 1             ; the work RAM's bank at $6000 (0, or 4: the second player's)
 prg8:    .res 1             ; the bank at $8000 (with bit 7), as the main program set it
 frames:  .res 1             ; counts vertical blanks
@@ -204,6 +206,13 @@ IrqNextRec:
     lda since
     cmp #PIC_FRAMES
     bcc @mid
+.if ::SPLIT_FRAMES > ::PIC_FRAMES
+    bit splitOn                             ; (a split screen: SPLIT_FRAMES at least)
+    bpl :+
+    cmp #SPLIT_FRAMES
+    bcc @mid
+:
+.endif
     sta steps
     lda #0
     sta ready

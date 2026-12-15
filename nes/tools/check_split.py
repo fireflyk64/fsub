@@ -58,6 +58,7 @@ def main():
     nes = Nes(rom)
     nes.labels(os.path.join(os.path.dirname(os.path.abspath(rom)), "fsub.lbl"))
     nes.start(wTrack=t, wLevel=2, wMode=2, wColour=0)
+    nes.poke("preOff", 1)                    # (no steps ahead: the cars as drawn when the picture is done)
     checked = bad = badpix = 0
     pending = None
     chunk = int(os.environ.get("CHUNK", "-1"))            # CHUNK=n: both cars put there at frame 200
