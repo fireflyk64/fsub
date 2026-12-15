@@ -13,7 +13,8 @@
 //        STEPS=out.steps.gz: the RAM also at four places in every step of the game, gzipped:
 //        records of 1 (where: 1 into RaceRules, 2 out of it, 3 into UpdateObjects, 4 out of
 //        it) + 4 (the frame being run, little endian; -1 before the trace's first) + 128 + 8192 bytes
-//   OUT.trace: a line of JSON (what was run), then for each frame 1 + 128 + 8192 bytes: the
+//   OUT.trace: a line of JSON (what was run; "pre": hFrame, hDriven, hStepsN, hKeys after each
+//        of the three frames Start was held as the race began), then for each frame 1 + 128 + 8192 bytes: the
 //        keys held (the Game Boy's hKeys bits), HRAM $FF80.., work RAM $C000..$DFFF.
 const fs = require('fs');
 const os = require('os');
@@ -98,10 +99,14 @@ function symbols(file) {
     const set = (i, name, dflt) => { menu[name] = +(process.env[name] || dflt); m.HEAPU8[wram + at + i] = menu[name]; };
     set(0, 'TRACK', 0); set(1, 'CAR', 0); set(2, 'LEVEL', 3); set(3, 'MODE', 0); set(4, 'ENGINE', 0); set(5, 'COLOUR', 0); }
   stepping = !!stepOut;                         // (from the race's very first step: frame -1)
-  m._set_joyp_start(e, 1); frame1(); frame1(); frame1();
+  // (the frames Start is held: what the race's first pictures were made with, for the
+  // trace's head: "pre", for each frame hFrame, hDriven, hStepsN, hKeys)
+  const pre = [];
+  m._set_joyp_start(e, 1);
+  for (let i = 0; i < 3; i++) { frame1(); pre.push([rb(sym.hFrame), rb(sym.hDriven), rb(sym.hStepsN), rb(sym.hKeys)]); }
   m._set_joyp_start(e, 0);
   const fd = fs.openSync(out, 'w');
-  fs.writeSync(fd, JSON.stringify({ frames, script: process.argv[3] || '', menu, mortal: !!process.env.MORTAL, poke: process.env.POKE || '', nose: process.env.NOSE || '',
+  fs.writeSync(fd, JSON.stringify({ frames, script: process.argv[3] || '', menu, mortal: !!process.env.MORTAL, poke: process.env.POKE || '', nose: process.env.NOSE || '', pre,
                                     rom: path.join(GBDIR, 'build/dmg/fsub2.gb') }) + '\n');
   let rng = 12345, mood = 0, design = null;
   const designThings = () => design || (design = JSON.parse(fs.readFileSync(path.join(GBDIR, 'design/data/tracks.json'))).tracks[menu.TRACK].things);

@@ -46,7 +46,9 @@ trkStyle: .res 1
 tMode:   .res 1             ; test: 1 draw only what tReq asks for (tools/check.py);
 tReq:    .res 1             ;   2 make tSteps of the game's steps with tKeys held, tNew new
 tDone:   .res 1             ;   down, and draw nothing (the logic against the Game Boy's);
-                            ;   tSteps 0: InitCar, the car as a race starts
+                            ;   tSteps 0: InitCar, the car as a race starts;
+                            ;   3 a picture of play as tReq asks, with tKeys, tNew and tSteps
+                            ;   for the pad and the frames gone by (tools/check_game.py)
 tIdle:   .res 2
 tKeys:   .res 1
 tNew:    .res 1
@@ -591,6 +593,8 @@ OamPages: .byte >oamA, >oamB
     jsr MapGame                             ; the cars' shapes (the game's banks; Finalize
     lda tMode                               ; maps its own)
     beq :+
+    cmp #3
+    beq :+
     jsr OamBegin                            ; (the road's check wants the ground alone)
     jsr OamEnd
     jmp :++
@@ -631,6 +635,8 @@ OamPages: .byte >oamA, >oamB
     lda #0
     sta tReq
     lda tMode
+    cmp #3
+    beq @test3
     cmp #2
     beq @logic
     lda wTrack
@@ -656,6 +662,16 @@ OamPages: .byte >oamA, >oamB
 :   jsr GameSteps
 :   inc tDone
     jmp Main
+@test3:                                     ; (test 3: play, the pad and the frames gone by
+    lda tKeys                               ; put in from outside)
+    sta hKeys
+    lda tNew
+    sta hNewKeys
+    lda tSteps
+    sta hSteps
+    sta hStepsN
+    jsr MapGame
+    jmp @game
 @play:
     lda steps
     bne :+
@@ -667,9 +683,10 @@ OamPages: .byte >oamA, >oamB
     lda hKeys                               ; Select and Start together: the menu
     and #PADF_SELECT | PADF_START
     cmp #PADF_SELECT | PADF_START
-    bne :+
+    bne @game
     jmp Menu
-:   jsr UpdateHud
+@game:
+    jsr UpdateHud
     jsr UpdateMap
     jsr GameSteps
 @draw:
@@ -680,8 +697,10 @@ OamPages: .byte >oamA, >oamB
     jsr DrawPicture
     jsr MapGame
     lda tMode                               ; (the road's check wants the palette it began with)
-    bne :+
-    jsr SkyStep
+    beq :+
+    cmp #3
+    bne :++
+:   jsr SkyStep
     jsr SceneStep
     jsr IceStep
 :
@@ -793,6 +812,8 @@ OamPages: .byte >oamA, >oamB
     ldx dst + 1
     cpx #$80
     bne :-
+    sta hFrame                              ; (the Game Boy's Start clears all its HRAM: the
+    sta hDriven                             ; rivals and the race's rules count by these)
     lda #$FF
     sta hKeys
     lda wTrack
