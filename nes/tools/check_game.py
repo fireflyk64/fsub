@@ -361,7 +361,7 @@ def one(run, opts):
         if k >= len(pics) or pics[k][3] - f > 3:
             notes.append(f"POKE {name}@{f}: falls inside a picture: not done on the NES")
             continue
-        poke_at.setdefault(k, []).append((name, off, v))
+        poke_at.setdefault(k, []).append((name, off, v, f))
 
     res = {"pictures": 0, "steps": 0, "diffs": 0, "by_name": {}, "first": [], "notes": notes,
            "compared": len(cmp_list), "bytes": sum(s - len(k) for _, s, k in cmp_list)}
@@ -376,8 +376,9 @@ def one(run, opts):
         raise RuntimeError("the ROM did not answer")
 
     for k, (keys, new, steps, f, first) in enumerate(pics):
-        for name, off, v in poke_at.get(k, []):
-            nes.poke(name, v, off=off)
+        for name, off, v, pf in poke_at.get(k, []):
+            if k == 0 or not isinstance(pics[k - 1][3], int) or pics[k - 1][3] < pf:
+                nes.poke(name, v, off=off)
         nes.poke("tKeys", keys)
         nes.poke("tNew", new)
         nes.poke("tSteps", steps)
@@ -389,6 +390,11 @@ def one(run, opts):
             res["again"] = res.get("again", 0) + 1
             continue
         request()
+        # a poke seen first by the next picture's steps that on the Game Boy came while this
+        # one was still being drawn (its frame done after the poke): this picture's RAM has it
+        for name, off, v, pf in poke_at.get(k + 1, []):
+            if isinstance(f, int) and f >= pf:
+                nes.poke(name, v, off=off)
         res["steps"] += steps
         if not run.get("mortal", True):         # (the trace's driver tops the energy up every
             nes.poke("wHealth", 64)             # frame: after the picture's steps, before the next)
