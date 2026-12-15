@@ -86,13 +86,14 @@ Boy's link cable, each sees the other player and the other's rival as remote riv
 (RIVALS NONE: the two alone).  A view is 22 records: three scanlines for each of the far 24
 lines, six for each four of the rest, 1.5 scanlines a line all down.
 
-A picture every three frames, steady (20 a second, the NTSC rate over three).  To fit, each
-picture draws one player's view in full, the two in turn; the other's is its last picture
-moved on (`SplitOld`): slid and turned by that car's move since (the frame-between's sums,
+Two frames a picture when there is time, three when not: 25 to 26 pictures a second (all
+five tracks, two drivers on autopilot).  Each picture moves one player's view on from its
+last (`SplitOld`): slid and turned by that car's move since (the frame-between's sums,
 `SlideParams`), its stripes (the city going by) for where the car is now, its cars and what
-lies on the road placed afresh.  So each view's road is drawn in full 10 times a second and
-moved on 10 times between.  (Drawing both every picture made 17 or 18 pictures a second,
-three frames or four.)
+lies on the road placed afresh and slid at their foot.  The other view is drawn in full, the
+two in turn, if that fits the time left: the clock is the line interrupt's place
+(`Clock`), the time the view took when last drawn in full.  If not, it too is moved on (its
+last slide put back first), and drawn in full the next picture, or after three moved on.
 
 ## Checks
 

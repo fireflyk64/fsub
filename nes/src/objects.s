@@ -833,8 +833,14 @@ done:
     sta shPal
     lda oamN
     pha
+    lda shSlide                             ; (not slid: under the player's car)
+    pha
+    lda #0
+    sta shSlide
     lda #SH_SHADOW
     jsr ObjPut
+    pla
+    sta shSlide
     pla
     jsr MidKeep
 noShadow:

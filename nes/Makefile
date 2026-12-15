@@ -45,7 +45,7 @@ $(OUT)/main.o: $(SRC) build/gen.inc build/shapes.inc build/drive_tabs.inc build/
 $(OUT)/fixed.bin: $(OUT)/main.o nes.cfg
 	$(LD65) -C nes.cfg -o $@ -m $(OUT)/fsub.map -Ln $(OUT)/fsub.lbl $(OUT)/main.o
 $(OUT)/fsub.nes: $(OUT)/fixed.bin $(OUT)/music.bin build/gen.inc tools/pack.py
-	$(PY) tools/pack.py $@ build/data.prg build/chr.bin $(OUT)/fixed.bin $(OUT)/fixed.bin.game $(OUT)/fixed.bin.rend $(OUT)/music.bin
+	$(PY) tools/pack.py $@ build/data.prg build/chr.bin $(OUT)/fixed.bin $(OUT)/fixed.bin.game $(OUT)/fixed.bin.rend $(OUT)/fixed.bin.old $(OUT)/fixed.bin.old2 $(OUT)/music.bin
 clean:
 	rm -rf build
 .PHONY: all roads clean

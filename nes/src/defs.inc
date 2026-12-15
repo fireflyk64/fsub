@@ -57,6 +57,8 @@ PADF_A      = $01
 
 BANK_GAME = DATA_BANKS      ; the game's code: three banks, at $8000-$DFFF while it runs
 BANK_REND = BANK_GAME + 3   ; a split screen's spans-to-records pass, at $C000 while it runs
+BANK_OLD  = BANK_GAME + 4   ; a split screen's view moved on (SplitOld), at $C000 while it runs
+BANK_OLD2 = BANK_GAME + 5   ; ... from a picture itself moved on
 
 RECS     = LINES + 5        ; a buffer's records: below the course map (blank), the sky, the
 REC0     = 3                ; far band, the ground's lines (from REC0), the bar, below it (blank)
@@ -80,6 +82,17 @@ PIC_FRAMES = 2              ; a picture is shown for two frames at least
 .macro BANKC n
     lda #(n) | $80
     sta MMC5_PRGC
+.endmacro
+
+; jsr to a shape that stays where it is in a split screen's moved-on view (the player's car)
+.macro NOSLIDE call
+    lda shSlide
+    pha
+    lda #0
+    sta shSlide
+    jsr call
+    pla
+    sta shSlide
 .endmacro
 
 ; exactly n cycles

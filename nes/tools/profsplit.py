@@ -47,7 +47,7 @@ def main():
     s.sym = sym
     s.code = sorted((a, n) for n, a in sym.items() if a >= 0x8000 and not n.startswith(("@", "LOCAL")))
     s.game = json.load(open(os.path.join(HERE, "..", "build", "layout.json")))["DATA_BANKS"]
-    totals, prof = [], {}
+    totals, prof, phase, pmax = [], {}, {}, {}
     for f in range(frames):
         nes.pad, nes.pad2 = steer(nes, 0), steer(nes, 1)
         nes.run()
@@ -64,14 +64,18 @@ def main():
         tot = 0
         for r in ("SplitTwoSteps", "SplitSync", "SplitDraw"):
             c, p = s.call(r)
+            phase[r] = phase.get(r, 0) + c
+            pmax[r] = max(pmax.get(r, 0), c)
             tot += c
             for k, v in p.items():
                 prof[k] = prof.get(k, 0) + v
         totals.append(tot)
     n = len(totals)
     print(f"profsplit: track {t}: {n} pictures: {sum(totals) / n:.0f} cycles on average, {max(totals)} at most")
-    for k, v in sorted(prof.items(), key=lambda kv: -kv[1])[:16]:
-        print(f"  {v / n:7.0f}  {k}")
+    print("  " + ", ".join(f"{k} {v / n:.0f} (at most {pmax[k]})" for k, v in phase.items()))
+    for k, v in sorted(prof.items(), key=lambda kv: -kv[1])[:int(os.environ.get("TOP", "16"))]:
+        a = s.sym.get(k)
+        print(f"  {v / n:7.0f}  {k}" + (f"  ({s.counts.get(a, 0) / n:.1f} calls)" if a in getattr(s, "counts", {}) else ""))
 
 
 if __name__ == "__main__":

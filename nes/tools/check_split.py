@@ -98,6 +98,8 @@ def main():
                         diff = (got != row)
                         if diff.mean() > 0.2:
                             wrong += 1
+                            if os.environ.get("SHOWBAD"):
+                                print(f"frame {f}: view {p + 1} line {i} row {k2}: nt {nt} x {x8} lo {lo:02X} bank {bank}: {diff.mean():.2f} wrong; lastFull {pend_full} M {pend_m}")
             badpix += wrong > 0
             pending = None
         if nes.peek("ready") and pending is None and f > 30 and not 195 <= f <= 215:
@@ -106,7 +108,7 @@ def main():
             raw = nes.peek(buf, 5 * RECS)
             views = []
             errs = []
-            full = 1 - nes.peek("splitTurn")         # (the view drawn in full; the other moved on)
+            full = nes.peek("lastFull")              # (the view drawn in full, if any; the rest moved on)
             for p in (0, 1):
                 got = [tuple(raw[fld * RECS + 1 + p + i] for fld in range(5)) for i in F.SPLIT_LINES]
                 if p != full:
@@ -133,6 +135,7 @@ def main():
                 if bad <= 5:
                     print(f"frame {f}: " + "; ".join(errs))
             pending = (back, views)
+            pend_full, pend_m = full, (nes.peek("splitM"), nes.peek("splitM", off=1))
     print(f"check_split: track {t}: {checked} pictures, {bad} with records not the reference's, "
           f"{badpix} whose ground on the screen is not its records' (lines over a fifth wrong); a gap in sight {gaps} times")
     return 1 if bad or badpix else 0

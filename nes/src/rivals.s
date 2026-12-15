@@ -890,7 +890,7 @@ MODE_LINK = 2
     bne @rival
     lda oamN
     pha
-    jsr Player
+    NOSLIDE Player
     pla
     jsr MidKeep
 @rival:
@@ -946,12 +946,12 @@ MODE_LINK = 2
     bne :+
     lda oamN
     pha
-    jsr Player
+    NOSLIDE Player
     pla
     jsr MidKeep
 :   lda oamN
     pha
-    jsr FinishCar
+    NOSLIDE FinishCar
     pla
     jsr MidKeep
     jsr PlaceObjects                        ; (objects.s: the shadow, what lies on the road, the map's mark)

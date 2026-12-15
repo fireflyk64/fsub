@@ -38,7 +38,7 @@
 
 ; (BANK_GAME + 3 is the integrator's BANK_REND: until that bank is in this tree the Makefile
 ; packs an empty one in its place)
-BANK_MUSIC = BANK_GAME + 4
+BANK_MUSIC = BANK_GAME + 6
 
 MMC5_SND = $5000                            ; the MMC5's two pulses: $5000-$5003, $5004-$5007
 MMC5_SNDON = $5015

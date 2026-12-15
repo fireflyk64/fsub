@@ -105,8 +105,13 @@ class Sim:
         m.pc = self.sym[name]
         m.processorCycles = 0
         prof = {}
+        if not hasattr(self, "entries"):
+            self.entries = {a: n for n, a in self.sym.items() if a >= 0x8000}
+            self.counts = {}
         while m.pc != 0xFFFF and m.processorCycles < limit:
             pc, before = m.pc, m.processorCycles
+            if pc in self.entries:
+                self.counts[pc] = self.counts.get(pc, 0) + 1
             m.step()
             if profile:
                 k = self.label(pc)

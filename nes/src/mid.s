@@ -204,6 +204,8 @@ MID_SPARE = 1100            ; (not when the last picture had under this x 14 cyc
 
 ; the sprites just put (from oamN as it was in A) are kept where they are by the slide
 .proc MidKeep
+    bit splitOn                             ; (a split screen's slide keeps them itself: shSlide)
+    bmi @done
     cmp oamN
     bcs @done
     tay

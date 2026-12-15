@@ -114,6 +114,15 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
     jsr SplitBar
     lda #$80                                ; (both views in full in both buffers)
     sta splitFull
+    lda #$FF
+    sta fullWho
+    lda #0
+    sta fullCostL
+    sta fullCostL + 1
+    sta fullCostH
+    sta fullCostH + 1
+    sta splitM
+    sta splitM + 1
     lda #0
     sta back
     jsr SplitDraw
@@ -170,7 +179,23 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
     jsr SceneStep                           ; (the ground's colours, the wind in the grass:
     jsr IceStep                             ; the first player's place)
     jsr GrassStep
-    inc hFrame
+    lda #$FF
+    sta lastFull
+    ldx fullWho                             ; (the time a view drawn in full took: to the
+    bmi :+                                  ; picture's end)
+    jsr Clock
+    ldx fullWho
+    sec
+    lda clk
+    sbc fullT0
+    sta fullCostL, x
+    lda clk + 1
+    sbc fullT0 + 1
+    sta fullCostH, x
+    stx lastFull
+    lda #$FF
+    sta fullWho
+:   inc hFrame
     inc tDone
     lda #1
     sta ready
@@ -259,11 +284,43 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
     jsr SplitView
     jmp @done
 @half:
-    lda splitTurn                           ; one player's view drawn in full, the other's
-    jsr SplitView                           ; moved on from its last (SplitOld): each in full
-    lda splitTurn                           ; every second picture
-    eor #1
+    lda splitTurn                           ; one player's view moved on from its last
+    eor #1                                  ; (SplitOld) ...
     jsr SplitOld
+    ldx splitTurn                           ; ... the other's drawn in full, if that is done
+    lda splitM, x                           ; in the time left (as long as it took the last
+    cmp #MAX_MOVED                          ; time, the clock by the line interrupt), or it
+    bcs @full                               ; has been moved on MAX_MOVED times; else it too
+    jsr Clock                               ; is moved on, and drawn in full next time
+    ldx splitTurn
+    clc
+    lda clk
+    adc fullCostL, x
+    tay
+    lda clk + 1
+    adc fullCostH, x
+    tax
+    tya
+    clc
+    adc #FULL_MARGIN
+    bcc :+
+    inx
+:   cmp #<(2 * 262 + 1)
+    txa
+    sbc #>(2 * 262 + 1)
+    bcc @full
+    lda splitTurn
+    jsr SplitOld
+    jmp @done
+@full:
+    jsr Clock
+    lda clk
+    sta fullT0
+    lda clk + 1
+    sta fullT0 + 1
+    lda splitTurn
+    sta fullWho
+    jsr SplitView
     lda splitTurn
     eor #1
     sta splitTurn
@@ -303,6 +360,13 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
     sta wThetaRender
     lda wTheta + 2
     sta wThetaRender + 1
+    lda #0                                  ; (its picture in full: no slide in it)
+    sta lastAcc
+    sta lastAcc + 1
+    sta lastStep
+    sta lastStep + 1
+    ldx player
+    sta splitM, x
     jsr RenderRoad
     jsr MapGame
     jsr PlaceRivals                         ; (its shapes to their view: PutShape)
@@ -313,7 +377,29 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
 
 .segment "BSS"
 splitSky: .res 2
-splitN0:  .res 1            ; SplitOld: where its sprites begin
+splitN0:  .res 2            ; SplitOld: where its sprites begin; 1: no slide
+midS2:    .res 2            ; SplitOld: the slide's two lines, four
+midS4:    .res 2
+
+.segment "BSS"
+fullCostL: .res 2           ; each player's view: the scanlines its last drawing in full took
+fullCostH: .res 2           ; (to the picture's end)
+splitM:   .res 2            ; ... the pictures moved on since
+fullWho:  .res 1            ; the player whose view this picture draws in full ($FF: none)
+lastFull: .res 1            ; ... the last picture's (for tools/check_split.py)
+fullT0:   .res 2            ; ... the clock when it began
+clk:      .res 2            ; Clock's
+
+.segment "WBSS"
+lastAcc:  .res 2            ; the slide of the player's picture on the screen (none: drawn in full)
+lastStep: .res 2
+prevG:    .res 2            ; SplitOld: that slide, put back (line by line)
+prevS2:   .res 2
+prevS4:   .res 2
+prevF:    .res 1
+
+MAX_MOVED = 3               ; a view moved on at most this many pictures in a row
+FULL_MARGIN = 8             ; scanlines kept in hand when a view is to be drawn in full
 
 .segment "ZEROPAGE"
 splitTurn: .res 1           ; whose view is drawn in full this picture
@@ -321,101 +407,120 @@ splitFull: .res 1           ; bit 7: both (a race's first pictures)
 
 .segment "CODE"
 
-; this player's records from the front buffer `from` to the back buffer `to`
-.macro OLD_RECS from, to
-    .local each
-    ldx player
-    inx                                     ; (record 1 + the player + the line)
-    ldy #0
-each:
-    .repeat 5, f
-        lda from + f * RECS, x
-        sta to + f * RECS, x
-    .endrepeat
-    jsr SplitNextRec
-    bcc each
-.endmacro
 
-; this player's records' tiles for the stripes where the car is now (not the gap's lines)
-.macro OLD_STRIPES buf
-    .local each, next, near
-    ldx player
-    inx
-    ldy #0
-each:
-    lda buf, x
-    and #8
-    bne next
-    stx splitN0
-    lda buf + RECS, x                       ; the row ...
-    tax
-    lda RowBase, x                          ; ... its band's page, + the line's pair of shades
-    cpy #FAR_N
-    bcs near
-    clc
-    adc (finP), y
-    ldx splitN0
-    sta buf + 4 * RECS, x
-    jmp next
-near:
-    clc
-    adc (finQ), y
-    ldx splitN0
-    sta buf + 4 * RECS, x
-next:
-    jsr SplitNextRec
-    bcc each
-.endmacro
 
-.macro SLIDE_RECS buf
-    .local each, same, two
-    ldx player
-    inx
-    ldy #0
-each:
-    lda buf + 2 * RECS, x                   ; x less the slide (the nametable's half the ninth)
-    sec
-    sbc midG + 1
-    sta buf + 2 * RECS, x
-    ror midT                                ; (bit 7: no borrow)
-    lsr a
-    lsr a
-    lsr a
-    sta midT + 1
-    lda buf + 3 * RECS, x
-    and #$E0
-    ora midT + 1
-    sta buf + 3 * RECS, x
-    lda midT
-    eor midG + 1                            ; a borrow, or the slide to the left, not both:
-    bmi same                                ; the other half
-    lda buf, x
-    eor #4
-    sta buf, x
-same:
-    lda #2                                  ; the slide two lines on, or four
-    cpy #SPLIT_SIX
-    bcc two
-    lda #4
-two:
-    sta midT
-:   clc
-    lda midG
-    adc midStep
-    sta midG
-    lda midG + 1
-    adc midStep + 1
-    sta midG + 1
-    dec midT
-    bne :-
-    jsr SplitNextRec
-    bcc each
-.endmacro
 
 ; A = the player: their view as last drawn (the front buffer's records), moved on to where
 ; their car is now: copied to the back buffer, slid and turned by the car's move since (the
 ; frame-between's sums: SlideParams), the stripes for where it is now; the shapes placed
 ; afresh (on the road's edges as last worked out, slid the same)
+; one record of this player's (X) view, line L, from the front buffer to the back: slid by
+; midG's high byte (x less it, 9 bits: the nametable's half the ninth), its stripes for where
+; the car is now (not a gap's line); midG on to the next record's line
+.macro OLD_REC from, to, L, D, P, M, Q
+    .local same, gap, done
+    lda from + 2 * RECS + 1 + L, x
+.if M                                       ; (from a moved-on picture: its slide put back
+    clc                                     ; first, prevG's high byte)
+    adc prevG + 1
+    ror midT                                ; (bit 7: a carry)
+    tay
+    lda midT                                ; a carry, or that slide to the left: the other
+    eor prevG + 1                           ; half (bit 7)
+    sta prevF
+    tya
+.endif
+    sec
+    sbc midG + 1
+    sta to + 2 * RECS + 1 + L, x
+    ror midT                                ; (bit 7: no borrow)
+    lsr a
+    lsr a
+    lsr a
+    sta midT + 1
+    lda from + 3 * RECS + 1 + L, x
+    and #$E0
+    ora midT + 1
+    sta to + 3 * RECS + 1 + L, x
+    lda midT                                ; a borrow, or the slide to the left, not both:
+    eor midG + 1                            ; the other half
+.if M
+    eor prevF
+.endif
+    asl a
+    lda from + 1 + L, x
+    bcs same
+    eor #4
+same:
+    sta to + 1 + L, x
+    and #8
+    sta midT
+    lda from + RECS + 1 + L, x              ; the row
+    sta to + RECS + 1 + L, x
+    tay
+    lda midT
+    bne gap
+    lda RowBase, y                          ; its band's page, + the line's pair of shades
+    ldy #L
+    clc
+    adc (P), y
+    sta to + 4 * RECS + 1 + L, x
+    jmp done
+gap:
+    lda from + 4 * RECS + 1 + L, x
+    sta to + 4 * RECS + 1 + L, x
+done:
+.if L < 60
+    clc
+    lda midG
+    adc D
+    sta midG
+    lda midG + 1
+    adc D + 1
+    sta midG + 1
+  .if M
+    clc
+    lda prevG
+    adc Q
+    sta prevG
+    lda prevG + 1
+    adc Q + 1
+    sta prevG + 1
+  .endif
+.endif
+.endmacro
+
+.macro OLD_ALL from, to, M
+    .assert FAR_N = 15 && SPLIT_SIX = 24, error, "OLD_ALL's lines"
+    ldx player
+    OLD_REC from, to, 0, midS2, finP, M, prevS2
+    OLD_REC from, to, 2, midS2, finP, M, prevS2
+    OLD_REC from, to, 4, midS2, finP, M, prevS2
+    OLD_REC from, to, 6, midS2, finP, M, prevS2
+    OLD_REC from, to, 8, midS2, finP, M, prevS2
+    OLD_REC from, to, 10, midS2, finP, M, prevS2
+    OLD_REC from, to, 12, midS2, finP, M, prevS2
+    OLD_REC from, to, 14, midS2, finP, M, prevS2
+    OLD_REC from, to, 16, midS2, finQ, M, prevS2
+    OLD_REC from, to, 18, midS2, finQ, M, prevS2
+    OLD_REC from, to, 20, midS2, finQ, M, prevS2
+    OLD_REC from, to, 22, midS4, finQ, M, prevS4
+    OLD_REC from, to, 24, midS4, finQ, M, prevS4
+    OLD_REC from, to, 28, midS4, finQ, M, prevS4
+    OLD_REC from, to, 32, midS4, finQ, M, prevS4
+    OLD_REC from, to, 36, midS4, finQ, M, prevS4
+    OLD_REC from, to, 40, midS4, finQ, M, prevS4
+    OLD_REC from, to, 44, midS4, finQ, M, prevS4
+    OLD_REC from, to, 48, midS4, finQ, M, prevS4
+    OLD_REC from, to, 52, midS4, finQ, M, prevS4
+    OLD_REC from, to, 56, midS4, finQ, M, prevS4
+    OLD_REC from, to, 60, midS4, finQ, M, prevS4
+.endmacro
+
+; A = the player: their view as last drawn (the front buffer's records), moved on to where
+; their car is now: slid and turned by the car's move since (the frame-between's sums:
+; SlideParams), the stripes for where it is now, into the back buffer; the shapes placed
+; afresh (on the road's edges as last worked out) and slid the same
 .proc SplitOld
     pha
     jsr SetPlayer
@@ -425,47 +530,123 @@ two:
     tax
     lda hSkyX
     sta splitSky, x
-    lda back
-    beq :+
-    jmp OldB
-:   OLD_RECS bufB, bufA                     ; (from the front to the back)
-    jmp OldOn
-.endproc
-.proc OldB
-    OLD_RECS bufA, bufB
-    jmp OldOn
-.endproc
-.proc OldOn
-    BANKC BANK_REND
-    jsr StripesAt                           ; (the style's tables, the near stripes, finP, finQ)
-    lda back
-    beq :+
-    jmp OldStripesB
-:   OLD_STRIPES bufA
-    jmp OldShapes
-.endproc
-.proc OldStripesB
-    OLD_STRIPES bufB
-    jmp OldShapes
-.endproc
-.proc OldShapes
-    jsr MapGame
-    lda oamN
-    sta splitN0
-    jsr PlaceRivals
-    lda #4                                  ; (the limits: four steps, eight units)
-    sta slideT
+    ldx player                              ; (one more picture moved on)
+    inc splitM, x
+    lda #8                                  ; (the limits: eight steps, sixteen units: a
+    sta slideT                              ; picture drawn in full up to MAX_MOVED ago)
     asl a
     sta slideT2
     sta slideA
     asl a
     sta slideA2
     jsr SlideParams
-    bcs @done
-    jsr SlideOld
-@done:
+    lda #0
+    rol a
+    sta splitN0 + 1                         ; (1: no slide)
+    beq :+
+    lda #0
+    sta midAcc
+    sta midAcc + 1
+    sta midStep
+    sta midStep + 1
+:   lda midAcc                              ; the slide on the first line; two lines', four
+    sta midG
+    lda midAcc + 1
+    sta midG + 1
+    lda midStep
+    asl a
+    sta midS2
+    lda midStep + 1
+    rol a
+    sta midS2 + 1
+    lda midS2
+    asl a
+    sta midS4
+    lda midS2 + 1
+    rol a
+    sta midS4 + 1
+    lda lastAcc                             ; the slide the front's picture has (none: it was
+    sta prevG                               ; drawn in full), to be put back; this one's
+    lda lastAcc + 1                         ; for the next
+    sta prevG + 1
+    lda lastStep
+    asl a
+    sta prevS2
+    lda lastStep + 1
+    rol a
+    sta prevS2 + 1
+    lda prevS2
+    asl a
+    sta prevS4
+    lda prevS2 + 1
+    rol a
+    sta prevS4 + 1
+    lda lastAcc
+    ora lastAcc + 1
+    ora lastStep
+    ora lastStep + 1
+    sta prevF                               ; (nothing: from a picture drawn in full)
+    lda midAcc
+    sta lastAcc
+    lda midAcc + 1
+    sta lastAcc + 1
+    lda midStep
+    sta lastStep
+    lda midStep + 1
+    sta lastStep + 1
+    BANKC BANK_REND
+    jsr StripesAt                           ; (the style's tables, the near stripes, finP, finQ)
+    lda prevF
+    bne @moved
+    BANKC BANK_OLD
+    lda back
+    beq :+
+    jsr OldB
+    jmp @shapes
+:   jsr OldA
+    jmp @shapes
+@moved:
+    BANKC BANK_OLD2
+    lda back
+    beq :+
+    jsr OldB2
+    jmp @shapes
+:   jsr OldA2
+@shapes:
+    jsr MapGame
+    lda oamN
+    sta splitN0
+    lda splitN0 + 1                         ; (the shapes slid as they go in: PutShape)
+    lsr a
+    lda #$80
+    bcc :+
+    lda #0
+:   sta shSlide
+    jsr PlaceRivals
+    lda #0
+    sta shSlide
     rts
 .endproc
+
+.segment "OLD"
+.proc OldA
+    OLD_ALL bufB, bufA, 0                   ; (from the front to the back)
+    rts
+.endproc
+.proc OldB
+    OLD_ALL bufA, bufB, 0
+    rts
+.endproc
+.segment "OLD2"
+.proc OldA2                                 ; (the front's a moved-on picture: prevG)
+    OLD_ALL bufB, bufA, 1
+    rts
+.endproc
+.proc OldB2
+    OLD_ALL bufA, bufB, 1
+    rts
+.endproc
+.segment "CODE"
 
 
 
@@ -508,7 +689,7 @@ IrqNextRecS:
     .byte 18, 19, 20, 21, 22, 23, 24, 25, 26, 29, 30, 0, 0, 33, 34, 0
     .byte 0, 37, 38, 0, 0, 41, 42, 0, 0, 45, 46, 0, 0, 49, 50, 0
     .byte 0, 53, 54, 0, 0, 57, 58, 0, 0, 61, 62, 0, 0, 63, 65, 64
-    .byte 2, 0, 0, 0, 0, 0
+    .byte 2, 66, 0, 0, 0, 0
 
 .segment "GAME"
 
@@ -726,74 +907,8 @@ IrqNextRecS:
 
 ; The slide (SlideParams: midAcc at line D_TOP, midStep a line) onto this player's records in
 ; the back buffer (x less it, 9 bits) and onto the sprites just put for their view (splitN0 on)
-.proc SlideOld
-    lda midAcc
-    sta midG
-    lda midAcc + 1
-    sta midG + 1
-    lda back
-    beq :+
-    jmp SlideB
-:   SLIDE_RECS bufA
-    jmp SlideSprites
-.endproc
-.proc SlideB
-    SLIDE_RECS bufB
-    jmp SlideSprites
-.endproc
 
 
-; the sprites put for this view: x less the slide at their foot's line (not the player's car
-; nor its shadow: MidKeep marks them)
-.proc SlideSprites
-    ldx player
-    lda SplitTop, x
-    sta midT                                ; (the view's first scanline, less one)
-    ldy splitN0
-@each:
-    cpy oamN
-    bcs @done
-    lda (oamP), y                           ; the foot's scanline into the view
-    clc
-    adc #16
-    sec
-    sbc midT
-    bcc @next
-    cmp #96
-    bcs @next
-    tax
-    iny
-    iny
-    lda (oamP), y
-    dey
-    dey
-    and #$10
-    bne @next
-    lda SplitLineOf, x                      ; its line: the slide there
-    jsr SlideAt
-    sta midT + 1
-    ldx player                              ; (SlideAt took X)
-    lda SplitTop, x
-    sta midT
-    iny
-    iny
-    iny
-    lda (oamP), y
-    sec
-    sbc midT + 1
-    sta (oamP), y
-    dey
-    dey
-    dey
-@next:
-    iny
-    iny
-    iny
-    iny
-    bne @each
-@done:
-    rts
-.endproc
 
 ; A = a line index -> A = the slide there, px (midAcc + line x midStep: its high byte)
 .proc SlideAt
@@ -818,3 +933,47 @@ SplitLineOf:
     .repeat 96, k
         .byte (k * 2) / 3
     .endrepeat
+
+
+.segment "CODE"
+
+; -> clk: scanlines since the vertical blank that began this picture's time (since x 262 + the
+; screen's place: the line interrupt's next record, PhaseOf); X, Y kept
+.proc Clock
+    txa
+    pha
+:   ldx since
+    lda splitI
+    cpx since                               ; (a vertical blank between: again)
+    bne :-
+    cpx #8
+    bcc :+
+    ldx #7
+:
+    sta clk
+    tya
+    pha
+    ldy clk
+    lda PhaseOf, y
+    clc
+    adc SinceLo, x
+    sta clk
+    txa
+    adc #0
+    sta clk + 1
+    pla
+    tay
+    pla
+    tax
+    rts
+.endproc
+SinceLo:
+    .byte 0, 6, 12, 18, 24, 30, 36, 42
+; splitI -> scanlines since the vertical blank (21 + the record's line; 0: the blank or above
+; the first record, 66: below the last)
+PhaseOf:
+    .byte 15, 36, 148, 39, 151, 42, 154, 45, 157, 48, 160, 51, 163, 54, 166, 57
+    .byte 169, 60, 172, 63, 175, 66, 178, 69, 181, 72, 184, 0, 0, 78, 190, 0
+    .byte 0, 84, 196, 0, 0, 90, 202, 0, 0, 96, 208, 0, 0, 102, 214, 0
+    .byte 0, 108, 220, 0, 0, 114, 226, 0, 0, 120, 232, 0, 0, 126, 238, 132
+    .byte 140, 244, 253
