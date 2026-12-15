@@ -18,8 +18,8 @@ After every picture every variable the two have by name (a "w" or "h" name here 
 Boy's, same size, same meaning: PORTING.md) is compared byte for byte: sizes from the Game
 Boy's declarations (ds) in fsub2/src, which are checked against the room the NES's label file
 gives each.  What is left out is in EXCLUDE (whole variables) and EXCLUDE_BYTES (fields of a
-record), each with the reason; four are compared through a map (MAPPED: wSfxPtr, wResTile)
-or a narrow rule (R_HOP, wSceneNow: in one()); nothing else.  A difference is printed and the NES is then made
+record), each with the reason; five are compared through a map (MAPPED: wSfxPtr, wResTile)
+or a narrow rule (R_HOP, wSceneNow, wIceShown: in one()); nothing else.  A difference is printed and the NES is then made
 the Game Boy's again (that variable), so that one cause is one line and the rest runs on.
 
 The Game Boy takes nothing from its hardware in the game's logic: hRand (the menu's frame
@@ -91,6 +91,9 @@ EXCLUDE = {
     # which takes up a new one only when the fade is over: so with the fades' lengths
     # different it may change a few pictures apart.  A difference is let through only while
     # either machine's fade runs: in one_run.)
+    # (wIceShown, whether the road is drawn as ice, likewise: read by nothing but IceStep,
+    # which takes up a change only when the turning is over; the car's own wIce, which Drive
+    # reads, is worked out afresh every picture and compared.)
     "wIceLeft": "pictures left of the road's colour turning to ice or back: 8 on the NES (scene.s "
                 "ICE_PICTURES), 32 on the Game Boy; read by nothing but IceStep",
 }
@@ -410,6 +413,10 @@ def one(run, opts):
                 res["scene fading"] = res.get("scene fading", 0) + 1     # (see EXCLUDE's wFadeLeft)
                 nes.poke(name, want[0])
                 bad = []
+            if name == "wIceShown" and bad and (nes.peek("wIceLeft") or tr.get(f, "wIceLeft")):
+                res["ice turning"] = res.get("ice turning", 0) + 1       # (see EXCLUDE's wIceLeft)
+                nes.poke(name, want[0])
+                bad = []
             if not bad:
                 continue
             res["diffs"] += 1
@@ -426,6 +433,9 @@ def one(run, opts):
     if res.get("scene fading"):
         notes.append(f"wSceneNow: {res['scene fading']} times another scenery taken up while one machine's "
                      "fade still ran (let through)")
+    if res.get("ice turning"):
+        notes.append(f"wIceShown: {res['ice turning']} times ice or road taken up while one machine's "
+                     "turning still ran (let through)")
     if res.get("hop drawn"):
         notes.append(f"R_HOP: {res['hop drawn']} times one machine drew the rival and the other not (let through)")
     res["end"] = (f"s={tr.get(last, 'wS', 3) / 256:.0f} lap {tr.get(last, 'wLap')}/{tr.get(last, 'wLaps')} "
