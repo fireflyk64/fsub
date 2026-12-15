@@ -54,7 +54,10 @@ trkStyle: .res 1
 tMode:   .res 1             ; test: 1 draw only what tReq asks for (tools/check.py);
 tReq:    .res 1             ;   2 make tSteps of the game's steps with tKeys held, tNew new
 tDone:   .res 1             ;   down, and draw nothing (the logic against the Game Boy's);
-                            ;   tSteps 0: InitCar, the car as a race starts
+                            ;   tSteps 0: InitCar, the car as a race starts;
+                            ;   3 a picture of play as tReq asks, with tKeys, tNew and tSteps
+                            ;   for the pad and the frames gone by (tools/check_game.py);
+                            ;   tSteps 0: the picture alone, with its sprites
 tIdle:   .res 2
 tKeys:   .res 1
 tNew:    .res 1
@@ -645,6 +648,8 @@ OamPages: .byte >oamA, >oamB
     jsr MapGame                             ; the cars' shapes (the game's banks; Finalize
     lda tMode                               ; maps its own)
     beq :+
+    cmp #3
+    beq :+
     jsr OamBegin                            ; (the road's check wants the ground alone)
     jsr OamEnd
     jmp :++
@@ -686,6 +691,8 @@ OamPages: .byte >oamA, >oamB
     lda #0
     sta tReq
     lda tMode
+    cmp #3
+    beq @test3
     cmp #2
     beq @logic
     jsr GrassUndo                           ; (grass.s: the ground as LoadTrack puts it)
@@ -693,9 +700,9 @@ OamPages: .byte >oamA, >oamB
     clc
     adc #BANK_TRK0
     cmp trkBank
-    beq @draw
+    beq :+
     jsr NewTrack
-    jmp @draw
+:   jmp @draw
 @logic:
     lda tKeys
     sta hKeys
@@ -712,6 +719,26 @@ OamPages: .byte >oamA, >oamB
 :   jsr GameSteps
 :   inc tDone
     jmp Main
+@test3:                                     ; (test 3: play, the pad and the frames gone by
+    lda tSteps                              ; put in from outside)
+    beq @alone
+    sta hSteps
+    sta hStepsN
+    lda tKeys
+    sta hKeys
+    lda tNew
+    sta hNewKeys
+    jsr MapGame
+    jmp @game
+@alone:                                     ; (tSteps 0: the picture alone, its sprites too,
+    lda wTrack                              ; for the drawing's checks: check_place.py,
+    clc                                     ; check_objdraw.py; another track loaded first)
+    adc #BANK_TRK0
+    cmp trkBank
+    beq :+
+    jsr NewTrack
+:   jsr MapGame
+    jmp @draw
 @play:
     bit splitOn
     bpl :+
@@ -726,11 +753,13 @@ OamPages: .byte >oamA, >oamB
     lda hKeys                               ; Select and Start together: the menu
     and #PADF_SELECT | PADF_START
     cmp #PADF_SELECT | PADF_START
-    bne :+
+    bne @game
     jmp Menu
-:   jsr RaceKeys
+@game:
     jsr UpdateHud
     jsr UpdateMap
+    jsr RaceKeys                            ; (Start, Select: the Game Boy's MainLoop)
+@steps:
     jsr GameSteps
 @draw:
     lda idle
@@ -738,14 +767,18 @@ OamPages: .byte >oamA, >oamB
     lda idle + 1
     sta tIdle + 1
     lda tMode                               ; (the road's check wants the palette it began with)
-    bne :+
-    jsr MapGame
+    beq :+                                  ; (and the game's own check, mode 3, does too)
+    cmp #3
+    bne :++
+:   jsr MapGame
     jsr SkyStep                             ; (the sky for this picture's state)
 :   jsr DrawPicture
     jsr MapGame
     lda tMode
-    bne :+
-    jsr SceneStep
+    beq :+
+    cmp #3
+    bne :++
+:   jsr SceneStep
     jsr IceStep
     jsr GrassStep
 :
@@ -869,6 +902,8 @@ OamPages: .byte >oamA, >oamB
     ldx dst + 1
     cpx #$80
     bne :-
+    sta hFrame                              ; (the Game Boy's Start clears all its HRAM: the
+    sta hDriven                             ; rivals and the race's rules count by these)
     lda #$FF
     sta hKeys
     lda wTrack

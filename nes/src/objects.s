@@ -226,6 +226,11 @@ end:
 :   rts
 .endproc
 
+TapeExtra:
+    .word wHealth, wDirt, wAir, wGapChunk, wZ, wZ + 1, wLanded, wState, wBoosts, wBoom
+    .word wDepart, wGone, wGone + 1, wGone + 2
+TapeExtraEnd:
+
 .proc TapeOut
     pha
     ldy #0
@@ -242,6 +247,21 @@ end:
     iny
     inx
     cpx #hudVarsEnd - hudVars
+    bne :-
+    ldx #0                                  ; the two modules' own declared in other files
+:   lda TapeExtra, x                        ; (check_objects.py TAPE_EXTRA, in this order)
+    sta tP
+    lda TapeExtra + 1, x
+    sta tP + 1
+    sty tCnt
+    ldy #0
+    lda (tP), y
+    ldy tCnt
+    sta (tOut), y
+    iny
+    inx
+    inx
+    cpx #TapeExtraEnd - TapeExtra
     bne :-
     lda wSpeed
     sta (tOut), y

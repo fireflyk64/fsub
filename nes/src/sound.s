@@ -103,6 +103,13 @@ sndVarsEnd:
 ; A = which effect (SFX_*): it plays unless one that matters more is playing.  Keeps X, Y.
 .proc Sfx
     stx sndX
+.ifdef OBJTEST                              ; (check_objects.py: the sounds a routine asks for)
+    ldx tSfxN
+    cpx #4
+    bcs :+
+    sta tSfxLog, x
+:   inc tSfxN
+.endif
     lsr a
     tax
     lda wSfxPtr + 1
@@ -210,6 +217,13 @@ SfxRock:                                    ; rattling along the rail: four knoc
 ; it on the gas while there is speed to gain and dropping when you lift, with a rasp; the
 ; brakes scrub lower as the car slows.
 .proc DriveSound
+.ifdef OBJTEST                              ; (check_objects.py's logic mode: its tape stands
+    lda tMode                               ; in for this module)
+    cmp #2
+    bne :+
+    rts
+:
+.endif
 .ifdef MUSDEBUG
     lda dbgSfx                              ; a test's door to Sfx: the effect + 1, and no more
     beq :+

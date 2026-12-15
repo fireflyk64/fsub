@@ -4,8 +4,8 @@ picture along a trace of the Game Boy game.
 
 For every picture of the trace the ROM (the OBJTEST build, as tools/check_objects.py) makes
 the game's steps from the Game Boy's state (so its own two slots of things follow the Game
-Boy's), then is given the car's state of the Game Boy's picture and draws one (tMode = 1:
-RenderRoad, PlaceObjects), and what PlaceObjects asked PutShape for is read (the test build
+Boy's), then is given the car's state of the Game Boy's picture and draws one (test mode 3,
+tSteps 0: the picture alone, PlaceObjects from PlaceRivals), and what PlaceObjects asked PutShape for is read (the test build
 notes shape, x, y, palette).  Two comparisons:
 
 1. With the model, exactly: tools/gen_objects.py has PlaceObjects' sums in Python (the road
@@ -186,10 +186,11 @@ def run(name, outdir, rig, st, sh):
             for i, v in enumerate(b):
                 rig.mirror[nes.sym[nm] + i] = v
         nes.poke("hFrame", hframe)
-        nes.poke("hRlate", late)
+        nes.poke("tRivLate", late)     # (PlaceRivals takes the Game Boy's answer: rivals.s)
         nes.poke("tPutN", 0)
         before = nes.peek("wObjs", 16)
-        nes.poke("tMode", 1)
+        nes.poke("tMode", 3)           # (a picture alone, with its sprites: tSteps 0)
+        nes.poke("tSteps", 0)
         done = nes.peek("tDone")
         nes.poke("tReq", 1)
         for _ in range(14):
@@ -199,6 +200,8 @@ def run(name, outdir, rig, st, sh):
         else:
             raise RuntimeError("the ROM did not draw")
         nes.poke("tMode", 2)
+        for a in range(nes.sym["wRivals"], nes.sym["wRivals"] + 112):
+            rig.mirror.pop(a, None)     # (PlaceRivals counts R_HOP down: the next tape puts it in)
         if pi == 0:                     # (the ROM's own copy of the track's tables, loaded now)
             for nm in ("wThings", "wCurve3"):
                 if nes.peek(nm, 64) != t.bytes(f, nm, 64):
