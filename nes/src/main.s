@@ -643,9 +643,9 @@ OamPages: .byte >oamA, >oamB
     clc
     adc #BANK_TRK0
     cmp trkBank
-    beq @draw
+    beq :+
     jsr NewTrack
-    jmp @draw
+:   jmp @draw
 @logic:
     lda tKeys
     sta hKeys
@@ -688,6 +688,32 @@ OamPages: .byte >oamA, >oamB
 @game:
     jsr UpdateHud
     jsr UpdateMap
+    lda hNewKeys                            ; Start, once the race is over: the same race again
+    and #PADF_START                         ; (as the Game Boy's MainLoop)
+    beq @noAgain
+    lda wState
+    cmp #STATE_DONE
+    bcc @noAgain
+    lda wColour                             ; in colour, the next hour: morning, afternoon,
+    beq :+                                  ; sunset, evening, morning ...
+    and #3
+    clc
+    adc #1
+    sta wColour
+:   jmp StartRace
+@noAgain:
+    lda hNewKeys                            ; Select: the engine note on or off; once the race
+    and #PADF_SELECT                        ; is over, the menu
+    beq @steps
+    lda wState
+    cmp #STATE_DONE
+    bcc :+
+    jmp Menu
+:   lda wEngine
+    eor #1
+    sta wEngine
+    jsr EngineApply
+@steps:
     jsr GameSteps
 @draw:
     lda idle
