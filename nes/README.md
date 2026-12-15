@@ -100,9 +100,11 @@ The tools want Mesen's libretro core (`MESEN_CORE=`; github.com/SourMesen/Mesen,
 `make -C Libretro`), one per process; `py65` for `sim.py`; `node` and binjgb for the Game
 Boy side of the checks (`tools/gbtrace.cjs`).
 
-Measured (Mesen): 1,800 frames of a race against EASY rivals on each track: 900 pictures, 1
-to 14 of them a frame late (most on RING ROAD's Serpent, where the road shows in several
-pieces).
+Measured (Mesen, `tools/prof.py`: 1,800 frames, the gas held, ROOKIE rivals): every picture
+in its two frames on four tracks (5,800 to 8,200 cycles to spare on average), 12 of 890 a
+frame late on RING ROAD (its Serpent, where the road shows in several pieces).  With a
+steering autopilot the race goes differently from build to build (a picture a frame late at
+another moment changes the pilot's next press), and the late ones are 0 to 41 in 900.
 
 ## Not done
 
