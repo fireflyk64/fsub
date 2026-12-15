@@ -36,6 +36,7 @@ fwdYL:   .res 2
 fwdYH:   .res 2
 fwdLn:   .res 2
 fwdG:    .res 2
+fwdQ:    .res 2
 rotD:    .res 2
 rotC:    .res 2
 adjP:    .res 2
@@ -49,6 +50,7 @@ vB1:     .res 1
 vY:      .res 2
 vX:      .res 2
 vLine:   .res 1
+vQ:      .res 1
 vM:      .res 1
 vE:      .res 2
 vC:      .res 1
@@ -661,6 +663,13 @@ spanRH:  .res LINES
     lda fwdLn + 1
     adc #0
     sta fwdG + 1
+    clc
+    lda fwdG
+    adc #FWD_N
+    sta fwdQ
+    lda fwdG + 1
+    adc #0
+    sta fwdQ + 1
     lda FwdBank, x
     clc
     adc #BANK_FWD | $80
@@ -701,6 +710,8 @@ spanRH:  .res LINES
     sta vY + 1
     lda (fwdLn), y
     sta vLine
+    lda (fwdQ), y
+    sta vQ
     lda (fwdG), y
     sta MMC5_MULA
     ; m = |xs - 256|, 255 at most
@@ -748,18 +759,9 @@ spanRH:  .res LINES
     adc vE + 1
     sta vX + 1
 @slide:
-    ; sh = (ka * min(y >> 2, 255)) >> 9
-    lda vY + 1
-    lsr a
-    sta vE + 1
-    lda vY
-    ror a
-    lsr vE + 1
-    ror a
-    ldx vE + 1
-    beq :+
-    lda #$FF
-:   sta MMC5_MULA
+    ; sh = (ka * min(y >> 2, 255)) >> 9   (the second from the forward table)
+    lda vQ
+    sta MMC5_MULA
     lda rKa
     sta MMC5_MULB
     lda MMC5_MULB                           ; (ka's low byte * yq) >> 8

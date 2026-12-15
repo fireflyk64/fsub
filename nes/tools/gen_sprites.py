@@ -265,6 +265,10 @@ def main():
     for i, (name, _p) in enumerate(sh.shapes):
         if name:
             lines.append(f"{name} = {i}")
+    allp = [p for _n, ps in sh.shapes for p in ps]
+    sh.consts["SH_DXMIN"] = min(p[0] for p in allp)
+    sh.consts["SH_DXMAX"] = max(p[0] for p in allp)
+    sh.consts["SH_UPMAX"] = max(p[1] for p in allp)
     for k, v in sh.consts.items():
         lines.append(f"{k} = {v}")
     lines.append(f"SH_COUNT = {len(sh.shapes)}")

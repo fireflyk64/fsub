@@ -8,5 +8,5 @@ for n in $(seq "${1:-0}" "${2:-20}"); do
     [ "$n" = 1 ] && continue
     make -s PY="$PY" OUT=build/sweep/$n AFLAGS="-D IRQ_DELAY=$n" >/dev/null 2>&1 || exit 1
     printf 'delay %2d: ' "$n"
-    (cd tools && "$PY" check.py ../build/sweep/$n/fsub.nes 16 0 | tail -1 | cut -c1-60)
+    (cd tools && "$PY" check.py ../build/sweep/$n/fsub.nes 12 0 | tail -1 | cut -c1-60)
 done

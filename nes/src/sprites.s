@@ -30,18 +30,64 @@ shT:     .res 1
     rts
 .endproc
 
-; after them: the places left over are off the screen
+; after them: the places left over are off the screen (only as far as this buffer's last
+; picture had sprites: beyond that they are off already)
 .proc OamEnd
-    ldy oamN
+    ldx back
+    lda a:oamWas, x
+    sta shT                                 ; (where the last picture's ended)
+    lda oamN
+    sta a:oamWas, x
+    tay
+    cpy shT
+    bcs @done
     lda #$F0
 :   sta (oamP), y
     iny
     iny
     iny
     iny
-    bne :-
+    cpy shT
+    bcc :-
+@done:
     rts
 .endproc
+
+.segment "WBSS"
+oamWas:  .res 2             ; for each buffer: the end of its last picture's sprites
+.segment "GAME"
+
+; (each piece: x, y, tile, attributes into the sprite memory at X; carry clear on the way out)
+.macro FAST_PIECES oam
+    .local piece
+piece:
+    lda (shP), y                            ; x from the middle
+    clc
+    adc shX
+    sta oam + 3, x
+    iny
+    lda shY                                 ; (the carry is clear: one less, as a sprite's y is)
+    sbc (shP), y
+    sta oam, x
+    iny
+    lda (shP), y
+    sta oam + 1, x
+    iny
+    lda (shP), y
+    ora shPal
+    sta oam + 2, x
+    iny
+    iny
+    inx
+    inx
+    inx
+    inx
+    dec shN
+    bne piece
+    stx oamN
+    clc
+    rts
+.endmacro
 
 ; A = the shape (SH_*); shX, shY, shPal, shLean.  Carry set: it did not all fit.
 ; A piece is five bytes: x from the middle, rows from its top down to the bottom row, the
@@ -57,6 +103,31 @@ shT:     .res 1
     lda (shP), y
     sta shN
     iny
+    ; the common case at a speed: all of it on the screen, no lean, none of it above the
+    ; screen's top, room for every piece
+    lda shLean
+    ora shX + 1
+    bne @piece
+    lda shX
+    cmp #<(-SH_DXMIN)
+    bcc @piece
+    cmp #<(256 - SH_DXMAX - 8)
+    bcs @piece
+    lda shY
+    cmp #SH_UPMAX + 1
+    bcc @piece
+    lda shN
+    asl a
+    asl a
+    adc oamN                                ; (carry clear)
+    bcs @piece
+    cmp #253
+    bcs @piece
+    ldx oamN
+    lda back
+    bne :+
+    jmp FastPiecesA
+:   jmp FastPiecesB
 @piece:
     lda (shP), y                            ; x
     sta shT
@@ -132,4 +203,12 @@ shT:     .res 1
 @full:
     sec
     rts
+.endproc
+
+.proc FastPiecesA
+    FAST_PIECES oamA
+.endproc
+
+.proc FastPiecesB
+    FAST_PIECES oamB
 .endproc

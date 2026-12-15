@@ -21,7 +21,7 @@ OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "build")
 BANK = 8192
 TRACKS = R.gb.load_tracks()
 
-FWD_ROW = 4 * R.FWD_N               # a row: YL, YH, LINE, G
+FWD_ROW = 5 * R.FWD_N               # a row: YL, YH, LINE, G, Q (min(y / 4, 255): the slide's)
 FWD_PER_BANK = BANK // FWD_ROW
 ROT_PER_BANK = 5                    # pairs of sub-steps a bank: two ROTD and a ROTC each; then ADJM
 ADJM_AT = 0xC000 + ROT_PER_BANK * 768
@@ -91,7 +91,7 @@ def fwd_banks(rom):
         if ti % FWD_PER_BANK == 0 and ti:
             data = bytearray(bytes(data).ljust(-(-len(data) // BANK) * BANK, b"\xff"))
         y, g = R.FWDY[ti], R.FWDG[ti]
-        data += lo(y) + hi(y) + bytes(min(v >> 3, 127) for v in y) + bytes(g)
+        data += lo(y) + hi(y) + bytes(min(v >> 3, 127) for v in y) + bytes(g) + bytes(min(v >> 2, 255) for v in y)
     data = bytes(data).ljust(-(-len(data) // BANK) * BANK, b"\xff")
     rom.add("FWD", data)
     rom.const("FWD_N", R.FWD_N)

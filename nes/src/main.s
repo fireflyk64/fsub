@@ -25,6 +25,9 @@ xqBusy:  .res 1             ; ... being added to: the vertical blank leaves them
 xqP:     .res 2
 palDirty: .res 1            ; palBG has changed: the vertical blank writes it
 irqA:    .res 1
+irqSA:   .res 1             ; the line interrupt's registers
+irqSX:   .res 1
+irqSY:   .res 1
 pNT:     .res 2             ; the front buffer's five arrays
 pRow:    .res 2
 pX:      .res 2
@@ -103,15 +106,13 @@ wScenery: .res 64
 ; horizontal blank (IRQ_DELAY moves them: tools/sweep.py).
 ; ----------------------------------------------------------------------------------------
 .ifndef IRQ_DELAY
-IRQ_DELAY = 0
+IRQ_DELAY = 3
 .endif
 
 .proc Irq
-    pha
-    txa
-    pha
-    tya
-    pha
+    sta irqSA                               ; (as fast as pushing them, and quicker back)
+    stx irqSX
+    sty irqSY
     bit MMC5_IRQSTAT
     ldy splitI
     lda (pNT), y
@@ -136,11 +137,9 @@ IRQ_DELAY = 0
     sta MMC5_BG
     stx PPUSCROLL
     sty PPUADDR
-    pla
-    tay
-    pla
-    tax
-    pla
+    lda irqSA
+    ldx irqSX
+    ldy irqSY
     rti
 .endproc
 
@@ -198,11 +197,11 @@ IrqNextRec:
     lda back
     eor #1
     sta back
-@show:
-    lda #0
-    sta OAMADDR
-    lda oamPage
+    lda #0                                  ; its sprites (the sprite memory keeps them
+    sta OAMADDR                             ; while the picture is drawn: only a new
+    lda oamPage                             ; picture's are copied)
     sta OAMDMA
+@show:
     lda xqBusy                              ; cells of the third nametable to write
     bne @noCells
     ldx xqN
