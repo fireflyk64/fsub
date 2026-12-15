@@ -147,6 +147,11 @@ def style_banks(rom):
             recs = [F.record(g, m, x, 0) for m, x in none[side]]
             for k, field in enumerate(("NT", "Row", "X", "Lo", "Base")):
                 put(f"None{side.upper()}{field}", bytes(r[k] for r in recs))
+        rows, base, half = g.gaps
+        put("GapRowT", bytes(rows))
+        put("GapLoT", bytes((r & 0x38) << 2 for r in rows))
+        put("GapBaseT", bytes(base))
+        put("GapHalfT", bytes(half))
         full = F.record(g, F.FULL_ROW, 0, 0)
         put("FullRec", bytes(full))
         rom.add(f"STYLE{si}", b.done())

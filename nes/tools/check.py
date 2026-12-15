@@ -21,14 +21,16 @@ import nesroad as R
 from nesrun import Nes
 
 GROUND_Y = 88
+RECS, REC0 = 69, 3                      # (src/defs.inc)
 GREY = {(0, 0, 0): 0}
 
 
-def expect(pics, levels, g, S, A, THETA):
+def expect(pics, levels, g, S, A, THETA, gap=None):
     p = R.frame_params(S, A, THETA, 3 * levels[(S >> 16) & 63])
     left, right = R.render_spans(pics[p["si"]][p["cell"]], p)
     combos = F.combos(g, (S >> 12) & 255, (S >> 8) & 255)
-    return p, left, right, F.finalize(g, left, right, combos)
+    recs = F.finalize(g, left, right, combos)
+    return p, left, right, F.gap_scroll(g, recs, left, right, [combos[i] for i in range(64)], gap)
 
 
 def main():
@@ -43,7 +45,7 @@ def main():
         _stamp, pics = pickle.load(f)
     nes = Nes(rom)
     sym = nes.labels(os.path.join(build, "fsub.lbl"))
-    nes.start(wTrack=t)
+    nes.start(wTrack=t, wColour=0)
     rnd = random.Random(5 + t)
     if os.environ.get("STATES"):
         states = json.load(open(os.environ["STATES"]))[:n]
@@ -56,7 +58,12 @@ def main():
     bad = badpix = 0
     idle = []
     px = g.px
+    gpx = F.gap_picture(g)
     for k, (S, A, THETA) in enumerate(states):
+        gap = (rnd.randrange(R.D_TOP, R.D_END), rnd.randrange(1, 30)) if k % 3 == 2 else (0, 0)
+        gap = (gap[0], min(gap[1], R.D_END - gap[0]))
+        nes.poke("hGapD", gap[0])
+        nes.poke("hGapN", gap[1])
         nes.poke("wS", S, S >> 8, S >> 16)
         nes.poke("wA", A, A >> 8)
         nes.poke("wTheta", 0, THETA, THETA >> 8)
@@ -71,7 +78,7 @@ def main():
             return 1
         nes.run()                                    # (the frame after the buffer went up)
         idle.append(nes.peek("tIdle") | nes.peek("tIdle", off=1) << 8)
-        p, left, right, recs = expect(pics, levels, g, S, A, THETA)
+        p, left, right, recs = expect(pics, levels, g, S, A, THETA, gap)
         errs = []
         got_p = (nes.peek("rSi"), nes.peek("rCell"), nes.peek("rSub"), nes.peek("rFwd"),
                  nes.peek("rKa") | nes.peek("rKa", off=1) << 8, nes.peek("rNeg") >> 7,
@@ -87,9 +94,9 @@ def main():
                 errs.append(f"span line {d}: got {got} want {(left[d], right[d])}")
                 break
         buf = "bufA" if nes.peek("back") else "bufB"            # (the one that went up)
-        raw = nes.peek(buf, 5 * 67)
+        raw = nes.peek(buf, 5 * RECS)
         lines = [i for i in range(64) if F.has_record(i)]
-        got_recs = [tuple(raw[f * 67 + 2 + i] for f in range(5)) for i in lines]
+        got_recs = [tuple(raw[f * RECS + REC0 + i] for f in range(5)) for i in lines]
         for k2, i in enumerate(lines):
             if got_recs[k2] != recs[k2]:
                 errs.append(f"record of line {i}: got {got_recs[k2]} want {recs[k2]}")
@@ -98,12 +105,13 @@ def main():
         frame = nes.frame
         wrong = 0
         for i, (nt, m, x8, lo, bank) in zip(lines, recs):
-            x = x8 | (256 if nt else 0)
-            combo = bank - g.page0 - len(g.pairs) * g.band_of[m // 8]
+            x = x8 | (256 if nt & 4 else 0)
+            pic, m0 = (gpx, F.GAP_ROW) if nt & 8 else (px, 0)
+            combo = bank - g.page0 - len(g.pairs) * g.band_of[(m - m0) // 8]
             sa, sb = g.pairs[combo]
             lut = np.array([3 - g.c0, 2, 3 - sa, 3 - sb])
             for k2 in range(4 if i >= F.QUAD_FROM else 2):
-                row = lut[px[m + k2, (np.arange(256) + x) % 512]]
+                row = lut[pic[m - m0 + k2, (np.arange(256) + x) % pic.shape[1]]]
                 line = frame[GROUND_Y + 2 * i + k2]
                 got = GREYS[line[:, 0]]
                 if (got != row).any():

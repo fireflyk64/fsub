@@ -146,9 +146,10 @@ IRQ_DELAY = 0
 
 ; By record: the scanline the interrupt after its own comes on, and that one's record.  The
 ; sky's, the far band's, the ground's lines (from QUAD_FROM on only every second one), the bar's.
-IRQ_FIRST = SKY_Y - 1
+IRQ_FIRST = MAP_END - 1
+MAP_END   = 40              ; (the course map's three rows end here: blank down to the sky)
 IrqNextLine:
-    .byte BAND_Y - 1, GROUND_Y - 1
+    .byte SKY_Y - 1, BAND_Y - 1, GROUND_Y - 1
     .repeat LINES, i
         .if i = LINES - 1 || (i >= QUAD_FROM && i = LINES - 2)
             .byte HUD_Y - 1
@@ -158,19 +159,19 @@ IrqNextLine:
             .byte GROUND_Y - 1 + 2 * (i + 1)
         .endif
     .endrepeat
-    .byte 0
+    .byte HUD_Y + 8 - 1, 0
 IrqNextRec:
-    .byte 1, 2
+    .byte 1, 2, 3
     .repeat LINES, i
         .if i = LINES - 1 || (i >= QUAD_FROM && i = LINES - 2)
-            .byte RECS - 1
+            .byte RECS - 2
         .elseif i >= QUAD_FROM
             .byte REC0 + i + 2
         .else
             .byte REC0 + i + 1
         .endif
     .endrepeat
-    .byte 0
+    .byte RECS - 1, 0
 
 ; ----------------------------------------------------------------------------------------
 ; The vertical blank
@@ -553,35 +554,48 @@ OamPages: .byte >oamA, >oamB
 ; One picture into the back buffer
 ; ----------------------------------------------------------------------------------------
 .macro EDGE_RECS buf
-    lda #8                                  ; the sky, the far band and the bar: all in the
-    sta buf                                 ; third nametable
+    ; below the course map and below the bar: the blank rows; the sky, the far band, the bar
+    lda #8                                  ; (all in the third nametable)
+    sta buf
     sta buf + 1
+    sta buf + 2
+    sta buf + RECS - 2
     sta buf + RECS - 1
-    lda #SKY_ROW
+    lda #BLANK_ROW
     sta buf + RECS
-    lda #BAND_ROW
-    sta buf + RECS + 1
-    lda #HUD_ROW
     sta buf + 2 * RECS - 1
-    lda hSkyX                               ; the sky's own scroll
+    lda #SKY_ROW
+    sta buf + RECS + 1
+    lda #BAND_ROW
+    sta buf + RECS + 2
+    lda #HUD_ROW
+    sta buf + 2 * RECS - 2
+    lda #0
     sta buf + 2 * RECS
+    sta buf + 3 * RECS - 2
+    sta buf + 3 * RECS - 1
+    lda #(BLANK_ROW & $38) << 2
+    sta buf + 3 * RECS
+    sta buf + 4 * RECS - 1
+    lda #(HUD_ROW & $38) << 2
+    sta buf + 4 * RECS - 2
+    lda hSkyX                               ; the sky's own scroll
     sta buf + 2 * RECS + 1
+    sta buf + 2 * RECS + 2
     lsr a
     lsr a
     lsr a
     ora #(SKY_ROW & $38) << 2
-    sta buf + 3 * RECS
-    eor #((SKY_ROW & $38) << 2) ^ ((BAND_ROW & $38) << 2)
     sta buf + 3 * RECS + 1
-    lda #0
-    sta buf + 3 * RECS - 1
-    lda #(HUD_ROW & $38) << 2
-    sta buf + 4 * RECS - 1
+    eor #((SKY_ROW & $38) << 2) ^ ((BAND_ROW & $38) << 2)
+    sta buf + 3 * RECS + 2
     lda topBank
     sta buf + 4 * RECS
     sta buf + 4 * RECS + 1
-    lda #CHR_BAR
+    sta buf + 4 * RECS + 2
     sta buf + 5 * RECS - 1
+    lda #CHR_BAR
+    sta buf + 5 * RECS - 2
 .endmacro
 
 .proc DrawPicture

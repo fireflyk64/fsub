@@ -40,9 +40,10 @@ SKY_Y    = 56               ; the sky: 24 scanlines, then
 BAND_Y   = 80               ; ... the far city band: 8
 GROUND_Y = 88               ; the ground: 64 pairs
 HUD_Y    = 216              ; the status bar
-SKY_ROW  = 64               ; where those are in the third nametable (rows of pixels)
-BAND_ROW = 96
-HUD_ROW  = 112
+SKY_ROW  = 48               ; where those are in the third nametable (rows of pixels)
+BAND_ROW = 80
+HUD_ROW  = 40
+BLANK_ROW = 0               ; (two blank rows)
 
 ; the controller as the game reads it (hKeys, hNewKeys): the Game Boy's bits
 PADF_DOWN   = $80
@@ -56,8 +57,8 @@ PADF_A      = $01
 
 BANK_GAME = DATA_BANKS      ; the game's code: three banks, at $8000-$DFFF while it runs
 
-RECS     = LINES + 3        ; a buffer's records: the sky's, the far band's, the ground's
-REC0     = 2                ; lines (from REC0), the bar's
+RECS     = LINES + 5        ; a buffer's records: below the course map (blank), the sky, the
+REC0     = 3                ; far band, the ground's lines (from REC0), the bar, below it (blank)
 PIC_FRAMES = 2              ; a picture is shown for two frames at least
 
 ; (the bank at $8000 is also noted in prg8: the vertical blank puts the music's bank there

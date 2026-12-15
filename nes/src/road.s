@@ -1543,6 +1543,97 @@ quad:
 .endmacro
 .assert QUAD_FROM > FAR_N && (QUAD_FROM & 1) = 0, error, "QUAD_FROM"
 
+; A gap in the road (OLD PORT, RING ROAD): lines hGapD .. hGapD + hGapN - 1 (objects.s
+; GapLines) show the ground over again with no road (the third nametable's rows from GAP_ROW),
+; slid so that the middle of those rows is where the middle of the road would be.  The Game
+; Boy's GapScroll; tools/nesfin.py gap_scroll is this.
+.macro GAP_SCROLL buf
+    .local each, next, done, lOn, both, rOn, set, far
+    lda hGapN
+    bne :+
+    jmp done
+:   clc
+    adc hGapD
+    sta finX                                ; (one past the last line)
+    lda hGapD
+    sec
+    sbc #D_TOP
+    tay                                     ; the line's index
+each:
+    cpy #QUAD_FROM                          ; (a line with no record of its own: nothing)
+    bcc :+
+    tya
+    eor #QUAD_FROM
+    lsr a
+    bcs next
+:   lda spanLH, y                           ; the left edge at x 1 or more (or no road)
+    cmp #3
+    bcc rOn
+    bne lOn
+    lda spanLL, y
+    beq rOn
+lOn:
+    lda spanRH, y
+    cmp #4
+    bcs :+
+    clc                                     ; the right edge left of the screen's right too:
+    lda spanLL, y                           ; half way between
+    adc spanRL, y
+    tax
+    lda spanLH, y
+    adc spanRH, y
+    ror a
+    txa
+    ror a
+    jmp set
+:   clc                                     ; ... or not: half a straight road on from the left
+    lda spanLL, y
+    adc GapHalfT, y
+    jmp set
+rOn:
+    lda spanRH, y
+    cmp #3
+    bne :+
+    lda spanRL, y
+    beq :+
+    sec                                     ; half a straight road back from the right
+    sbc GapHalfT, y
+    jmp set
+:   lda #128                                ; neither: the middle
+set:
+    eor #$FF                                ; x = 128 - mid
+    sec
+    adc #128
+    sta buf + 2 * RECS + REC0, y
+    lsr a
+    lsr a
+    lsr a
+    ora GapLoT, y
+    sta buf + 3 * RECS + REC0, y
+    lda #8
+    sta buf + REC0, y
+    lda GapRowT, y
+    sta buf + RECS + REC0, y
+    cpy #FAR_N
+    bcs far
+    lda (finP), y
+    jmp :+
+far:
+    lda (finQ), y
+:   clc
+    adc GapBaseT, y
+    sta buf + 4 * RECS + REC0, y
+next:
+    iny
+    tya
+    clc
+    adc #D_TOP
+    cmp finX
+    bcs done
+    jmp each
+done:
+.endmacro
+
 .proc Finalize
     ; the style's tables at $A000, its near stripes at $8000
     lda trkStyle
@@ -1607,10 +1698,12 @@ quad:
     beq :+
     jmp FinalizeB
 :   FINALIZE bufA
+    GAP_SCROLL bufA
     rts
 .endproc
 
 .proc FinalizeB
     FINALIZE bufB
+    GAP_SCROLL bufB
     rts
 .endproc

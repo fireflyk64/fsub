@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""What is on the screen beside the ground: the course map, the sky, the status bar.  They
-are in the third nametable (the MMC5's own RAM), 32 x 30 cells:
+"""What is on the screen beside the ground: the course map, the sky, the status bar, and the
+ground with no road for a gap in it.  They are in the third nametable (the MMC5's own RAM),
+32 x 30 cells:
 
-    rows 0..6    the band the course map is in (scanlines 0..55); the map itself is the Game
-                 Boy's 20 x 3 cells, one pixel for one, in the middle of rows 2..4
-    rows 8, 9    the sky's picture, its lines 16..31 (stars, the skyline)        scanlines 56..71
-    row 10       ... lines 32..39 (the glow at the skyline's feet)               72..79
-    row 12       ... lines 40..47 (the far city band)                            80..87
-    rows 14..16  the status bar                                                  216..239
+    rows 0, 1    blank: above and below the course map (scanlines 0..15, 40..55)
+    rows 2..4    the course map: the Game Boy's 20 x 3 cells, one pixel for one     16..39
+    row 5        the status bar                                                     216..223
+    rows 6, 7    the sky's picture, its lines 16..31 (stars, the skyline)           56..71
+    row 8        ... lines 32..39 (the glow at the skyline's feet)                  72..79
+    row 10       ... lines 40..47 (the far city band)                               80..87
+    rows 12..29  the ground's tile rows 0..17 over again with no road (a gap in it): in each
+                 half of a row the city's tiles of that side, moved in to the middle and
+                 repeated outward (the Game Boy's GapRows); its tiles are the ground's own
+                 (the line's tile page has them)
 
 The sky's three parts have a palette each, and a palette goes by 16 x 16 pixels here: so the
 far band is two rows further down the nametable, and the line interrupt steps over the row
@@ -28,12 +33,15 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import nesfin as F  # noqa: E402
+import nesground as NG  # noqa: E402
 
 GD = F.GD
 ART = os.path.join(GD.DESIGN, "art")
 MAP_ROW, MAP_COL = 2, 6             # where the course map's 20 x 3 cells are
-SKY_ROWS = (8, 9, 10, 12)           # the nametable row of the sky's tile rows 2..5
-HUD_ROW, HUD_COL = 14, 6            # the status bar: the Game Boy's 20 cells in the middle
+SKY_ROWS = (6, 7, 8, 10)            # the nametable row of the sky's tile rows 2..5
+HUD_ROW, HUD_COL = 5, 6             # the status bar: the Game Boy's 20 cells in the middle
+GAP_ROW = 12                        # the ground's tile rows with no road, from here
+GAP_TILE_ROWS = 18
 
 # the 2C02's colours (as Mesen has them)
 NES_RGB = [0x666666, 0x002A88, 0x1412A7, 0x3B00A4, 0x5C007E, 0x6E0040, 0x6C0600, 0x561D00,
@@ -138,8 +146,17 @@ def track_screen(t, track, mm, ids):
     nt = np.zeros((30, 32), dtype=int)
     attr = np.zeros((15, 16), dtype=int)                  # a palette for each 16 x 16
     attr[:, :] = 1
-    attr[5, :] = 2                                        # rows 10, 11: the glow
-    attr[6, :] = 3                                        # rows 12, 13: the far band
+    attr[4, :] = 2                                        # rows 8, 9: the glow
+    attr[5, :] = 3                                        # rows 10, 11: the far band
+    attr[6:, :] = 0                                       # rows 12..: the ground's
+    # --- the ground with no road (a gap in it)
+    g = F.ground(F.style_of(track))
+    for ty in range(GAP_TILE_ROWS):
+        lo = min(NG.void_left(m) for m in range(ty * 8, ty * 8 + 8))
+        n = max(1, lo // 8)                               # tiles from each edge clear of the road
+        for k in range(16):
+            nt[GAP_ROW + ty, 15 - k] = g.map[ty, n - 1 - k % n]
+            nt[GAP_ROW + ty, 16 + k] = g.map[ty, 64 - n + k % n]
     # --- the course map: the Game Boy's tiles (course 1, marks 2, a car 3: here grey 2, white 3)
     m = mm[t * 2048:(t + 1) * 2048]
     lut = np.array([0, 2, 3, 3])
@@ -258,6 +275,7 @@ def build(out):
     consts["HUD_AT"] = HUD_ROW * 32 + HUD_COL
     consts["MAP_X0"] = MAP_COL * 8
     consts["MAP_Y0"] = MAP_ROW * 8
+    consts["GAP_ROW"] = GAP_ROW * 8
     return pages, screens, [x + y for x, y in zip(mapx, mapy)], consts, palette_sets() + ICE_STEPS
 
 

@@ -224,6 +224,66 @@ def finalize(g, left, right, combos):
     return out
 
 
+# A gap in the road (OLD PORT, RING ROAD): its lines show the ground over again with no road,
+# rows of the third nametable from GAP_ROW (tools/gen_screen.py), the line's own depth's row
+GAP_ROW = 96
+
+
+def gap_tables(g):
+    """By line index: the gap row's nametable row, the band's first page, the road's half width
+    when it runs straight ahead."""
+    rows, base, half = [], [], []
+    for i, d in enumerate(range(D_TOP, D_END)):
+        n = 4 if i >= QUAD_FROM else 2
+        m = 2 * d - 1
+        while g.bad_row(m, n):
+            m -= 1
+        assert m + n - 1 < 18 * 8
+        rows.append(GAP_ROW + m)
+        base.append(g.page0 + len(g.pairs) * g.band_of[m // 8])
+        half.append(min(int(round(2 * 84 * d / 52.0)), 255) >> 1)
+    return rows, base, half
+
+
+def gap_picture(g):
+    """The ground's tile rows 0..17 with no road, 256 wide, as tools/gen_screen.py lays them out
+    in the third nametable (colour numbers)."""
+    out = np.zeros((18 * 8, 256), dtype=int)
+    for ty in range(18):
+        lo = min(NG.void_left(m) for m in range(ty * 8, ty * 8 + 8))
+        n = max(1, lo // 8)
+        rows = g.px[ty * 8:ty * 8 + 8]
+        for k in range(16):
+            for col, src in ((15 - k, n - 1 - k % n), (16 + k, 64 - n + k % n)):
+                out[ty * 8:ty * 8 + 8, col * 8:col * 8 + 8] = rows[:, src * 8:src * 8 + 8]
+    return out
+
+
+def gap_scroll(g, recs, left, right, combos, gap):
+    """finalize()'s records with a gap's (gap: (first line d, how many)) put in.  The
+    assembly's GapScroll (after the Game Boy's gap_scroll)."""
+    if not gap or not gap[1]:
+        return recs
+    rows, base, half = g.gaps
+    out = list(recs)
+    lines = [i for i in range(LINES) if has_record(i)]
+    for k, i in enumerate(lines):
+        d = i + D_TOP
+        if not gap[0] <= d < gap[0] + gap[1]:
+            continue
+        l, r = left[d], right[d]
+        if l >= 769:
+            mid = (l + r) >> 1 if r < 1024 else l + half[i]
+        elif 769 <= r < 1024:
+            mid = r - half[i]
+        else:
+            mid = 128
+        x = (128 - mid) & 255
+        row = rows[i]
+        out[k] = (8, row, x, ((row & 0x38) << 2) | (x >> 3), base[i] + combos[i])
+    return out
+
+
 _grounds = {}
 
 
@@ -237,6 +297,7 @@ def ground(style):
             page += len(g.bands) * len(g.pairs)
             g.fin = finalize_tables(g)
             g.far, g.near = stripe_rows(g)
+            g.gaps = gap_tables(g)
             _grounds[s] = g
     return _grounds[style]
 
