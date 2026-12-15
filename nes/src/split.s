@@ -181,9 +181,9 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
 
 .proc SplitMenu
     lda #0
-    sta splitOn
-    lda #0
     jsr SetPlayer
+    lda #0
+    sta splitOn
     jmp Menu
 .endproc
 
@@ -201,6 +201,7 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
 
 ; one player's steps for the picture (their bank in)
 .proc SplitSteps
+    jsr RaceKeys
     lda splitKeep + 1
     sta hSteps
     sta hStepsN

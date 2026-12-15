@@ -728,7 +728,8 @@ OamPages: .byte >oamA, >oamB
     cmp #PADF_SELECT | PADF_START
     bne :+
     jmp Menu
-:   jsr UpdateHud
+:   jsr RaceKeys
+    jsr UpdateHud
     jsr UpdateMap
     jsr GameSteps
 @draw:
@@ -922,6 +923,45 @@ OamPages: .byte >oamA, >oamB
     sta inMenu
     jsr ScreenOn
     jmp Main
+.endproc
+
+; Between races (the Game Boy's MainLoop): Start once the race is over, the same race again
+; (in colour the next hour: morning, afternoon, sunset, evening ...); Select the engine note
+; on or off, or once the race is over the menu.  hNewKeys and wState: the player's whose game
+; is in.  (Returns only if neither.)
+.proc RaceKeys
+    lda hNewKeys
+    and #PADF_START
+    beq @noAgain
+    lda wState
+    cmp #STATE_DONE
+    bcc @noAgain
+    lda #0
+    jsr SetPlayer
+    lda wColour
+    beq :+
+    and #3
+    clc
+    adc #1
+    sta wColour
+:   jmp StartRace
+@noAgain:
+    lda hNewKeys
+    and #PADF_SELECT
+    beq @done
+    lda wState
+    cmp #STATE_DONE
+    bcc @engine
+    jmp SplitMenu
+@engine:
+    lda player                              ; (a split screen: the first player's note)
+    bne @done
+    lda wEngine
+    eor #1
+    sta wEngine
+    jmp EngineApply
+@done:
+    rts
 .endproc
 
 ; the game's three banks at $8000-$DFFF

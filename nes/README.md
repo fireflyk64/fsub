@@ -108,8 +108,7 @@ pieces).
 
 * A run on the real console (everything is measured in Mesen, which is cycle-accurate).
 * The places painted on the road at the finish, the tunnel short cut, signs: as fsub2.
-* A split screen does not show the gap in the road (its lines show road) or the frame
-  between pictures; its pictures are 17 a second, not 20.
+* A split screen has no frame-between slide; its pictures are 17 a second, not 20.
 
 ## Files
 
