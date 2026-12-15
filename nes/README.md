@@ -64,8 +64,10 @@ the road the same road.
 (the race's rules), `sound.s` and `music.s` are fsub2's `drive.asm`, `rivals.asm`,
 `objects.asm`, `hud.asm`, `sound.asm` and hUGEDriver ported to the 6502, each checked
 against the Game Boy's build run in an emulator, step by step and variable by variable,
-before they were put together (`tools/check_drive.py`, `check_rivals.py`,
-`check_objects.py`, `check_music.py`; their results are in the git log).  Where the Game
+before they were put together; and the whole game is checked against it the same way
+(`tools/check_game.py`: the NES and the original Game Boy's build from the same keys, every
+game variable after every picture; some 2,100 runs over every track, car, level and mode,
+races to the flag and past it, energy run out, the gaps: 0 differences).  Where the Game
 Boy's numbers are its screen's (where a car is drawn, the course map), they are this
 screen's.  `PORTING.md` is how the pieces fit.
 
@@ -87,6 +89,7 @@ every picture: about 18 pictures a second (three frames a picture, four when it 
 
 ## Checks
 
+    python3 tools/check_game.py --tracks 0,4 -j 3   # the game against the Game Boy's
     python3 tools/check.py build/fsub.nes 150 0     # the road: 150 car states on track 0,
                                                      # every span, record and pixel
     python3 tools/check_split.py build/fsub.nes 900 0   # a two-player race: both views
