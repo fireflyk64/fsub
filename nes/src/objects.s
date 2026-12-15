@@ -811,8 +811,12 @@ done:
     sta shY
     lda #PAL_PATCH
     sta shPal
+    lda oamN
+    pha
     lda #SH_SHADOW
     jsr ObjPut
+    pla
+    jsr MidKeep
 noShadow:
     lda #0
 each:

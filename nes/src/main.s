@@ -97,6 +97,7 @@ wScenery: .res 64
 .include "menu.s"
 .include "scene.s"
 .include "bar.s"
+.include "mid.s"
 
 .segment "CODE"
 
@@ -184,14 +185,16 @@ IrqNextRec:
     inc frames
     inc since
     lda ready
-    beq @show
+    beq @mid
     lda since
     cmp #PIC_FRAMES
-    bcc @show
+    bcc @mid
     sta steps
     lda #0
     sta ready
     sta since
+    lda #0                                  ; (a slide noted for the last picture: not now)
+    sta hMid
     lda back                                ; the buffer drawn into goes up
     jsr SetFront
     lda back
@@ -200,6 +203,15 @@ IrqNextRec:
     lda #0                                  ; its sprites (the sprite memory keeps them
     sta OAMADDR                             ; while the picture is drawn: only a new
     lda oamPage                             ; picture's are copied)
+    sta OAMDMA
+    jmp @show
+@mid:
+    lda hMid                                ; the frame between: the slid picture's sprites
+    cmp #2
+    bne @show
+    lda #0
+    sta OAMADDR
+    lda oamPage
     sta OAMDMA
 @show:
     lda xqBusy                              ; cells of the third nametable to write
@@ -259,7 +271,13 @@ IrqNextRec:
     lda #%00001010                          ; the background alone
     sta PPUMASK
 @shown:
-    lda musBank                             ; the music and the sound's registers (music.s):
+    ldx hMid                                ; the frame between (mid.s), the line interrupt let in
+    beq :+
+    lda #0
+    sta hMid
+    cli
+    jsr MidApply
+:   lda musBank                             ; the music and the sound's registers (music.s):
     beq :+                                  ; its bank in, and the main program's back
     sta MMC5_PRG8
     jsr MusFrame
@@ -598,6 +616,14 @@ OamPages: .byte >oamA, >oamB
 .endmacro
 
 .proc DrawPicture
+    lda wA                                  ; (what the picture is drawn for: mid.s)
+    sta wARender
+    lda wA + 1
+    sta wARender + 1
+    lda wTheta + 1
+    sta wThetaRender
+    lda wTheta + 2
+    sta wThetaRender + 1
 .ifndef NOROAD
     jsr RenderRoad
 .endif
@@ -690,11 +716,14 @@ OamPages: .byte >oamA, >oamB
     sta tIdle
     lda idle + 1
     sta tIdle + 1
-    jsr DrawPicture
-    jsr MapGame
     lda tMode                               ; (the road's check wants the palette it began with)
     bne :+
-    jsr SkyStep
+    jsr MapGame
+    jsr SkyStep                             ; (the sky for this picture's state)
+:   jsr DrawPicture
+    jsr MapGame
+    lda tMode
+    bne :+
     jsr SceneStep
     jsr IceStep
 :
@@ -710,6 +739,13 @@ OamPages: .byte >oamA, >oamB
 @step:
     jsr Drive
     inc hDriven
+    lda hSteps                              ; after the first step: the frame between
+    cmp hStepsN
+    bne :+
+    lda tMode
+    bne :+
+    jsr MidNote
+:
     jsr RaceRules
     jsr MoveRivals
     jsr UpdateObjects

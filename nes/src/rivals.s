@@ -846,7 +846,11 @@ TinHi: .byte >tRivIn, >(tRivIn + TIN_SIZE), >(tRivIn + 2 * TIN_SIZE), >(tRivIn +
     bcs @rival
     lda hRflag
     bne @rival
+    lda oamN
+    pha
     jsr Player
+    pla
+    jsr MidKeep
 @rival:
     jsr SizeFor
     ldx hRiv
@@ -898,8 +902,16 @@ TinHi: .byte >tRivIn, >(tRivIn + TIN_SIZE), >(tRivIn + 2 * TIN_SIZE), >(tRivIn +
     jmp @each
 :   lda hRflag
     bne :+
+    lda oamN
+    pha
     jsr Player
-:   jsr FinishCar
+    pla
+    jsr MidKeep
+:   lda oamN
+    pha
+    jsr FinishCar
+    pla
+    jsr MidKeep
     jsr PlaceObjects                        ; (objects.s: the shadow, what lies on the road, the map's mark)
     jsr MapDots
     jsr EnergyCells
