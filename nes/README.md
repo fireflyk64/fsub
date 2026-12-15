@@ -86,14 +86,21 @@ Boy's link cable, each sees the other player and the other's rival as remote riv
 (RIVALS NONE: the two alone).  A view is 22 records: three scanlines for each of the far 24
 lines, six for each four of the rest, 1.5 scanlines a line all down.
 
-Two frames a picture when there is time, three when not: 25 to 26 pictures a second (all
-five tracks, two drivers on autopilot).  Each picture moves one player's view on from its
-last (`SplitOld`): slid and turned by that car's move since (the frame-between's sums,
+Two frames a picture when there is time, three when not: about 29 pictures a second on
+tracks 0 and 3, 27 on track 4 (two drivers on autopilot).  A view is moved on from its last
+picture (`SplitOld`): slid and turned by that car's move since (the frame-between's sums,
 `SlideParams`), its stripes (the city going by) for where the car is now, its cars and what
-lies on the road placed afresh and slid at their foot.  The other view is drawn in full, the
-two in turn, if that fits the time left: the clock is the line interrupt's place
-(`Clock`), the time the view took when last drawn in full.  If not, it too is moved on (its
-last slide put back first), and drawn in full the next picture, or after three moved on.
+lies on the road placed afresh and slid at their foot.  A view drawn in full takes two
+pictures, the two views in turn: in the first, after it is moved on, the road's numbers and
+its left edge (`SplitLeft`: RenderSetup, ChainLeft; the numbers kept); in the second, its
+right edge (`SplitRight`), its shapes, both edges slid by the car's move since the first
+(`SlideSpans`) and its records made from them.  So each view's bends are worked out afresh
+about 7.5 times a second, slid in between.  The first half is begun only if it fits the
+time left (the clock is the line interrupt's place, `Clock`; the time it took last time),
+or after five pictures moved on.
+
+Known: where the road covers a near line edge to edge (`FULL_ROW`), that line's six
+scanlines run two rows past the ground picture's four rows of road.
 
 ## Checks
 

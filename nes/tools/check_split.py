@@ -62,6 +62,7 @@ def main():
     pending = None
     chunk = int(os.environ.get("CHUNK", "-1"))            # CHUNK=n: both cars put there at frame 200
     gaps = 0
+    past = 0
     for f in range(frames):
         nes.pad, nes.pad2 = steer(nes, 0), steer(nes, 1)
         nes.run()
@@ -92,6 +93,9 @@ def main():
                     lut = np.array([3 - g.c0, 2, 3 - sa, 3 - sb])
                     y0 = VIEW_TOP[p] + 3 * i // 2
                     for k2 in range(F.split_rows(i)):
+                        if m + k2 >= pic.shape[0]:      # (the road across the line, FULL_ROW, six
+                            past += 1                   # scanlines: two past the picture's foot)
+                            continue
                         row = lut[pic[m + k2, (np.arange(256) + x) % pic.shape[1]]]
                         got = GREYS[frame[y0 + k2, :, 0]]
                         # (sprites drawn over the ground are not the ground's)
@@ -137,7 +141,7 @@ def main():
             pending = (back, views)
             pend_full, pend_m = full, (nes.peek("splitM"), nes.peek("splitM", off=1))
     print(f"check_split: track {t}: {checked} pictures, {bad} with records not the reference's, "
-          f"{badpix} whose ground on the screen is not its records' (lines over a fifth wrong); a gap in sight {gaps} times")
+          f"{badpix} whose ground on the screen is not its records' (lines over a fifth wrong); a gap in sight {gaps} times; {past} scanlines of the road across a line past the picture")
     return 1 if bad or badpix else 0
 
 

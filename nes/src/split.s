@@ -116,6 +116,7 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
     sta splitFull
     lda #$FF
     sta fullWho
+    sta pend
     lda #0
     sta fullCostL
     sta fullCostL + 1
@@ -192,7 +193,6 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
     lda clk + 1
     sbc fullT0 + 1
     sta fullCostH, x
-    stx lastFull
     lda #$FF
     sta fullWho
 :   inc hFrame
@@ -287,11 +287,18 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
     lda splitTurn                           ; one player's view moved on from its last
     eor #1                                  ; (SplitOld) ...
     jsr SplitOld
-    ldx splitTurn                           ; ... the other's drawn in full, if that is done
-    lda splitM, x                           ; in the time left (as long as it took the last
-    cmp #MAX_MOVED                          ; time, the clock by the line interrupt), or it
-    bcs @full                               ; has been moved on MAX_MOVED times; else it too
-    jsr Clock                               ; is moved on, and drawn in full next time
+    lda pend                                ; ... the other's: the second half of its drawing
+    bmi @start                              ; in full (SplitRight), or moved on too and the
+    jsr SplitRight                          ; first half begun (SplitLeft), if that is done in
+    jmp @done                               ; the time left (as long as it took the last time,
+@start:                                     ; the clock by the line interrupt) or it has been
+    lda splitTurn                           ; moved on MAX_MOVED times
+    jsr SplitOld
+    ldx splitTurn
+    lda splitM, x
+    cmp #MAX_MOVED
+    bcs @left
+    jsr Clock
     ldx splitTurn
     clc
     lda clk
@@ -308,11 +315,8 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
 :   cmp #<(2 * 262 + 1)
     txa
     sbc #>(2 * 262 + 1)
-    bcc @full
-    lda splitTurn
-    jsr SplitOld
-    jmp @done
-@full:
+    bcs @done
+@left:
     jsr Clock
     lda clk
     sta fullT0
@@ -320,10 +324,7 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
     sta fullT0 + 1
     lda splitTurn
     sta fullWho
-    jsr SplitView
-    lda splitTurn
-    eor #1
-    sta splitTurn
+    jsr SplitLeft
 @done:
     lda #0
     jsr SetPlayer
@@ -398,7 +399,7 @@ prevS2:   .res 2
 prevS4:   .res 2
 prevF:    .res 1
 
-MAX_MOVED = 3               ; a view moved on at most this many pictures in a row
+MAX_MOVED = 5               ; a view moved on at most this many pictures in a row
 FULL_MARGIN = 8             ; scanlines kept in hand when a view is to be drawn in full
 
 .segment "ZEROPAGE"
@@ -504,7 +505,7 @@ done:
     OLD_REC from, to, 16, midS2, finQ, M, prevS2
     OLD_REC from, to, 18, midS2, finQ, M, prevS2
     OLD_REC from, to, 20, midS2, finQ, M, prevS2
-    OLD_REC from, to, 22, midS4, finQ, M, prevS4
+    OLD_REC from, to, 22, midS2, finQ, M, prevS2
     OLD_REC from, to, 24, midS4, finQ, M, prevS4
     OLD_REC from, to, 28, midS4, finQ, M, prevS4
     OLD_REC from, to, 32, midS4, finQ, M, prevS4
@@ -594,24 +595,37 @@ done:
     sta lastStep
     lda midStep + 1
     sta lastStep + 1
-    BANKC BANK_REND
+    lda prevF                               ; (from a moved-on picture: the slide less the
+    beq :+                                  ; one it has, line by line: to a pixel)
+    sec
+    lda midG
+    sbc prevG
+    sta midG
+    lda midG + 1
+    sbc prevG + 1
+    sta midG + 1
+    sec
+    lda midS2
+    sbc prevS2
+    sta midS2
+    lda midS2 + 1
+    sbc prevS2 + 1
+    sta midS2 + 1
+    sec
+    lda midS4
+    sbc prevS4
+    sta midS4
+    lda midS4 + 1
+    sbc prevS4 + 1
+    sta midS4 + 1
+:   BANKC BANK_REND
     jsr StripesAt                           ; (the style's tables, the near stripes, finP, finQ)
-    lda prevF
-    bne @moved
     BANKC BANK_OLD
     lda back
     beq :+
     jsr OldB
     jmp @shapes
 :   jsr OldA
-    jmp @shapes
-@moved:
-    BANKC BANK_OLD2
-    lda back
-    beq :+
-    jsr OldB2
-    jmp @shapes
-:   jsr OldA2
 @shapes:
     jsr MapGame
     lda oamN
@@ -649,6 +663,183 @@ done:
 .segment "CODE"
 
 
+
+; A = the player (whose view SplitOld has just moved on): the first half of its drawing in
+; full, for where the car is now (RenderRoad's numbers and its left edge: ChainLeft); the
+; road's numbers kept for SplitRight, the next picture
+.proc SplitLeft
+    sta pend
+    jsr SetPlayer
+    jsr MapGame
+    lda wA                                  ; (what the view is drawn for: the slides after)
+    sta wARender
+    lda wA + 1
+    sta wARender + 1
+    lda wTheta + 1
+    sta wThetaRender
+    lda wTheta + 2
+    sta wThetaRender + 1
+    jsr RenderSetup
+    jsr ChainLeft
+    .repeat ::ROAD_ZP, k
+        lda rEps + k
+        sta chainZp + k
+    .endrepeat
+    lda prg8
+    sta chainPrg8
+    jmp MapGame
+.endproc
+
+; The second half: the right edge (ChainRight, from the numbers kept), the shapes placed on
+; the road's edges and slid by the car's move since the first half (as SplitOld's), the edges
+; slid the same, the records made from them (FinalizeSplit) into the back buffer
+.proc SplitRight
+    lda pend
+    jsr SetPlayer
+    jsr MapGame
+    jsr SkyStep
+    ldx player
+    lda hSkyX
+    sta splitSky, x
+    lda #0
+    sta splitM, x
+    lda #8                                  ; (SplitOld's limits)
+    sta slideT
+    asl a
+    sta slideT2
+    sta slideA
+    asl a
+    sta slideA2
+    jsr SlideParams
+    lda #0
+    rol a
+    sta splitN0 + 1                         ; (1: no slide)
+    beq :+
+    lda #0
+    sta midAcc
+    sta midAcc + 1
+    sta midStep
+    sta midStep + 1
+:   lda midAcc                              ; (the picture's slide, for the next SplitOld)
+    sta lastAcc
+    lda midAcc + 1
+    sta lastAcc + 1
+    lda midStep
+    sta lastStep
+    lda midStep + 1
+    sta lastStep + 1
+    .repeat ::ROAD_ZP, k
+        lda chainZp + k
+        sta rEps + k
+    .endrepeat
+    lda chainPrg8
+    BANK8_A
+    lda rBankA
+    sta MMC5_PRGA
+    lda rBankC
+    sta MMC5_PRGC
+    jsr ChainRight
+    jsr MapGame
+    lda splitN0 + 1                         ; the shapes, slid as they go in (PutShape)
+    lsr a
+    lda #$80
+    bcc :+
+    lda #0
+:   sta shSlide
+    jsr PlaceRivals
+    lda #0
+    sta shSlide
+    lda splitN0 + 1
+    bne :+
+    BANKC BANK_OLD
+    jsr SlideSpans
+:   BANKC BANK_REND
+    lda player
+    jsr FinalizeSplit
+    lda #$FF
+    sta pend
+    lda splitTurn
+    eor #1
+    sta splitTurn
+    rts
+.endproc
+
+.segment "BSS"
+pend:      .res 1           ; the player whose view is half drawn (SplitLeft), $FF: none
+chainZp:   .res ROAD_ZP
+chainPrg8: .res 1
+.segment "CODE"
+
+; one line L's edges (spans) slid by midG's high byte (no edge: left as it is); midG on by D
+.macro SLIDE_SPAN L, D
+    .local l, r
+    ldx #0
+    lda midG + 1
+    bpl :+
+    dex
+:   sta midT
+    stx midT + 1
+    lda spanLH + L
+    cmp #$FF
+    beq l
+    sec
+    lda spanLL + L
+    sbc midT
+    sta spanLL + L
+    lda spanLH + L
+    sbc midT + 1
+    sta spanLH + L
+l:  lda spanRL + L
+    ora spanRH + L
+    beq r
+    sec
+    lda spanRL + L
+    sbc midT
+    sta spanRL + L
+    lda spanRH + L
+    sbc midT + 1
+    sta spanRH + L
+r:
+.if L < 60
+    clc
+    lda midG
+    adc D
+    sta midG
+    lda midG + 1
+    adc D + 1
+    sta midG + 1
+.endif
+.endmacro
+
+.segment "OLD"
+; the slide (midAcc at line 0, midStep a line) onto the edges of the lines with records
+.proc SlideSpans
+    .assert SPLIT_SIX = 24, error, "SlideSpans' lines"
+    lda midAcc
+    sta midG
+    lda midAcc + 1
+    sta midG + 1
+    lda midStep
+    asl a
+    sta midS2
+    lda midStep + 1
+    rol a
+    sta midS2 + 1
+    lda midS2
+    asl a
+    sta midS4
+    lda midS2 + 1
+    rol a
+    sta midS4 + 1
+    .repeat 12, k
+        SLIDE_SPAN 2 * k, midS2
+    .endrepeat
+    .repeat 10, k
+        SLIDE_SPAN 24 + 4 * k, midS4
+    .endrepeat
+    rts
+.endproc
+.segment "CODE"
 
 ; X = a record, Y = its line -> the next record and line of the player's view; carry set
 ; past the last

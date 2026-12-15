@@ -69,6 +69,8 @@ wFill:   .res 2
 finP:    .res 2             ; Finalize: the far lines' stripes, the near lines'
 finQ:    .res 2
 finX:    .res 1
+ROAD_ZP = 62                ; rEps .. picP: the numbers before the chains (src/split.s keeps them)
+.assert picP + 2 - rEps = ROAD_ZP, error, "ROAD_ZP"
 
 .segment "WBSS"             ; (each player's own in a split screen: kept between their pictures;
 .align 256                  ; a page of their own: no page crossed in the hot loops)
@@ -614,6 +616,17 @@ spanRH:  .res LINES
 ; RenderRoad: the spans of this frame's picture.
 ; ----------------------------------------------------------------------------------------
 .proc RenderRoad
+    jsr RenderSetup
+.ifdef NOCHAIN
+    rts
+.else
+    jsr ChainLeft
+    jmp ChainRight
+.endif
+.endproc
+
+; RenderRoad's numbers, banks and picture, before its two chains
+.proc RenderSetup
     BANKC BANK_RTAB
     lda trkBank
     ora #$80
@@ -689,16 +702,18 @@ spanRH:  .res LINES
     clc
     adc #BANK_ROT | $80
     sta MMC5_PRGC
+    sta rBankC
     pla
     sta MMC5_PRGA
-
-.ifdef NOCHAIN
+    sta rBankA
     rts
-.else
-    jsr ChainLeft
-    jmp ChainRight
-.endif
 .endproc
+
+.segment "BSS"
+rBankA:  .res 1             ; RenderSetup's banks at $A000, $C000 (a split screen's view drawn
+rBankC:  .res 1             ; over two pictures: src/split.s, SplitRight)
+.segment "CODE"
+
 
 ; ----------------------------------------------------------------------------------------
 ; Vertex: Y = the stored line (d - D_STORE), vB0 bit 7 and vB1 the stored x
