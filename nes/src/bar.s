@@ -15,11 +15,39 @@ mapTurn: .res 1
 .segment "GAME"
 
 .macro HUDCELL col
-    lda #<(EXRAM + HUD_AT + col)
-    sta dst
-    lda #>(EXRAM + HUD_AT + col)
-    sta dst + 1
+    ldx #col
+    jsr HudAt
 .endmacro
+
+; X = a cell of the Game Boy's bar -> dst: where it is (a split screen: in the player's half)
+.proc HudAt
+    bit splitOn
+    bmi @split
+    txa
+    clc
+    adc #<(EXRAM + HUD_AT)
+    sta dst
+    lda #>(EXRAM + HUD_AT)
+    adc #0
+    sta dst + 1
+    rts
+@split:
+    lda SplitCol, x
+    ldx player
+    beq :+
+    clc
+    adc #16
+:   clc
+    adc #<(EXRAM + HUD_ROW * 4)
+    sta dst
+    lda #>(EXRAM + HUD_ROW * 4)
+    adc #0
+    sta dst + 1
+    rts
+.endproc
+
+SplitCol:                                   ; (place 2, lap 4..7, the count 8, boosts 10)
+    .byte 0, 2, 0, 4, 5, 6, 7, 8, 0, 0, 0, 0, 0, 0, 0, 10
 
 ; A = a tile for the cell at (dst), then on to the next cell
 .proc HudPut
@@ -138,7 +166,10 @@ mapTurn: .res 1
     lda #0
     jmp XPut
 @speed:                                     ; 0..16: four cells of four steps
-    jsr SpeedQ
+    bit splitOn                             ; (none in a split screen)
+    bpl :+
+    rts
+:   jsr SpeedQ
     lsr a
     cmp #17
     bcc :+
@@ -167,12 +198,23 @@ mapTurn: .res 1
 
 ; the energy cells into the sprites (every picture; UpdateHud works out what they show)
 .proc EnergyCells
+    lda #HUD_Y - 1                          ; where: the bar, or a split screen's player's half
+    ldx #(HUD_AT & 31) * 8 + 16 * 8
+    bit splitOn
+    bpl :+
+    lda #SPLIT_BAR - 1
+    ldx #11 * 8
+    ldy player
+    beq :+
+    ldx #27 * 8
+:   sta hudC
+    stx hudN
     ldx #0
     ldy oamN
 @cell:
     cpy #252
     bcs @done
-    lda #HUD_Y - 1
+    lda hudC
     sta (oamP), y
     iny
     lda cellTile, x
@@ -187,7 +229,7 @@ mapTurn: .res 1
     asl a
     asl a
     asl a
-    adc #(HUD_AT & 31) * 8 + 16 * 8
+    adc hudN
     sta (oamP), y
     iny
     inx
@@ -249,6 +291,10 @@ mapTurn: .res 1
 
 ; the rivals' dots into the sprites (after the picture's shapes)
 .proc MapDots
+    bit splitOn                             ; (not in a split screen)
+    bpl :+
+    rts
+:
     ldx #NUM_RIVALS - 1
     ldy oamN
 @dot:
@@ -280,6 +326,10 @@ mapTurn: .res 1
 ; The place past the flag: once the car is off up the road its three letters come up (the
 ; Game Boy writes their tiles one a picture: the same wait here) and drop into the sky.
 .proc PlaceResult
+    bit splitOn                             ; (not in a split screen)
+    bpl :+
+    rts
+:
     lda wDepart
     beq @done
     lda wResTile

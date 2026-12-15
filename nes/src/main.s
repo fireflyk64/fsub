@@ -27,6 +27,9 @@ xqP:     .res 2
 palDirty: .res 1            ; palBG has changed: the vertical blank writes it
 irqA:    .res 1
 irqSA:   .res 1             ; the line interrupt's registers
+irqLineP: .res 2            ; its tables: the next line, the next record (one player, two)
+irqRecP: .res 2
+irqFirst: .res 1
 irqSX:   .res 1
 irqSY:   .res 1
 pNT:     .res 2             ; the front buffer's five arrays
@@ -36,6 +39,7 @@ pLo:     .res 2
 pBank:   .res 2
 oamPage: .res 1             ; the sprites on the screen: the page of their copy
 topBank: .res 1             ; the tiles of the top of the screen (the course map)
+pad2:    .res 1
 pad:     .res 1             ; the controller as read: A B Select Start Up Down Left Right
 hKeys:   .res 1             ; ... and as the game has it: the Game Boy's bits (PADF_*)
 hNewKeys: .res 1            ; ... the ones that went down this picture
@@ -101,6 +105,7 @@ wScenery: .res 64
 .include "scene.s"
 .include "bar.s"
 .include "mid.s"
+.include "split.s"
 
 .segment "CODE"
 
@@ -110,7 +115,7 @@ wScenery: .res 64
 ; horizontal blank (IRQ_DELAY moves them: tools/sweep.py).
 ; ----------------------------------------------------------------------------------------
 .ifndef IRQ_DELAY
-IRQ_DELAY = 3
+IRQ_DELAY = 1
 .endif
 
 .proc Irq
@@ -123,9 +128,9 @@ IRQ_DELAY = 3
     sta PPUADDR
     lda (pRow), y
     sta PPUSCROLL
-    lda IrqNextLine, y                      ; (the next interrupt's line and record: this
+    lda (irqLineP), y                       ; (the next interrupt's line and record: this
     sta MMC5_IRQLINE                        ; is time that has to pass before the blank
-    lda IrqNextRec, y                       ; anyway)
+    lda (irqRecP), y                        ; anyway)
     sta splitI
     lda (pLo), y
     sta irqA
@@ -265,7 +270,7 @@ IrqNextRec:
     bne @menu
     lda #0
     sta splitI
-    lda #IRQ_FIRST
+    lda irqFirst
     sta MMC5_IRQLINE
     lda #$80
     sta MMC5_IRQSTAT
@@ -643,6 +648,7 @@ OamPages: .byte >oamA, >oamB
 :   jsr PlaceRivals
 :
 .ifndef NOFIN
+    BANKC BANK_REND
     jsr Finalize
 .endif
     ; the sky's record and the status bar's (both in the third nametable)
@@ -703,7 +709,10 @@ OamPages: .byte >oamA, >oamB
 :   inc tDone
     jmp Main
 @play:
-    lda steps
+    bit splitOn
+    bpl :+
+    jmp SplitPicture
+:   lda steps
     bne :+
     lda #PIC_FRAMES
 :   sta hSteps
@@ -750,13 +759,17 @@ OamPages: .byte >oamA, >oamB
     cmp hStepsN
     bne :+
     lda tMode
+    ora splitOn
     bne :+
     jsr MidNote
 :
     jsr RaceRules
     jsr MoveRivals
     jsr UpdateObjects
+    lda player                              ; (the second player's game: no engine note)
+    bne :+
     jsr DriveSound
+:
     lda #0                                  ; (a press counts once)
     sta hNewKeys
     dec hSteps
@@ -860,6 +873,34 @@ OamPages: .byte >oamA, >oamB
     adc #CHR_SPRITES
     sta MMC5_SPR0
     sta MMC5_SPR1
+    lda #0
+    sta splitOn
+    sta player
+    lda wMode
+    cmp #MODE_LINK
+    bne @one
+    lda #<IrqNextLineS
+    sta irqLineP
+    lda #>IrqNextLineS
+    sta irqLineP + 1
+    lda #<IrqNextRecS
+    sta irqRecP
+    lda #>IrqNextRecS
+    sta irqRecP + 1
+    lda #SPLIT_BAND1 - 1
+    sta irqFirst
+    jmp SplitStart
+@one:
+    lda #<IrqNextLine
+    sta irqLineP
+    lda #>IrqNextLine
+    sta irqLineP + 1
+    lda #<IrqNextRec
+    sta irqRecP
+    lda #>IrqNextRec
+    sta irqRecP + 1
+    lda #IRQ_FIRST
+    sta irqFirst
     jsr RaceInit
     lda #0
     sta back
@@ -898,12 +939,33 @@ OamPages: .byte >oamA, >oamB
     lda #1
     sta JOY1
     sta pad
+    sta pad2
     lsr a
     sta JOY1
 :   lda JOY1
     lsr a
     rol pad
     bcc :-
+:   lda JOY2                                ; (the second controller: a split screen's player)
+    lsr a
+    rol pad2
+    bcc :-
+    lda pad2
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    tax
+    lda pad2
+    and #$0F
+    tay
+    lda KeysHi, x
+    ora KeysLo, y
+    tax
+    eor hKeys2
+    stx hKeys2
+    and hKeys2
+    sta hNewKeys2
     lda pad                                 ; A B Select Start Up Down Left Right
     lsr a
     lsr a

@@ -161,6 +161,29 @@ def style_banks(rom):
     rom.const("NEAR_N", F.NEAR_N)
 
 
+def split_banks(rom):
+    """For each style of ground, a split screen's tables (at $8000 while FinalizeSplit runs):
+    the road's width -> its row and x for a line of three scanlines, the no-road records."""
+    for si, style in enumerate(F.STYLES):
+        g = F.ground(style)
+        roww3, xb3, roww6, xb6, none = g.split
+        b = Bank(rom, 0x8000)
+
+        def put(name, data, align=1):
+            a = b.put(name if si == 0 else None, data, align)
+            if si:
+                assert a == rom.layout[name], name
+        put("RowW3", bytes(roww3), 256)
+        put("RowXB3", bytes(v & 255 for v in xb3), 256)
+        put("RowW6", bytes(roww6), 256)
+        put("RowXB6", bytes(v & 255 for v in xb6), 256)
+        for side in "lr":
+            recs = [F.record(g, m, x, 0) for m, x in none[side]]
+            for k, field in enumerate(("NT", "Row", "X", "Lo", "Base")):
+                put(f"None{side.upper()}{field}3", bytes(r[k] for r in recs))
+        rom.add(f"SPLIT{si}", b.done())
+
+
 def rtab_bank(rom, fwd_bank, fwd_addr, rot):
     b = Bank(rom, 0xC000)
     b.put("CosTab", bytes(R.COS), 256)
@@ -253,13 +276,14 @@ def main():
     fwd_bank, fwd_addr = fwd_banks(rom)
     rot = rot_banks(rom)
     style_banks(rom)
+    split_banks(rom)
     rtab_bank(rom, fwd_bank, fwd_addr, rot)
     track_banks(rom, road_first, dirs)
     ground_maps(rom)
     pages = chr_pages(rom)
     rom.const("DATA_BANKS", len(rom.banks))
     for k, v in (("D_TOP", R.D_TOP), ("D_END", R.D_END), ("D_STORE", R.D_STORE), ("S_STEP", R.S_STEP),
-                 ("LINES", F.LINES), ("FULL_ROW", F.FULL_ROW), ("QUAD_FROM", F.QUAD_FROM)):
+                 ("LINES", F.LINES), ("FULL_ROW", F.FULL_ROW), ("QUAD_FROM", F.QUAD_FROM), ("SPLIT_SIX", F.SPLIT_SIX)):
         rom.const(k, v)
     with open(os.path.join(OUT, "data.prg"), "wb") as f:
         f.write(b"".join(rom.banks))

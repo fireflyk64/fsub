@@ -1350,7 +1350,7 @@ endDone:
 ; Finalize: the spans -> the back buffer's records 1..LINES.
 ; ----------------------------------------------------------------------------------------
 ; One line.  Y = the line (0..63); stripe: the zero page pointer its pair of shades is read by.
-.macro FIN_LINE recNT, recRow, recX, recLo, recBank, stripe, RowW, RowXB
+.macro FIN_LINE recNT, recRow, recX, recLo, recBank, stripe, RowW, RowXB, sfx
     .local slowL, slowR, noneR, noneL, full, right, store, done, leftX, rightX, lpage1, rpage1
     lda spanLH, y
     cmp #3
@@ -1386,15 +1386,15 @@ slowL:
     cmp #3
     beq right
     bcs full
-    lda NoneLNT, y                          ; the road is off the left
+    lda .ident(.concat("NoneLNT", sfx)), y                          ; the road is off the left
     sta recNT + REC0, y
-    lda NoneLRow, y
+    lda .ident(.concat("NoneLRow", sfx)), y
     sta recRow + REC0, y
-    lda NoneLX, y
+    lda .ident(.concat("NoneLX", sfx)), y
     sta recX + REC0, y
-    lda NoneLLo, y
+    lda .ident(.concat("NoneLLo", sfx)), y
     sta recLo + REC0, y
-    lda NoneLBase, y
+    lda .ident(.concat("NoneLBase", sfx)), y
     jmp done
 full:
     lda FullRec
@@ -1488,15 +1488,15 @@ leftX:
     jmp store
 
 noneR:
-    lda NoneRNT, y
+    lda .ident(.concat("NoneRNT", sfx)), y
     sta recNT + REC0, y
-    lda NoneRRow, y
+    lda .ident(.concat("NoneRRow", sfx)), y
     sta recRow + REC0, y
-    lda NoneRX, y
+    lda .ident(.concat("NoneRX", sfx)), y
     sta recX + REC0, y
-    lda NoneRLo, y
+    lda .ident(.concat("NoneRLo", sfx)), y
     sta recLo + REC0, y
-    lda NoneRBase, y
+    lda .ident(.concat("NoneRBase", sfx)), y
     jmp done
 store:                                      ; A = the row
     sta recRow + REC0, y
@@ -1514,19 +1514,21 @@ done:
     sta recBank + REC0, y
 .endmacro
 
+.segment "REND"
+
 ; (from line QUAD_FROM on only every second line has a record: four scanlines to it)
 .macro FINALIZE buf
     .local far, near, quad
     ldy #0
 far:
-    FIN_LINE buf, buf + RECS, buf + 2 * RECS, buf + 3 * RECS, buf + 4 * RECS, finP, ::RowW, ::RowXB
+    FIN_LINE buf, buf + RECS, buf + 2 * RECS, buf + 3 * RECS, buf + 4 * RECS, finP, ::RowW, ::RowXB, ""
     iny
     cpy #FAR_N
     beq :+
     jmp far
 :
 near:
-    FIN_LINE buf, buf + RECS, buf + 2 * RECS, buf + 3 * RECS, buf + 4 * RECS, finQ, ::RowW, ::RowXB
+    FIN_LINE buf, buf + RECS, buf + 2 * RECS, buf + 3 * RECS, buf + 4 * RECS, finQ, ::RowW, ::RowXB, ""
     iny
     cpy #QUAD_FROM
     beq :+
@@ -1534,7 +1536,7 @@ near:
 :
 .if ::QUAD_FROM < ::LINES
 quad:
-    FIN_LINE buf, buf + RECS, buf + 2 * RECS, buf + 3 * RECS, buf + 4 * RECS, finQ, ::RowW4, ::RowXB4
+    FIN_LINE buf, buf + RECS, buf + 2 * RECS, buf + 3 * RECS, buf + 4 * RECS, finQ, ::RowW4, ::RowXB4, ""
     iny
     iny
     cpy #LINES
@@ -1637,7 +1639,18 @@ done:
 .endmacro
 
 .proc Finalize
-    ; the style's tables at $A000, its near stripes at $8000
+    jsr StripesAt
+    lda back
+    beq :+
+    jmp FinalizeB
+:   FINALIZE bufA
+    GAP_SCROLL bufA
+    rts
+.endproc
+
+; the style's tables at $A000, its near stripes at $8000; finP, finQ the picture's rows of
+; pairs of shades (by line: far, near)
+.proc StripesAt
     lda trkStyle
     asl a
     adc trkStyle                            ; three banks a style
@@ -1696,11 +1709,6 @@ done:
     lda rT0
     sbc #0
     sta finQ + 1
-    lda back
-    beq :+
-    jmp FinalizeB
-:   FINALIZE bufA
-    GAP_SCROLL bufA
     rts
 .endproc
 
@@ -1709,3 +1717,90 @@ done:
     GAP_SCROLL bufB
     rts
 .endproc
+
+.segment "CODE"
+
+;----------------------------------------------------------------------------------------
+; A split screen's view (src/split.s): a record for each of lines 0, 2 .. SPLIT_SIX - 2
+; (three scanlines) and SPLIT_SIX, + 4 .. 60 (six), into the back buffer: the first player's at record
+; 1 + the line, the second's at 2 + the line (the line interrupt's tables go through them in
+; their order).  tools/nesfin.py finalize_split is this.
+; ----------------------------------------------------------------------------------------
+.segment "WBSS"
+combos:  .res LINES         ; the picture's pair of shades on each line
+.segment "REND"
+
+.macro FIN_SPLIT buf, base
+    .local three, six
+    ldy #0
+three:
+    FIN_LINE buf + base - REC0, buf + RECS + base - REC0, buf + 2 * RECS + base - REC0, buf + 3 * RECS + base - REC0, buf + 4 * RECS + base - REC0, finP, ::RowW3, ::RowXB3, "3"
+    iny
+    iny
+    cpy #SPLIT_SIX
+    beq :+
+    jmp three
+:
+six:
+    FIN_LINE buf + base - REC0, buf + RECS + base - REC0, buf + 2 * RECS + base - REC0, buf + 3 * RECS + base - REC0, buf + 4 * RECS + base - REC0, finP, ::RowW6, ::RowXB6, "3"
+    iny
+    iny
+    iny
+    iny
+    cpy #64
+    beq :+
+    jmp six
+:   rts
+.endmacro
+
+; A = the player (0, 1)
+.proc FinalizeSplit
+    pha
+    jsr StripesAt                           ; (as Finalize: finP, finQ)
+    ldy #0                                  ; each line's pair of shades, while the near
+:   lda (finP), y                           ; stripes' bank is in
+    sta combos, y
+    iny
+    cpy #FAR_N
+    bne :-
+:   lda (finQ), y
+    sta combos, y
+    iny
+    cpy #LINES
+    bne :-
+    lda #<combos
+    sta finP
+    lda #>combos
+    sta finP + 1
+    lda trkStyle                            ; the split screen's tables at $8000
+    clc
+    adc #BANK_SPLIT0 | $80
+    BANK8_A
+    pla
+    asl a
+    ora back
+    tax
+    lda SplitFinLo, x
+    sta src
+    lda SplitFinHi, x
+    sta src + 1
+    jmp (src)
+.endproc
+
+SplitFinLo: .byte <SplitFinA1, <SplitFinB1, <SplitFinA2, <SplitFinB2
+SplitFinHi: .byte >SplitFinA1, >SplitFinB1, >SplitFinA2, >SplitFinB2
+
+.proc SplitFinA1
+    FIN_SPLIT bufA, 1
+.endproc
+.proc SplitFinB1
+    FIN_SPLIT bufB, 1
+.endproc
+.proc SplitFinA2
+    FIN_SPLIT bufA, 2
+.endproc
+.proc SplitFinB2
+    FIN_SPLIT bufB, 2
+.endproc
+
+.segment "CODE"

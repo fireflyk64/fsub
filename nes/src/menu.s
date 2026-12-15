@@ -4,7 +4,6 @@
 ; MODE has no LINK here (there is no cable): RACE, PRACTICE, LEARN, by the Game Boy's numbers.
 
 MENU_ROWS = 6
-MODE_LINK = 2
 MENU_AT   = 6 * 32 + 6      ; the Game Boy's 20 x 18 cells, in the middle of the screen
 
 .segment "WBSS"
@@ -68,7 +67,7 @@ MenuLevels:
 MenuModes:
     MTEXT "RACE     "
     MTEXT "PRACTICE "
-    MTEXT "         "
+    MTEXT "SPLIT    "
     MTEXT "LEARN    "
 MenuEngine:
     MTEXT "ON       "
@@ -198,11 +197,6 @@ MenuBuild:
     sbc #1
     sta wTrack, x
 @valueSet:
-    cpx #3                                  ; (MODE: no LINK)
-    bne @redraw
-    lda wMode
-    cmp #MODE_LINK
-    beq @again
 @redraw:                                    ; the line that changed, and the one left
     lda wMenuRow
     sta hMenuI

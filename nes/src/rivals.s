@@ -62,6 +62,9 @@ wNSeg:     .res 1
 wSegGone:  .res 1
 wOrder:    .res NUM_RIVALS      ; the rivals' records, nearest behind us first
 wRivCap:   .res 1
+wLinked:   .res 1               ; 0 alone; 1, 2: a split screen's first or second player (as
+                                ; the Game Boy's LINK_MASTER, LINK_SLAVE: the first is on the left)
+rvMove:    .res 1               ; (MoveRivals: the record's flag)
 wShove:    .res 2               ; a bump still sliding us (8.8, wA's)
 wDsAcc:    .res 2               ; how far we went in this picture's steps so far
 wDsUse:    .res 2               ; ... in all of them
@@ -210,6 +213,21 @@ TinHi: .byte >tRivIn, >(tRivIn + TIN_SIZE), >(tRivIn + 2 * TIN_SIZE), >(tRivIn +
     sta wRivals, x
     dex
     bpl :-
+    lda wLinked                             ; two players: our one rival leads the grid, in
+    beq @ownDone                            ; the outside lane on our side
+    ldx #R_SIZE - 1
+:   lda LinkRival, x
+    sta wRivals, x
+    dex
+    bpl :-
+    lda #<-33
+    ldx wLinked
+    cpx #1
+    beq :+
+    lda #33
+:   sta wRivals + R_A
+    sta wRivals + R_AIM
+@ownDone:
     ldx #hRchunk - wSegZ                    ; (all after the records)
     lda #0
 :   sta wSegZ, x
@@ -243,8 +261,73 @@ TinHi: .byte >tRivIn, >(tRivIn + TIN_SIZE), >(tRivIn + 2 * TIN_SIZE), >(tRivIn +
     tax
     cpx #R_SIZE * NUM_RIVALS
     bne @level
+    jmp LinkGrid
+.endproc
+
+; Two players (a split screen, the Game Boy's link mode): the other player beside us (record
+; 2) and its rival (record 1, off the road until SplitSync places it), ours (record 0) as
+; InitRivals left it, the rest parked.
+.proc LinkGrid
+    lda wMode
+    cmp #MODE_LINK
+    beq :+
+    rts
+:   lda #1                                  ; the place on the grid: as many as race
+    sta wPlace
+    ldx #0
+@park:
+    lda #PARK_HI
+    sta wRivals + R_HI, x
+    lda #RF_PARKED
+    sta wRivals + R_FLAG, x
+    txa
+    clc
+    adc #R_SIZE
+    tax
+    cpx #R_SIZE * NUM_RIVALS
+    bne @park
+    lda wLinked
+    bne :+
+    rts
+:   lda #2                                  ; two of us ...
+    sta wPlace
+    lda wLevel                              ; ours races (at any level but NONE)
+    beq @noneOfOurs
+    lda #4                                  ; ... and a rival each
+    sta wPlace
+    lda #0
+    sta wRivals + R_HI
+    sta wRivals + R_FLAG
+@noneOfOurs:
+    lda #RF_REMOTE | RF_PARKED
+    sta wRivals + R_SIZE + R_FLAG
+    lda #3 | RIVAL_OBP                      ; (the same livery as on its own screen)
+    sta wRivals + R_SIZE + R_PAL
+    lda #6 | RIVAL_OBP                      ; the other player's livery
+    sta wRivals + 2 * R_SIZE + R_PAL
+    lda #0                                  ; the other player, on the grid beside us
+    sta wRivals + 2 * R_SIZE + R_FRAC
+    sta wRivals + 2 * R_SIZE + R_LO
+    sta wRivals + 2 * R_SIZE + R_HI
+    sta wRivals + 2 * R_SIZE + R_SLOW
+    lda #RF_REMOTE
+    sta wRivals + 2 * R_SIZE + R_FLAG
+    lda #11                                 ; the first on the left, the second on the right
+    ldx #<-11
+    ldy wLinked
+    cpy #1
+    beq :+
+    lda #<-11
+    ldx #11
+:   sta wRivals + 2 * R_SIZE + R_A
+    sta wRivals + 2 * R_SIZE + R_AIM
+    stx wA + 1
     rts
 .endproc
+
+LinkRival:                                  ; (two players: as the grid's third, a racer)
+    .byte 0, 40, 0, 8, 0, <-33, <-33, 3 | RIVAL_OBP, 0, 0, 0, 0, 0, 0, 0, 0
+MODE_LINK = 2
 
 ; ----------------------------------------------------------------------------------------
 ; Move every rival a step, and bump the player off any it touches.  As the original Game
@@ -263,6 +346,8 @@ TinHi: .byte >tRivIn, >(tRivIn + TIN_SIZE), >(tRivIn + 2 * TIN_SIZE), >(tRivIn +
     rts
 .endif
     lda wLevel
+    bne @someone
+    lda wLinked
     bne @someone
     rts                                     ; (nobody to move, nor anybody to touch)
 @someone:
@@ -495,7 +580,12 @@ TinHi: .byte >tRivIn, >(tRivIn + TIN_SIZE), >(tRivIn + 2 * TIN_SIZE), >(tRivIn +
     tax
 @each:
     stx hRiv
-    lda wRivals + R_STUN, x
+    lda wRivals + R_FLAG, x                 ; (two players: RF_PARKED off the road, RF_REMOTE
+    sta rvMove                              ; the other player's: not paced or steered here)
+    and #RF_PARKED
+    beq :+
+    jmp @next
+:   lda wRivals + R_STUN, x
     beq @steady
     sec
     sbc hStepsN
@@ -529,6 +619,8 @@ TinHi: .byte >tRivIn, >(tRivIn + TIN_SIZE), >(tRivIn + 2 * TIN_SIZE), >(tRivIn +
     sta wRivals + R_A, x
 @inLane:
     lda wRivals + R_PACE, x                 ; its pace, no more than the field has built up to
+    bit rvMove
+    bmi :+                                  ; (the other player's: as it went)
     cmp wRivCap
     bcc :+
     lda wRivCap
@@ -628,6 +720,8 @@ TinHi: .byte >tRivIn, >(tRivIn + TIN_SIZE), >(tRivIn + 2 * TIN_SIZE), >(tRivIn +
     lda #KNOCK_COST
     jsr Damage
     ldx hRiv
+    bit rvMove                              ; (the other player's: its own game moves it)
+    bmi @costs
     lda wRivals + R_AIM, x
     bit rvD
     bpl @aimLeft
@@ -647,6 +741,7 @@ TinHi: .byte >tRivIn, >(tRivIn + TIN_SIZE), >(tRivIn + 2 * TIN_SIZE), >(tRivIn +
     lda #<-LANE_MAX
 @aimSet:
     sta wRivals + R_AIM, x
+@costs:
     lda wSpeed + 1                          ; and it costs us an eighth of our speed
     sta rvT
     lda wSpeed

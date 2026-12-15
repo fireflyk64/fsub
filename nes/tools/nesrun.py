@@ -122,7 +122,9 @@ class Nes:
             w.writeframes(self.samples().tobytes())
 
     def _state(self, port, device, index, ident):
-        return (self.pad >> ident) & 1 if port == 0 and device == 1 else 0
+        if device != 1:
+            return 0
+        return (self.pad >> ident) & 1 if port == 0 else (getattr(self, "pad2", 0) >> ident) & 1 if port == 1 else 0
 
     def labels(self, path):
         """Read ld65's label file: self.sym[name] = address."""

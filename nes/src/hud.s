@@ -311,8 +311,8 @@ RankNeeded5:
 ; a race's start: the car, the field, the race, the gap, the ground's colours
 .proc RaceInit
     jsr InitCar
-    jsr InitRivals
-    jsr InitRace
+    jsr InitRace                            ; (before the rivals, as the Game Boy's Start: the
+    jsr InitRivals                          ; grid for two players sets the place)
     jsr FindGap
     lda #HEALTH_MAX
     sta wHealth

@@ -181,6 +181,71 @@ def finalize_tables(g):
     return out[0], out[1], out[2], out[3], none
 
 
+# A split screen (two players, src/split.s): each view is 96 scanlines for the one-player
+# screen's 64 lines, 1.5 a line: records for lines 0, 2 .. 30 of three scanlines (rows m,
+# m + 1, m + 2), then for lines 24, 28 .. 60 of six
+SPLIT_SIX = 24                      # (lines from here: six scanlines)
+SPLIT_LINES = list(range(0, SPLIT_SIX, 2)) + list(range(SPLIT_SIX, 64, 4))
+
+
+def split_rows(i):
+    """The scanlines (rows) of a split screen's record for line i."""
+    return 3 if i < SPLIT_SIX else 6
+
+
+def split_tables(g):
+    """By the road's width: the row and x for a split screen's line of three scanlines and of
+    six; and the no-road records by line."""
+    out = []
+    for n in (3, 6):
+        ok = [m for m in range(ROW_MAX + 2 - n) if not g.bad_row(m, n)]
+        roww, xb = [], []
+        for w in range(512):
+            m = min(ok, key=lambda i: (abs(ROW_W[i] - w), i))
+            roww.append(m)
+            xb.append(256 - ROW_W[m] // 2)
+        out += [roww, xb]
+    none = {"l": [], "r": []}
+    for i, d in enumerate(range(D_TOP, D_END)):
+        n = split_rows(i)
+        m = 2 * d - 1
+        while g.bad_row(m, n):
+            m -= 1
+        vl = NG.void_left(m + n - 1)
+        gap = max(0, min(2 + d // 3, vl - 128))
+        none["l"].append((m, (NG.W - vl + gap) & 511))
+        none["r"].append((m, (vl - gap - 256) & 511))
+    return out[0], out[1], out[2], out[3], none
+
+
+def finalize_split(g, left, right, combos):
+    """A split screen's view: a record for each of SPLIT_LINES.  The assembly's FinalizeSplit."""
+    roww3, xb3, roww6, xb6, none = g.split
+    out = []
+    for i in SPLIT_LINES:
+        roww, xb = (roww3, xb3) if i < SPLIT_SIX else (roww6, xb6)
+        d = i + D_TOP
+        l, r = left[d], right[d]
+        lh, rh = l >> 8, r >> 8
+        if lh < 3:
+            if rh >= 4:
+                m, x = FULL_ROW, 0
+            elif rh < 3:
+                m, x = none["l"][i]
+            else:
+                w = min(r - l, 511)
+                m = roww[w]
+                x = (256 + (256 - xb[w]) - (r & 255)) & 511
+        elif lh >= 4 or r <= l:
+            m, x = none["r"][i]
+        else:
+            w = min(r - l, 511)
+            m = roww[w]
+            x = (xb[w] - (l & 255)) & 511
+        out.append(record(g, m, x, combos[i]))
+    return out
+
+
 def has_record(i):
     """Line index i (0..63) has a record of its own."""
     return i < QUAD_FROM or not (i - QUAD_FROM) & 1
@@ -298,6 +363,7 @@ def ground(style):
             g.fin = finalize_tables(g)
             g.far, g.near = stripe_rows(g)
             g.gaps = gap_tables(g)
+            g.split = split_tables(g)
             _grounds[s] = g
     return _grounds[style]
 

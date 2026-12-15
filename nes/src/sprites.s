@@ -20,6 +20,11 @@ shT:     .res 1
 
 ; before a picture's shapes
 .proc OamBegin
+    bit splitOn                             ; (a split screen's views: SplitDraw's own)
+    bpl OamStart
+    rts
+.endproc
+.proc OamStart
     lda #0
     sta oamP
     sta oamN
@@ -33,6 +38,11 @@ shT:     .res 1
 ; after them: the places left over are off the screen (only as far as this buffer's last
 ; picture had sprites: beyond that they are off already)
 .proc OamEnd
+    bit splitOn
+    bpl OamFinish
+    rts
+.endproc
+.proc OamFinish
     ldx back
     lda oamWas, x
     sta shT                                 ; (where the last picture's ended)
@@ -93,7 +103,22 @@ piece:
 ; A piece is five bytes: x from the middle, rows from its top down to the bottom row, the
 ; tile, the flips, which half it is in (1 left, 2 right).
 .proc PutShape
-    asl a
+    bit splitOn                             ; a split screen: to the player's view, 3/4 as
+    bpl :+                                  ; tall (the shapes as they are)
+    pha
+    ldx shY
+    lda SplitY, x
+    bne @inView
+    pla
+    clc
+    rts
+@inView:
+    ldx player
+    clc
+    adc SplitTop, x
+    sta shY
+    pla
+:   asl a
     tax
     lda ShapeTab, x
     sta shP
@@ -212,3 +237,15 @@ piece:
 .proc FastPiecesB
     FAST_PIECES oamB
 .endproc
+
+; a split screen: a scanline of the one-player screen's ground -> 1 + its view's (0: not on it)
+SplitY:
+    .repeat 256, k
+        .if k < GROUND_Y || k >= GROUND_Y + 128
+            .byte 0
+        .else
+            .byte (((k - GROUND_Y) * 3) >> 2) + 1
+        .endif
+    .endrepeat
+SplitTop:
+    .byte SPLIT_G1 - 1, SPLIT_G2 - 1

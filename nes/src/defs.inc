@@ -56,6 +56,7 @@ PADF_B      = $02
 PADF_A      = $01
 
 BANK_GAME = DATA_BANKS      ; the game's code: three banks, at $8000-$DFFF while it runs
+BANK_REND = BANK_GAME + 3   ; a split screen's spans-to-records pass, at $C000 while it runs
 
 RECS     = LINES + 5        ; a buffer's records: below the course map (blank), the sky, the
 REC0     = 3                ; far band, the ground's lines (from REC0), the bar, below it (blank)
