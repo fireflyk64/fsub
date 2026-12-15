@@ -902,6 +902,7 @@ TinHi: .byte >tRivIn, >(tRivIn + TIN_SIZE), >(tRivIn + 2 * TIN_SIZE), >(tRivIn +
 :   jsr FinishCar
     jsr PlaceObjects                        ; (objects.s: the shadow, what lies on the road, the map's mark)
     jsr MapDots
+    jsr EnergyCells
     jsr PlaceResult
     jmp OamEnd
 .endproc

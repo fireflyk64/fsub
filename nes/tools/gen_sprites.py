@@ -212,6 +212,19 @@ def build():
     dot = np.zeros((16, 8), dtype=int)                # a rival on the course map: a pixel (two wide)
     dot[0, 0:2] = 1
     sh.consts = {"SPR_DOT": 2 * sh.cell(dot)}
+    # the status bar's energy cells, as sprites so that they can be coloured (the Color's
+    # green, amber, red): its tiles' white is the sprite's colour 1 (bright), its greys 2 (dim),
+    # black clear
+    hud = np.array([0, 1, 3, 2])[GD.colour_numbers(os.path.join(ART, "hud_tiles.png"))[::4, ::4]]
+    to_spr = np.array([0, 2, 2, 1])
+    for k, name in enumerate(("FULL", "HALF", "EMPTY")):
+        i = GD.HUD_ORDER.index(name)
+        cell = np.zeros((16, 8), dtype=int)
+        cell[:8] = to_spr[hud[(i // 16) * 8:(i // 16) * 8 + 8, (i % 16) * 8:(i % 16) * 8 + 8]]
+        n = sh.cell(cell)
+        if k == 0:
+            sh.consts["SPR_CELL"] = 2 * n
+        assert 2 * n == sh.consts["SPR_CELL"] + 2 * k, "the cells' tiles one after another"
     # the place past the flag: 1ST .. 8TH, three 16 x 16 glyphs each (fsub2's result_glyphs)
     res = GD.result_glyphs()
     for place in range(8):

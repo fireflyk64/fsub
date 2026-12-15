@@ -42,33 +42,46 @@ mapTurn: .res 1
 :   cmp #2
     bne :+
     jmp @speed
-:   ; --- energy: 0..8 halves, four cells
-    lda wHealth
-    clc
+:   ; --- energy: 0..8 halves, four cells (sprites: EnergyCells), and their colour: green,
+    lda wHealth                             ; amber under five halves, red under three (in grey
+    clc                                     ; with COLOUR OFF)
     adc #7
     lsr a
     lsr a
     lsr a
     and #15
     sta hudC
-    HUDCELL 16
-    lda #4
-    sta hudN
+    ldx #0
+    lda wColour
+    beq @grey
+    ldx #2
+    lda hudC
+    cmp #5
+    bcs @grey
+    ldx #3
+    cmp #3
+    bcs @grey
+    ldx #1
+@grey:
+    stx cellPal
+    ldx #0
 @cell:
     lda hudC
     cmp #2
     bcc :+
     lda #2
 :   sta hudT
-    lda #HUDT_EMPTY
+    lda #SPR_CELL + 4                       ; (full, half, empty: a tile pair each)
     sec
     sbc hudT
-    jsr HudPut
+    sbc hudT
+    sta cellTile, x
     sec
     lda hudC
     sbc hudT
     sta hudC
-    dec hudN
+    inx
+    cpx #4
     bne @cell
     rts
 @place:
@@ -149,6 +162,39 @@ mapTurn: .res 1
     sta hudC
     dec hudN
     bne @bar
+    rts
+.endproc
+
+; the energy cells into the sprites (every picture; UpdateHud works out what they show)
+.proc EnergyCells
+    ldx #0
+    ldy oamN
+@cell:
+    cpy #252
+    bcs @done
+    lda #HUD_Y - 1
+    sta (oamP), y
+    iny
+    lda cellTile, x
+    bne :+
+    lda #SPR_CELL                           ; (before the bar's first look: full)
+:   sta (oamP), y
+    iny
+    lda cellPal
+    sta (oamP), y
+    iny
+    txa
+    asl a
+    asl a
+    asl a
+    adc #(HUD_AT & 31) * 8 + 16 * 8
+    sta (oamP), y
+    iny
+    inx
+    cpx #4
+    bne @cell
+@done:
+    sty oamN
     rts
 .endproc
 
@@ -265,3 +311,5 @@ mapTurn: .res 1
 hudC:    .res 1
 hudN:    .res 1
 hudT:    .res 2
+cellTile: .res 4            ; the energy cells' tiles
+cellPal: .res 1             ; ... and their palette

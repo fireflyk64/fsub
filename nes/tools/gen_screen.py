@@ -179,7 +179,7 @@ def track_screen(t, track, mm, ids):
             nt[row, tx] = page.add(luts[ty][sky[ty * 8:ty * 8 + 8, tx * 8:tx * 8 + 8]])
     # --- the status bar: as the Game Boy's HudRow (its tiles are in the bar's own page)
     row = ["P", "8", "BLANK", "L", "1", "SLASH", "3", "BLANK", "BARL", "BAR0", "BAR0", "BAR0", "BAR0",
-           "BARR", "BLANK", "BLANK", "FULL", "FULL", "FULL", "FULL"]
+           "BARR", "BLANK", "BLANK", "BLANK", "BLANK", "BLANK", "BLANK"]   # (the cells: sprites)
     for i, name in enumerate(row):
         nt[HUD_ROW, HUD_COL + i] = ids[name]
     out = bytearray(nt.flatten().tolist())
