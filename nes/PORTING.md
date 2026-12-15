@@ -102,12 +102,17 @@ each picture the keys its steps saw and how many steps it had.
 
 The ROM has a test mode for the logic: write `tMode` = 2, then for each picture `tKeys`,
 `tNew`, `tSteps` and `tReq` = 1; it makes that many steps and counts `tDone` up, drawing
-nothing.  `tools/nesrun.py` runs the ROM in Mesen from Python: `nes.labels(path)`,
+nothing.  `tMode` = 3 is play itself (the status bar, the course map, the steps, the picture
+with its sprites, the sky, the scenery, the ice) with the pad's keys and the frames gone by
+put in the same way (`tools/check_game.py`).  `tools/nesrun.py` runs the ROM in Mesen from Python: `nes.labels(path)`,
 `nes.poke(name, *bytes)`, `nes.peek(name, n)`, `nes.run(frames)`, `nes.pad`, `nes.frame`
 (the picture), `nes.save(png)`.  (Variables in work RAM at $6000 are not in `nes.ram`, the
 console's own 2 KB: `nesrun.py` gives `nes.wram` for them, and `peek`/`poke` pick by address.)
 
-A check is a script `tools/check_<module>.py` that drives both from the same keys and
+The whole game is checked by `tools/check_game.py`: the Game Boy's build and the ROM in test
+mode 3 from the same keys and steps, every variable the two have by name compared after
+every picture (what is left out, and why, is in its EXCLUDE; `--list` prints it).  A module's
+own check is a script `tools/check_<module>.py` that drives both from the same keys and
 compares your module's variables after every picture, by name.  What the Game Boy gets from
 its hardware (a random number from the timer) is put in from the trace.  Zero differences
 over a few thousand frames on more than one track and driver is the bar; say exactly what

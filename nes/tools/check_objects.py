@@ -73,6 +73,13 @@ OWN = {"wObjs": 16, "wHealth": 1, "wDirt": 1, "wAir": 1, "wFloat": 1, "wGapChunk
        "wZ": 2, "wVZ": 2, "wLanded": 1, "wBarrierHit": 1,
        "wState": 1, "wCount": 1, "wLap": 1, "wPlace": 1, "wLastChunk": 1, "wLapDebt": 1,
        "wLaps": 1, "wBoosts": 1, "wBoom": 1, "wDepart": 1, "wGone": 3, "wGoneV": 2, "wTextT": 1}
+# ... of them, those declared in other files than objects.s's objVars and hud.s's hudVars:
+# TapeOut writes them after those two, in this order (objects.s TapeExtra)
+TAPE_EXTRA, TAPE_EXTRA_LEN = {}, 0
+for _n, _s in (("wHealth", 1), ("wDirt", 1), ("wAir", 1), ("wGapChunk", 1), ("wZ", 2), ("wLanded", 1),
+               ("wState", 1), ("wBoosts", 1), ("wBoom", 1), ("wDepart", 1), ("wGone", 3)):
+    TAPE_EXTRA[_n] = TAPE_EXTRA_LEN
+    TAPE_EXTRA_LEN += _s
 # ... of them, those other modules write too (so a change between two of our routines is
 # theirs): Damage's callers and the test driver's top-up (wHealth), RailTest (wLanded), Drive
 # firing a boost (wBoosts), the wreck's drawing (wBoom).
@@ -207,19 +214,19 @@ def build_test_rom():
 class Rig:
     """The OBJTEST ROM, stepped against a trace's steps by its tape (TapeIn in objects.s)."""
 
-    VOLATILE = ("wS", "wA", "hDriven", "hKeys", "hNewKeys")     # (the ROM's own frame and its
-                                                                # stand-in Drive change these)
+    VOLATILE = ("wS", "wA", "hDriven", "hKeys", "hNewKeys")     # (the ROM's own frame changes
+                                                                # these; in this build's logic mode
+                                                                # Drive, MoveRivals and DriveSound
+                                                                # are left out: the tape is theirs)
 
     def __init__(self, rom, keep_drawn=False):
         self.nes = nes = Nes(rom)
         self.sym = sym = nes.labels(os.path.splitext(rom)[0] + ".lbl")
-        nes.run(10)
-        nes.poke("tMode", 2)
-        nes.run(3)
+        nes.start(wColour=0, tMode=2)   # (the main loop runs in a race: through the menu)
         self.keep_drawn = keep_drawn    # O_D, O_X stay the ROM's own (check_objdraw.py)
         self.objlen = sym["objVarsEnd"] - sym["objVars"]
         self.hudlen = sym["hudVarsEnd"] - sym["hudVars"]
-        self.short = self.objlen + self.hudlen + 10
+        self.short = self.objlen + self.hudlen + TAPE_EXTRA_LEN + 10
         self.long = self.short + 112
         self.reset()
 
@@ -241,7 +248,10 @@ class Rig:
             self.first.append(f"frame {snap.frame} {where}: {name} is {got.hex()}, the Game Boy's {want.hex()}")
 
     def drawn(self, name, i):
-        return self.keep_drawn and name == "wObjs" and i % 8 in (4, 5, 7)
+        """A byte the drawing writes (check_objdraw.py, which draws, keeps the ROM's own): a
+        thing's O_D, O_X, O_XH; a rival's R_D, R_X, R_TURN (PlaceRivals)."""
+        return self.keep_drawn and ((name == "wObjs" and i % 8 in (4, 5, 7)) or
+                                    (name == "wRivals" and i % 16 in (9, 10, 14)))
 
     def pokes(self, snap, first_hook):
         """The tape's blocks for one routine: what differs from the Game Boy's RAM there."""
@@ -299,8 +309,11 @@ class Rig:
             off = a - self.sym["objVars"]
         elif self.sym["hudVars"] <= a < self.sym["hudVarsEnd"]:
             off = self.objlen + a - self.sym["hudVars"]
+        elif name in TAPE_EXTRA:
+            off = self.objlen + self.hudlen + TAPE_EXTRA[name]
         else:
-            off = self.objlen + self.hudlen + {"wSpeed": 0, "wBoost": 2, "wShove": 3, "wRivals": 10}[name]
+            off = self.objlen + self.hudlen + TAPE_EXTRA_LEN + {"wSpeed": 0, "wBoost": 2, "wShove": 3,
+                                                                 "wRivals": 10}[name]
         return bytes(dump[off:off + n])
 
     def check(self, dump, before, after, where, names):
@@ -311,12 +324,14 @@ class Rig:
             got, want = self.field(dump, name, n), after.get(name, n)
             if name == "wObjs" and self.keep_drawn:
                 got, want = (bytes(x & m for x, m in zip(v, OBJ_MASK)) for v in (got, want))
+            if name == "wRivals" and self.keep_drawn:
+                got, want = (bytes(0 if self.drawn(name, i) else x for i, x in enumerate(v)) for v in (got, want))
             self.compared += 1
             if got != want:
                 self.differ(name, where, after, got, want)
                 ok = False
         if before is not None:          # the sounds asked for, as the Game Boy's Sfx takes them
-            at = self.objlen + self.hudlen + 5
+            at = self.objlen + self.hudlen + TAPE_EXTRA_LEN + 5
             asked = list(dump[at + 1:at + 1 + min(dump[at], 4)])
             playing, pri = before.val("wSfxPtr", 1, 1), before.val("wSfxPri")
             new, newpri = before.val("wSfxNew"), before.val("wSfxNewPri")
@@ -343,8 +358,8 @@ class Rig:
             nes.poke(name, *s1.get(name, 64))
         for name in ("wTrack", "wCar", "wLevel", "wMode", "wEngine", "wColour"):
             nes.poke(name, *s1.get(name))
-        for name, n in OWN.items():
-            nes.poke(name, *([0xA5] * n))
+        for name, n in OWN.items():         # (those declared outside the two files' blocks are
+            nes.poke(name, *([0 if name in TAPE_EXTRA else 0xA5] * n))     # cleared by StartRace)
         for name in ("wS", "wA", "wTheta"):         # (the Game Boy's RAM is all clear at a race's
             nes.poke(name, 0, 0, 0)                 # start, and FindGap picks a gap by wS)
         nes.poke("tObjInit", 1)

@@ -14,10 +14,10 @@
 ; (tools/gen_rivals.py): its ground line from its depth, its x its fraction of the way
 ; between the road's two edges on that line.
 ;
-; RIVTEST (ca65 -DRIVTEST: tools/check_rivals.py builds it into build/rivtest) is the build
-; the checks run (check_rivals.py, check_place.py): the same code, with what a step reads
-; of other modules put in before each step, the two tests of the screen's timing answered
-; by the check, and every PutShape noted.  RIV_NOMOVE, RIV_NOPLACE leave a routine out, to
+; RIVTEST (ca65 -DRIVTEST: tools/check_place.py builds it into build/rivtest) is the build
+; check_place.py runs: the same code, with the two tests of the screen's timing answered by
+; the check, and every PutShape noted (the OBJTEST build, check_objdraw.py's, has the same).  (The logic is checked in the whole game:
+; tools/check_game.py.)  RIV_NOMOVE, RIV_NOPLACE leave a routine out, to
 ; measure what it costs (check_place.py --prof).
 
 .include "rival_tabs.inc"
@@ -82,10 +82,6 @@ STATE_COUNT = 1                 ; hud
 BOOM_THIN   = 18                ; objects (the original Game Boy's: counted in pictures)
 BOOM_END    = 32
 BOOM_STEP   = 2
-.ifdef RIVTEST
-tRivSfx:   .res 1               ; the stubs below count their calls
-tRivDmg:   .res 1
-.endif
 
 .segment "GAME"
 
@@ -105,66 +101,16 @@ SHADOW_Y   = HERO_Y + 1
 RivPal:                         ; a livery (R_PAL's low bits: 1..6) -> the shape's palette
     .byte 1, 1, 2, 3, 1, 2, 3, 1
 
-.ifdef RIVTEST
+.if .defined(RIVTEST) .or .defined(OBJTEST)
 ; ----------------------------------------------------------------------------------------
-; The checks' side.  Before a step: tRivCmd = 1 makes the grid and no step.  Each of a
-; picture's first four steps has a list of bytes to put in first (what other modules wrote
-; since the step before, on the Game Boy): a count, then address, value.
+; The check's side (check_place.py): the timing's two answers, and PutShape's calls noted.
 ; ----------------------------------------------------------------------------------------
-TIN_MAX  = 40
-TIN_SIZE = 1 + 3 * TIN_MAX
 .segment "WBSS"
-tRivCmd:  .res 1
-tRivIn:   .res 4 * TIN_SIZE
 tRivLate: .res 1                ; PlaceRivals: this picture is late
 tRivLean: .res 1                ; ... bit hRi: that rival's lean is worked out
 tRivLogN: .res 1                ; PutShape's calls this picture: how many, and for each
 tRivLog:  .res 6 * 20           ; the shape, shX (2), shY, shPal, shLean
 .segment "GAME"
-
-; -> carry set: no step
-.proc RivTestStep
-    lda tRivCmd
-    beq @inject
-    lda #0
-    sta tRivCmd
-    jsr InitRivals
-    sec
-    rts
-@inject:
-    sec
-    lda hStepsN
-    sbc hSteps                  ; 0 at a picture's first step
-    cmp #4
-    bcs @done
-    tax
-    lda TinLo, x
-    sta src
-    lda TinHi, x
-    sta src + 1
-    ldy #0
-    lda (src), y
-    beq @done
-    sta rvI
-@one:
-    iny
-    lda (src), y
-    sta dst
-    iny
-    lda (src), y
-    sta dst + 1
-    iny
-    lda (src), y
-    ldx #0
-    sta (dst, x)
-    dec rvI
-    bne @one
-@done:
-    clc
-    rts
-.endproc
-TinLo: .byte <tRivIn, <(tRivIn + TIN_SIZE), <(tRivIn + 2 * TIN_SIZE), <(tRivIn + 3 * TIN_SIZE)
-TinHi: .byte >tRivIn, >(tRivIn + TIN_SIZE), >(tRivIn + 2 * TIN_SIZE), >(tRivIn + 3 * TIN_SIZE)
 
 ; PutShape, noted
 .proc RivPut
@@ -253,9 +199,10 @@ TinHi: .byte >tRivIn, >(tRivIn + TIN_SIZE), >(tRivIn + 2 * TIN_SIZE), >(tRivIn +
 ; against how far we went in all of them.
 ; ----------------------------------------------------------------------------------------
 .proc MoveRivals
-.ifdef RIVTEST
-    jsr RivTestStep
-    bcc :+
+.ifdef OBJTEST                              ; (check_objects.py's logic mode: its tape stands
+    lda tMode                               ; in for this module)
+    cmp #2
+    bne :+
     rts
 :
 .endif
@@ -692,7 +639,7 @@ TinHi: .byte >tRivIn, >(tRivIn + TIN_SIZE), >(tRivIn + 2 * TIN_SIZE), >(tRivIn +
     ;     that, and a late picture everybody can
     lda #0
     sta hRlate
-.ifdef RIVTEST
+.if .defined(RIVTEST) .or .defined(OBJTEST)
     sta tRivLogN
     lda tRivLate
     beq @onTime
@@ -1216,7 +1163,7 @@ TinHi: .byte >tRivIn, >(tRivIn + TIN_SIZE), >(tRivIn + 2 * TIN_SIZE), >(tRivIn +
     ; the lane one is moving over to; else by how it is turned against the view (its
     ; chunk's heading at the start, and the chunk's curve for as far as it is into it) and
     ; half its chunk's curve more, for the bend it is steering round.
-.ifdef RIVTEST
+.if .defined(RIVTEST) .or .defined(OBJTEST)
     ldx hRi
     lda tRivLean
     and LeanBit, x
@@ -1516,7 +1463,7 @@ ProjectLine:
 .endproc
 ProjectLine = Project::ProjectLine
 
-.ifdef RIVTEST
+.if .defined(RIVTEST) .or .defined(OBJTEST)
 LeanBit: .byte 1, 2, 4, 8, 16, 32, 64, 128
 .endif
 

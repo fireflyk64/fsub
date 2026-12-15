@@ -48,7 +48,8 @@ tReq:    .res 1             ;   2 make tSteps of the game's steps with tKeys hel
 tDone:   .res 1             ;   down, and draw nothing (the logic against the Game Boy's);
                             ;   tSteps 0: InitCar, the car as a race starts;
                             ;   3 a picture of play as tReq asks, with tKeys, tNew and tSteps
-                            ;   for the pad and the frames gone by (tools/check_game.py)
+                            ;   for the pad and the frames gone by (tools/check_game.py);
+                            ;   tSteps 0: the picture alone, with its sprites
 tIdle:   .res 2
 tKeys:   .res 1
 tNew:    .res 1
@@ -663,15 +664,25 @@ OamPages: .byte >oamA, >oamB
 :   inc tDone
     jmp Main
 @test3:                                     ; (test 3: play, the pad and the frames gone by
-    lda tKeys                               ; put in from outside)
+    lda tSteps                              ; put in from outside)
+    beq @alone
+    sta hSteps
+    sta hStepsN
+    lda tKeys
     sta hKeys
     lda tNew
     sta hNewKeys
-    lda tSteps
-    sta hSteps
-    sta hStepsN
     jsr MapGame
     jmp @game
+@alone:                                     ; (tSteps 0: the picture alone, its sprites too,
+    lda wTrack                              ; for the drawing's checks: check_place.py,
+    clc                                     ; check_objdraw.py; another track loaded first)
+    adc #BANK_TRK0
+    cmp trkBank
+    beq :+
+    jsr NewTrack
+:   jsr MapGame
+    jmp @draw
 @play:
     lda steps
     bne :+

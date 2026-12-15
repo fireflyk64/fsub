@@ -56,8 +56,6 @@ CONSTS = {"R_SIZE": 16, "NUM_RIVALS": 7, "NSEG": 5, "O_SIZE": 8, "OBJ_SLOTS": 2,
 # Left out, whole, and why.
 EXCLUDE = {
     # the menu's own (kept from race to race; the menu is each machine's)
-    "wEngine": "the menu's ENGINE line: the NES's menu keeps its own",
-    "wColour": "the menu's COLOUR line: the NES's starts at AFTERNOON; 0 is put in",
     "wMenuRow": "the menu's cursor", "hMenuI": "the menu's", "hMenuWas": "the menu's",
     "hRand": "the menu's frame count (read by nothing of the game)",
     "wKeptEnd": "a marker (the end of what a race's start keeps), not a variable",
@@ -73,6 +71,10 @@ EXCLUDE = {
     "wFadeLeft": "pictures left of the ground's colours turning to a new scenery: the NES turns its "
                  "two colours over 120 (scene.s FADE_PICTURES), the Game Boy its 62 over 124; read by "
                  "nothing but SceneStep",
+    # (wSceneNow, the scenery the colours are turning to, is read by nothing but SceneStep,
+    # which takes up a new one only when the fade is over: so with the fades' lengths
+    # different it may change a few pictures apart.  A difference is let through only while
+    # either machine's fade runs: in one_run.)
     "wIceLeft": "pictures left of the road's colour turning to ice or back: 8 on the NES (scene.s "
                 "ICE_PICTURES), 32 on the Game Boy; read by nothing but IceStep",
 }
@@ -105,6 +107,7 @@ EXCLUDE_BYTES = {
 # difference in it is let through only in a picture where one machine drew that rival (R_D
 # not 0 after the picture) and the other did not; any other is a difference.
 R_HOP, R_D = 13, 9
+STATE_DONE, PADF_START = 2, 8
 
 
 def gb_rom_sym(name):
@@ -127,7 +130,16 @@ def _sfx_ptr(b):
     return [(b[0] - (gb_rom_sym("SfxSeqs.skid") & 255)) & 255, 1]
 
 
-MAPPED = {"wSfxPtr": _sfx_ptr}
+def _res_tile(b, tr, f):
+    """wResTile, the place's tiles up past the flag: the Game Boy's ResultTiles puts one more up
+    at the start of each picture, before its steps (MainLoop); the NES's PlaceResult at the end
+    of PlaceRivals, after them, on the same test (wDepart, under RESULT_TILES 12).  So the
+    steps of every picture see the same count, and at a picture's end the NES's is the Game
+    Boy's after its next ResultTiles."""
+    return [b[0] + 1 if tr.get(f, "wDepart") and b[0] < 12 else b[0]]
+
+
+MAPPED = {"wSfxPtr": lambda b, tr, f: _sfx_ptr(b), "wResTile": _res_tile}
 
 
 def gb_vars():
@@ -188,8 +200,40 @@ def table(lbl):
     return out, notes
 
 
+# Tables in the game's banks that are the Game Boy's byte for byte (drive.s's, made by
+# tools/gen_drive.py): here, and the Game Boy's label
+TABLES = [("RSinTab", "RSinTab", 256), ("SecTab", "SecTab", 256), ("TanTab", "TanTab", 256),
+          ("DrvCos", "CosTab", 256), ("DrvSinA", "SinATab", 256), ("AccelTab", "AccelTab", 64),
+          ("BrakeTab", "BrakeTab", 64), ("TurnFTab", "TurnFTab", 64)]
+
+
+def rom_tables(rom):
+    """[what differs] between TABLES here and in the Game Boy's ROM."""
+    gbsym = {}
+    for line in open(os.path.join(GBDIR, "build", "dmg", "fsub2.sym")):
+        m = re.match(r"^([0-9a-f]+):([0-9a-f]+) (\S+)", line, re.I)
+        if m:
+            gbsym[m.group(3)] = (int(m.group(1), 16), int(m.group(2), 16))
+    gbrom = open(os.path.join(GBDIR, "build", "dmg", "fsub2.gb"), "rb").read()
+    build = os.path.dirname(os.path.abspath(rom))
+    game = open(os.path.join(build, "fixed.bin.game"), "rb").read()
+    lbl = {}
+    for line in open(os.path.join(build, "fsub.lbl")):
+        p = line.split()
+        if len(p) == 3 and p[0] == "al":
+            lbl[p[2].lstrip(".")] = int(p[1], 16)
+    out = []
+    for mine, theirs, n in TABLES:
+        bank, a = gbsym[theirs]
+        at = bank * 0x4000 + (a - 0x4000 if a >= 0x4000 else a)
+        if game[lbl[mine] - 0x8000:lbl[mine] - 0x8000 + n] != gbrom[at:at + n]:
+            out.append(f"table {mine} is not the Game Boy's {theirs}")
+    return out
+
+
 def gb_trace(path, frames, script, env):
-    e = dict(os.environ, GBDIR=GBDIR, MORTAL="1")
+    e = dict(os.environ, GBDIR=GBDIR)
+    e.pop("MORTAL", None)
     e.update(env)
     r = subprocess.run(["node", os.path.join(HERE, "gbtrace.cjs"), str(frames), script, path], env=e,
                        capture_output=True, text=True)
@@ -199,8 +243,10 @@ def gb_trace(path, frames, script, env):
 
 
 def pictures(tr):
-    """[(keys, new, steps, frame or None)]: every picture of the race from its first, with the
-    trace's frame it was finished in (None: before the trace)."""
+    """[(keys, new, steps, frame, first)]: every picture of the race from its first, with the
+    trace's frame it was finished in (None: before the trace; "again": Start past the flag),
+    and whether it is a race's first in the trace (the Game Boy makes the second picture's
+    steps in the frame the first is done in: it is not compared)."""
     from gbtrace import Picture  # noqa: F401
     pre = tr.info.get("pre")
     if pre is None:
@@ -211,46 +257,58 @@ def pictures(tr):
     last, prev = None, 0xFF
     for hf, hd, sn, keys in pre:
         if last is not None and hf != last and hf <= frame0 and hf >= 1:
-            out.append([keys, keys & ~prev & 255, sn, None])
+            out.append([keys, keys & ~prev & 255, sn, None, False])
             prev = keys
         last = hf
     if len(out) != frame0:
         raise RuntimeError(f"the start: {len(out)} pictures in the trace's head for hFrame {frame0}")
+    total = sum(p[2] for p in out)
+    lastf = 0
     for p in tr.pictures():
-        out.append([p.keys, p.keys & ~prev & 255, p.steps, p.f])
+        # Start past the flag: the same race again (MainLoop jumps to Start before the steps:
+        # that picture is never finished, and the new race's count from 0, hKeys from $FF)
+        if tr.get(p.f, "hDriven") != (total + p.steps) & 255 and tr.get(lastf, "wState") >= STATE_DONE \
+                and tr.get(p.f, "hFrame") < 8:
+            at = next(g for g in range(lastf + 1, p.f + 1) if tr.keys(g) & PADF_START)
+            out.append([tr.keys(at), PADF_START, 0, "again", False])
+            prev, total = 0xFF, 0
+        first = tr.get(p.f, "hFrame") == 1 and total == 0
+        out.append([p.keys, p.keys & ~prev & 255, p.steps, p.f, first])
         prev = p.keys
-    # the steps add up to hDriven at every picture of the trace
-    total = 0
-    for k, (keys, new, steps, f) in enumerate(out):
-        total += steps
-        if f is not None and tr.get(f, "hDriven") != total & 255:
-            raise RuntimeError(f"picture {k} (frame {f}): hDriven {tr.get(f, 'hDriven')}, steps add to {total}")
+        total += p.steps
+        lastf = p.f
+        if tr.get(p.f, "hDriven") != total & 255 and not first:
+            # (the race's first picture: the second's steps are made in the frame it is done in)
+            raise RuntimeError(f"picture {len(out) - 1} (frame {p.f}): hDriven {tr.get(p.f, 'hDriven')}, "
+                               f"steps add to {total}")
     return out
 
 
-def one(args):
-    """One run: the Game Boy's trace, then the NES picture for picture."""
+def one(run, opts):
+    """One run (a dict: track car level mode script frames poke nose mortal second): the Game
+    Boy's trace, then the NES picture for picture."""
     from gbtrace import Trace
     from nesrun import Nes
-    t, car, level, mode, script = args.one_run
-    work = args.keep or tempfile.mkdtemp(prefix="check_game.")
+    t, car, level, mode = run["track"], run["car"], run["level"], run["mode"]
+    work = opts.keep or tempfile.mkdtemp(prefix="check_game.")
     os.makedirs(work, exist_ok=True)
-    tag = f"t{t}c{car}l{level}m{mode}{re.sub(r'[^A-Za-z0-9]', '', script)[:24]}"
-    path = os.path.join(work, tag + ".trace")
+    path = os.path.join(work, re.sub(r"[^A-Za-z0-9_-]", "", run["name"])[:60] + ".trace")
     env = {"TRACK": str(t), "CAR": str(car), "LEVEL": str(level), "MODE": str(mode)}
-    if args.poke:
-        env["POKE"] = args.poke
-    if args.nose:
-        env["NOSE"] = args.nose
-    gb_trace(path, args.frames, script, env)
+    if run.get("poke"):
+        env["POKE"] = run["poke"]
+    if run.get("nose"):
+        env["NOSE"] = run["nose"]
+    if run.get("mortal", True):
+        env["MORTAL"] = "1"
+    gb_trace(path, run["frames"], run["script"], env)
     tr = Trace(path)
     pics = pictures(tr)
-    rom = args.rom
+    rom = opts.rom
     lbl = os.path.join(os.path.dirname(os.path.abspath(rom)), "fsub.lbl")
     cmp_list, notes = table(lbl)
     nes = Nes(rom)
     nes.labels(lbl)
-    if args.second:                             # a race first (another track and car, the gas
+    if run.get("second"):                       # a race first (another track and car, the gas
         nes.start(wTrack=(t + 1) % 5, wCar=(car + 1) % 4, wLevel=level, wMode=mode, wColour=0)
         nes.pad = 1                             # held: libretro's B), then Select and Start: the menu
         nes.run(300)
@@ -259,22 +317,29 @@ def one(args):
         nes.pad = 0
         nes.run(10)
         if not nes.peek("inMenu"):
-            raise RuntimeError("--second: Select and Start did not bring the menu")
-    nes.start(wTrack=t, wCar=car, wLevel=level, wMode=mode, wColour=0, tMode=3)
+            raise RuntimeError("second: Select and Start did not bring the menu")
+    nes.start(wTrack=t, wCar=car, wLevel=level, wMode=mode, wEngine=0, wColour=0, tMode=3)
     pokes = []
-    for pk in (args.poke or "").split(","):
+    for pk in (run.get("poke") or "").split(","):
         m = re.match(r"^(\w+)(?:\+(\d+))?=(\d+)@(\d+)$", pk)
         if m:
             pokes.append((m.group(1), int(m.group(2) or 0), int(m.group(3)), int(m.group(4))))
     # a poke at frame F is seen from the step after hDriven at frame F - 1
     poke_at = {}
+    before, total = [], 0                       # steps made before each picture
+    for p in pics:
+        if p[3] == "again":
+            total = 0
+        before.append(total & 255)
+        total += p[2]
     for name, off, v, f in pokes:
-        d = tr.get(f - 1, "hDriven") if f > 0 else None
-        total, k = 0, 0
-        while k < len(pics) and (total & 255) != d:
-            total += pics[k][2]
+        d = tr.get(f - 1, "hDriven") if f > 0 else 0
+        k = 0                                   # (the first picture finished from frame f - 1 on)
+        while k < len(pics) and not (isinstance(pics[k][3], int) and pics[k][3] >= f - 1):
             k += 1
-        if k >= len(pics):
+        while k < len(pics) and before[k] != d:
+            k += 1
+        if k >= len(pics) or pics[k][3] - f > 3:
             notes.append(f"POKE {name}@{f}: falls inside a picture: not done on the NES")
             continue
         poke_at.setdefault(k, []).append((name, off, v))
@@ -291,22 +356,32 @@ def one(args):
                 return
         raise RuntimeError("the ROM did not answer")
 
-    for k, (keys, new, steps, f) in enumerate(pics):
+    for k, (keys, new, steps, f, first) in enumerate(pics):
         for name, off, v in poke_at.get(k, []):
             nes.poke(name, v, off=off)
         nes.poke("tKeys", keys)
         nes.poke("tNew", new)
         nes.poke("tSteps", steps)
+        if f == "again":                        # (StartRace: no picture, the next request waited for)
+            nes.poke("tReq", 1)
+            nes.run(12)
+            if nes.peek("hFrame") or nes.peek("wState") != 1 or nes.peek("tReq"):
+                raise RuntimeError(f"picture {k}: Start past the flag did not start the race again")
+            res["again"] = res.get("again", 0) + 1
+            continue
         request()
         res["steps"] += steps
-        if f is None:
-            continue
+        if not run.get("mortal", True):         # (the trace's driver tops the energy up every
+            nes.poke("wHealth", 64)             # frame: after the picture's steps, before the next)
+        if f is None or first:
+            continue                            # (the race's first picture: see pictures())
         res["pictures"] += 1
+
         for name, size, skip in cmp_list:
             got = nes.peek(name, size) if size > 1 else bytes([nes.peek(name)])
             want = tr.bytes(f, name, size)
             if name in MAPPED:
-                want = MAPPED[name](want)
+                want = MAPPED[name](want, tr, f)
             bad = [i for i in range(size) if want[i] is not None and got[i] != want[i] and i not in skip]
             if name == "wRivals":               # R_HOP: see HOP_DRAWN
                 for i in [i for i in bad if i % 16 == R_HOP]:
@@ -315,23 +390,32 @@ def one(args):
                         bad.remove(i)
                         res["hop drawn"] = res.get("hop drawn", 0) + 1
                         nes.poke(name, want[i], off=i)
+            if name == "wSceneNow" and bad and (nes.peek("wFadeLeft") or tr.get(f, "wFadeLeft")):
+                res["scene fading"] = res.get("scene fading", 0) + 1     # (see EXCLUDE's wFadeLeft)
+                nes.poke(name, want[0])
+                bad = []
             if not bad:
                 continue
             res["diffs"] += 1
             res["by_name"][name] = res["by_name"].get(name, 0) + 1
-            if len(res["first"]) < args.first:
+            if len(res["first"]) < opts.first:
                 where = ", ".join(f"+{i} {got[i]:02x}/{want[i]:02x}" for i in bad[:6])
                 res["first"].append(f"picture {k} (frame {f}, hDriven {tr.get(f, 'hDriven')}, {steps} steps): "
                                     f"{name} [{where}{' ...' if len(bad) > 6 else ''}] (NES/GB)")
             for i in bad:                       # the Game Boy's again: one cause, one line
                 nes.poke(name, want[i], off=i)
     last = pics[-1][3]
+    if res.get("again"):
+        notes.append(f"Start past the flag: the same race again {res['again']} times")
+    if res.get("scene fading"):
+        notes.append(f"wSceneNow: {res['scene fading']} times another scenery taken up while one machine's "
+                     "fade still ran (let through)")
     if res.get("hop drawn"):
         notes.append(f"R_HOP: {res['hop drawn']} times one machine drew the rival and the other not (let through)")
     res["end"] = (f"s={tr.get(last, 'wS', 3) / 256:.0f} lap {tr.get(last, 'wLap')}/{tr.get(last, 'wLaps')} "
                   f"state {tr.get(last, 'wState')} place {tr.get(last, 'wPlace')} energy {tr.get(last, 'wHealth')} "
                   f"depart {tr.get(last, 'wDepart')}")
-    if not args.keep:
+    if not opts.keep:
         os.remove(path)
     return res
 
@@ -349,12 +433,17 @@ def main():
     ap.add_argument("--poke", default="")
     ap.add_argument("--nose", default="")
     ap.add_argument("--second", action="store_true")
+    ap.add_argument("--rotate", action="store_true",
+                    help="one driver a run, in turn, not every driver for every other choice")
     ap.add_argument("--first", type=int, default=8, help="differences printed a run")
     ap.add_argument("-j", type=int, default=3)
     ap.add_argument("-v", action="store_true")
     ap.add_argument("--keep")
     ap.add_argument("--list", action="store_true", help="print what is compared and left out")
-    ap.add_argument("--one", nargs=6, help=argparse.SUPPRESS)
+    ap.add_argument("--suite", help="runs of check_objects.py's SUITE (names, or all), as they are there "
+                    "(MORTAL as each says; the others' energy topped up as gbtrace.cjs does)")
+    ap.add_argument("--mortal", action="store_true", help="with --suite: every run MORTAL")
+    ap.add_argument("--one", nargs=2, help=argparse.SUPPRESS)
     args = ap.parse_args()
     if args.list:
         lbl = os.path.join(os.path.dirname(os.path.abspath(args.rom)), "fsub.lbl")
@@ -372,41 +461,58 @@ def main():
             print("  note: " + m)
         return 0
     if args.one:
-        t, car, level, mode, script, out = args.one
-        args.one_run = (int(t), int(car), int(level), int(mode), script)
         try:
-            res = one(args)
-        except Exception as e:  # noqa: BLE001
+            res = one(json.load(open(args.one[0])), args)
+        except Exception:  # noqa: BLE001
             import traceback
             res = {"error": traceback.format_exc()[-1500:]}
-        json.dump(res, open(out, "w"))
+        json.dump(res, open(args.one[1], "w"))
         return 0
-    scripts = args.script or [f"{d}:0-99999" for d in args.drivers.split(",")]
-    runs = [(t, c, lv, md, s) for t in map(int, args.tracks.split(",")) for c in map(int, args.cars.split(","))
-            for lv in map(int, args.levels.split(",")) for md in map(int, args.modes.split(",")) for s in scripts]
+    runs = []
+    if args.suite:
+        from check_objects import SUITE
+        for name in (SUITE if args.suite == "all" else args.suite.split(",")):
+            frames, script, env = SUITE[name]
+            runs.append({"name": name + (" (mortal)" if args.mortal and not env.get("MORTAL") else ""),
+                         "track": int(env.get("TRACK", 0)), "car": int(env.get("CAR", 0)),
+                         "level": int(env.get("LEVEL", 3)), "mode": int(env.get("MODE", 0)),
+                         "script": script, "frames": frames, "poke": env.get("POKE", ""),
+                         "nose": env.get("NOSE", ""), "mortal": args.mortal or bool(env.get("MORTAL"))})
+    else:
+        scripts = args.script or [f"{d}:0-99999" for d in args.drivers.split(",")]
+        combos = [(t, c, lv, md, s) for t in map(int, args.tracks.split(",")) for c in map(int, args.cars.split(","))
+                  for lv in map(int, args.levels.split(",")) for md in map(int, args.modes.split(",")) for s in scripts]
+        if args.rotate:
+            combos = [r for i, r in enumerate(combos) if scripts.index(r[4]) == (i // len(scripts)) % len(scripts)]
+        for t, c, lv, md, sc in combos:
+            runs.append({"name": f"track {t} car {c} level {lv} mode {md} {sc if args.script else sc.split(':')[0]}"
+                                 + (" second race" if args.second else ""),
+                         "track": t, "car": c, "level": lv, "mode": md, "script": sc, "frames": args.frames,
+                         "poke": args.poke, "nose": args.nose, "mortal": True, "second": args.second})
     work = tempfile.mkdtemp(prefix="check_game.")
+    failed = 0
 
-    def run(job):
-        t, c, lv, md, s = job
-        out = os.path.join(work, f"{t}-{c}-{lv}-{md}-{scripts.index(s)}.json")
-        cmd = [PY, os.path.abspath(__file__), "--rom", args.rom, "--frames", str(args.frames),
-               "--first", str(args.first), "--one", str(t), str(c), str(lv), str(md), s, out]
-        for flag in ("poke", "nose", "keep"):
-            if getattr(args, flag):
-                cmd += [f"--{flag}", getattr(args, flag)]
-        if args.second:
-            cmd.append("--second")
+    def go(job):
+        i, run = job
+        inp, out = os.path.join(work, f"{i}.in.json"), os.path.join(work, f"{i}.json")
+        json.dump(run, open(inp, "w"))
+        cmd = [PY, os.path.abspath(__file__), "--rom", args.rom, "--first", str(args.first), "--one", inp, out]
+        if args.keep:
+            cmd += ["--keep", args.keep]
         r = subprocess.run(cmd, capture_output=True, text=True)
         try:
-            return job, json.load(open(out))
+            return run, json.load(open(out))
         except Exception:  # noqa: BLE001
-            return job, {"error": (r.stderr or r.stdout)[-1500:]}
+            return run, {"error": (r.stderr or r.stdout)[-1500:]}
 
-    total = pics = steps = failed = 0
+    for m in rom_tables(args.rom):
+        print("set-up: " + m)
+        failed += 1
+    total = pics = steps = 0
     by_name = {}
     with ThreadPoolExecutor(max_workers=max(1, args.j)) as pool:
-        for (t, c, lv, md, s), res in pool.map(run, runs):
-            name = f"track {t} car {c} level {lv} mode {md} {s if args.script else s.split(':')[0]}"
+        for run, res in pool.map(go, enumerate(runs)):
+            name = run["name"]
             if "error" in res:
                 print(f"{name}: FAILED\n{res['error']}", flush=True)
                 failed += 1

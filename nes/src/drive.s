@@ -1,6 +1,6 @@
 ; The car and its handling (fsub2/src/drive.asm, and Drive in fsub2/src/main.asm), as the
 ; original Game Boy's build has them (the IF DEF(DMG) sides), number for number:
-; tools/check_drive.py runs every step of a Game Boy race through this and compares.
+; tools/check_game.py runs Game Boy races through the whole game and compares the state after every picture.
 ;   wStage   the wheel's lock (8.8, signed): eases to its limit while a direction is held,
 ;            ever faster; fades when let go
 ;   wTurn    what the lock turns the car a step: lock x F-Zero's factor at this speed x the car's
@@ -114,9 +114,6 @@ wDirt:     .res 1           ; objects: frames of dirt drag left
 wAir:      .res 1           ; objects: off a jump pad, in the air
 wLanded:   .res 1           ; objects: the car came down this frame (written: cleared)
 wBoom:     .res 1           ; hud: frames since the car blew up (0: it has not)
-tSfxN:     .res 1           ; (the stubs below note what they were asked: tools/check_drive.py)
-tSfxLog:   .res 4
-tDamage:   .res 1
 ; (in main.s already: hKeys, hNewKeys, hDriven, wCar, wMode, wCurve3, wWind)
 
 STATE_DONE  = 2             ; hud
@@ -1044,8 +1041,15 @@ CarStats:
 ; One step of the car.
 ; ---------------------------------------------------------------------------------------
 .proc Drive
-.ifdef NODRIVE                              ; (to measure what a step costs: check_drive.py)
+.ifdef NODRIVE                              ; (what a step costs: a build with AFLAGS=-DNODRIVE)
     rts
+.endif
+.ifdef OBJTEST                              ; (check_objects.py's logic mode: its tape stands
+    lda tMode                               ; in for this module)
+    cmp #2
+    bne :+
+    rts
+:
 .endif
     jsr Handle                              ; the wheel and the speed
     jsr Slip                                ; the speed along where the car points
