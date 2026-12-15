@@ -182,6 +182,10 @@ def split_banks(rom):
             recs = [F.record(g, m, x, 0) for m, x in none[side]]
             for k, field in enumerate(("NT", "Row", "X", "Lo", "Base")):
                 put(f"None{side.upper()}{field}3", bytes(r[k] for r in recs))
+        rows, base, _half = g.gaps_split
+        put("GapRowT3", bytes(rows))
+        put("GapLoT3", bytes((r & 0x38) << 2 for r in rows))
+        put("GapBaseT3", bytes(base))
         rom.add(f"SPLIT{si}", b.done())
 
 

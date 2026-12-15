@@ -1551,7 +1551,7 @@ quad:
 ; GapLines) show the ground over again with no road (the third nametable's rows from GAP_ROW),
 ; slid so that the middle of those rows is where the middle of the road would be.  The Game
 ; Boy's GapScroll; tools/nesfin.py gap_scroll is this.
-.macro GAP_SCROLL buf
+.macro GAP_SCROLL buf, base, sfx, split
     .local each, next, done, lOn, both, rOn, set, far
     lda hGapN
     bne :+
@@ -1564,13 +1564,29 @@ quad:
     sbc #D_TOP
     tay                                     ; the line's index
 each:
+.if split
+    cpy #SPLIT_SIX                          ; (a line with no record of its own: nothing)
+    bcs :+
+    tya
+    lsr a
+    bcs next
+    bcc :++
+:   tya
+    sec
+    sbc #SPLIT_SIX
+    and #3
+    bne next
+:
+.else
     cpy #QUAD_FROM                          ; (a line with no record of its own: nothing)
     bcc :+
     tya
     eor #QUAD_FROM
     lsr a
     bcs next
-:   lda spanLH, y                           ; the left edge at x 1 or more (or no road)
+:
+.endif
+    lda spanLH, y                           ; the left edge at x 1 or more (or no road)
     cmp #3
     bcc rOn
     bne lOn
@@ -1608,25 +1624,30 @@ set:
     eor #$FF                                ; x = 128 - mid
     sec
     adc #128
-    sta buf + 2 * RECS + REC0, y
+    sta buf + 2 * RECS + base, y
     lsr a
     lsr a
     lsr a
-    ora GapLoT, y
-    sta buf + 3 * RECS + REC0, y
+    ora .ident(.concat("GapLoT", sfx)), y
+    sta buf + 3 * RECS + base, y
     lda #8
-    sta buf + REC0, y
-    lda GapRowT, y
-    sta buf + RECS + REC0, y
+    sta buf + base, y
+    lda .ident(.concat("GapRowT", sfx)), y
+    sta buf + RECS + base, y
+.if split
+    lda (finP), y                           ; (the picture's pairs of shades: combos)
+.else
     cpy #FAR_N
     bcs far
     lda (finP), y
     jmp :+
 far:
     lda (finQ), y
-:   clc
-    adc GapBaseT, y
-    sta buf + 4 * RECS + REC0, y
+:
+.endif
+    clc
+    adc .ident(.concat("GapBaseT", sfx)), y
+    sta buf + 4 * RECS + base, y
 next:
     iny
     tya
@@ -1644,7 +1665,7 @@ done:
     beq :+
     jmp FinalizeB
 :   FINALIZE bufA
-    GAP_SCROLL bufA
+    GAP_SCROLL bufA, REC0, "", 0
     rts
 .endproc
 
@@ -1714,7 +1735,7 @@ done:
 
 .proc FinalizeB
     FINALIZE bufB
-    GAP_SCROLL bufB
+    GAP_SCROLL bufB, REC0, "", 0
     rts
 .endproc
 
@@ -1750,7 +1771,8 @@ six:
     cpy #64
     beq :+
     jmp six
-:   rts
+:   GAP_SCROLL buf, base, "3", 1
+    rts
 .endmacro
 
 ; A = the player (0, 1)

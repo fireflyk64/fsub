@@ -307,12 +307,12 @@ def finalize(g, left, right, combos):
 GAP_ROW = 96
 
 
-def gap_tables(g):
+def gap_tables(g, split=False):
     """By line index: the gap row's nametable row, the band's first page, the road's half width
-    when it runs straight ahead."""
+    when it runs straight ahead (split: for a split screen's lines of three and six)."""
     rows, base, half = [], [], []
     for i, d in enumerate(range(D_TOP, D_END)):
-        n = 4 if i >= QUAD_FROM else 2
+        n = split_rows(i) if split else 4 if i >= QUAD_FROM else 2
         m = 2 * d - 1
         while g.bad_row(m, n):
             m -= 1
@@ -337,14 +337,14 @@ def gap_picture(g):
     return out
 
 
-def gap_scroll(g, recs, left, right, combos, gap):
-    """finalize()'s records with a gap's (gap: (first line d, how many)) put in.  The
-    assembly's GapScroll (after the Game Boy's gap_scroll)."""
+def gap_scroll(g, recs, left, right, combos, gap, split=False):
+    """finalize()'s records (split: finalize_split's) with a gap's (gap: (first line d, how
+    many)) put in.  The assembly's GapScroll (after the Game Boy's gap_scroll)."""
     if not gap or not gap[1]:
         return recs
-    rows, base, half = g.gaps
+    rows, base, half = g.gaps_split if split else g.gaps
     out = list(recs)
-    lines = [i for i in range(LINES) if has_record(i)]
+    lines = SPLIT_LINES if split else [i for i in range(LINES) if has_record(i)]
     for k, i in enumerate(lines):
         d = i + D_TOP
         if not gap[0] <= d < gap[0] + gap[1]:
@@ -376,6 +376,7 @@ def ground(style):
             g.fin = finalize_tables(g)
             g.far, g.near = stripe_rows(g)
             g.gaps = gap_tables(g)
+            g.gaps_split = gap_tables(g, True)
             g.split = split_tables(g)
             _grounds[s] = g
     return _grounds[style]

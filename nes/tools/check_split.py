@@ -53,17 +53,29 @@ def main():
     track = R.gb.load_tracks()[t]
     levels = R.gb.chunk_levels(track)
     g = F.ground(F.style_of(track))
+    gpx = F.gap_picture(g)
     pics = pickle.load(open(os.path.join(HERE, "..", "build", f"road{t}.pkl"), "rb"))[1]
     nes = Nes(rom)
     nes.labels(os.path.join(os.path.dirname(os.path.abspath(rom)), "fsub.lbl"))
     nes.start(wTrack=t, wLevel=2, wMode=2, wColour=0)
     checked = bad = badpix = 0
     pending = None
+    chunk = int(os.environ.get("CHUNK", "-1"))            # CHUNK=n: both cars put there at frame 200
+    gaps = 0
     for f in range(frames):
         nes.pad, nes.pad2 = steer(nes, 0), steer(nes, 1)
         nes.run()
-        if pending is not None and F.style_of(track) == "grass":
-            pending = None                          # (the wind moves the grass's cells: tools/check_grass.py)
+        if f == 200 and chunk >= 0:
+            for p in (0, 1):
+                if nes.peek("player") == p:
+                    nes.poke("wS", 0, 0, chunk)
+                else:
+                    a = nes.sym["zpSave"] - 0x6000 + (0x8000 if p else 0)
+                    nes.wram[a], nes.wram[a + 1], nes.wram[a + 2] = 0, 0, chunk
+        if pending is not None and (F.style_of(track) == "grass" or nes.wram[nes.sym["wSceneNow"] - 0x6000]
+                                    or nes.wram[nes.sym["wFadeLeft"] - 0x6000]):
+            pending = None                          # (the wind moves the grass's cells: tools/check_grass.py;
+                                                    # another scenery recolours the ground)
         if pending is not None and nes.peek("since") == 0 and nes.peek("back") != pending[0]:
             # the picture went up in this frame's blank: the next frame shows it
             nes.run()
@@ -73,12 +85,14 @@ def main():
                 k = 0
                 for i, (nt, m, x8, lo, bank) in zip(F.SPLIT_LINES, recs):
                     x = x8 | (256 if nt & 4 else 0)
+                    pic, m0 = (gpx, F.GAP_ROW) if nt & 8 else (g.px, 0)
+                    m -= m0
                     combo = bank - g.page0 - len(g.pairs) * g.band_of[m // 8]
                     sa, sb = g.pairs[combo]
                     lut = np.array([3 - g.c0, 2, 3 - sa, 3 - sb])
                     y0 = VIEW_TOP[p] + 3 * i // 2
                     for k2 in range(F.split_rows(i)):
-                        row = lut[g.px[m + k2, (np.arange(256) + x) % 512]]
+                        row = lut[pic[m + k2, (np.arange(256) + x) % pic.shape[1]]]
                         got = GREYS[frame[y0 + k2, :, 0]]
                         # (sprites drawn over the ground are not the ground's)
                         diff = (got != row)
@@ -98,6 +112,11 @@ def main():
                 left, right = R.render_spans(pics[pp["si"]][pp["cell"]], pp)
                 combos = F.combos(g, (S >> 12) & 255, (S >> 8) & 255)
                 want = F.finalize_split(g, left, right, combos)
+                gb = 0x8000 if p and nes.peek("player") != p else 0      # (their bank's copy)
+                ga = lambda nm: nes.wram[nes.sym[nm] - 0x6000 + (0x8000 if p else 0)]
+                gap = (ga("hGapD"), ga("hGapN"))
+                want = F.gap_scroll(g, want, left, right, combos, gap, split=True)
+                gaps += gap[1] > 0
                 got = [tuple(raw[fld * RECS + 1 + p + i] for fld in range(5)) for i in F.SPLIT_LINES]
                 for i, a, b in zip(F.SPLIT_LINES, got, want):
                     if a != b:
@@ -111,7 +130,7 @@ def main():
                     print(f"frame {f}: " + "; ".join(errs))
             pending = (back, views)
     print(f"check_split: track {t}: {checked} pictures, {bad} with records not the reference's, "
-          f"{badpix} whose ground on the screen is not its records' (lines over a fifth wrong)")
+          f"{badpix} whose ground on the screen is not its records' (lines over a fifth wrong); a gap in sight {gaps} times")
     return 1 if bad or badpix else 0
 
 
