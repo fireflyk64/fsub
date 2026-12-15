@@ -80,10 +80,14 @@ class Nes:
         if cmd == 15:                                   # GET_VARIABLE
             var = C.cast(data, C.POINTER(Variable))[0]
             val = self.options.get(var.key.decode())
-            if val is None:
+            if val is None:                             # (an option not given: say so, or the
+                C.cast(data, C.POINTER(Variable))[0].value = None   # core reads what was on its stack)
                 return False
             self._keep = C.create_string_buffer(val)
             C.cast(data, C.POINTER(Variable))[0].value = C.cast(self._keep, C.c_char_p)
+            return True
+        if cmd == 31:                                   # GET_SAVE_DIRECTORY
+            C.cast(data, C.POINTER(C.c_char_p))[0] = C.cast(self.sysdir, C.c_char_p)
             return True
         return False
 

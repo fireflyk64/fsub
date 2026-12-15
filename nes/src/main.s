@@ -398,8 +398,10 @@ OamPages: .byte >oamA, >oamB
 
     lda #>oamA
     sta oamPage
-    lda #1                                  ; RIVALS: ROOKIE to begin with
-    sta wLevel
+    lda #1                                  ; RIVALS: ROOKIE to begin with, COLOUR: the
+    sta wLevel                              ; afternoon (the Game Boy's starts at OFF)
+    lda #2
+    sta wColour
     jsr MapGame
     cli
     jmp Menu
