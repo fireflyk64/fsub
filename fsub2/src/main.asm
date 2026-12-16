@@ -679,6 +679,16 @@ ENDC
     ld hl, $8000
     ld bc, 64
     call Copy
+IF !DEF(DMG)
+    ld a, 1                                 ; every hull, for the rivals: in bank 1
+    ldh [rVBK], a
+    ld de, RivalTiles
+    ld hl, $8000
+    ld bc, RivalTiles.end - RivalTiles
+    call Copy
+    xor a
+    ldh [rVBK], a
+ENDC
 IF DEF(DMG)
     ld a, DMG_OBP0
     ldh [rOBP0], a
@@ -3384,6 +3394,10 @@ FwdTables:
 
 SECTION "graphics", ROMX, BANK[BANK_GFX]
 HeroTiles:  INCBIN "{GEN}/cars.bin"
+IF !DEF(DMG)
+RivalTiles: INCBIN "{GEN}/rivals.bin"       ; (VRAM bank 1: RIV_TILE16, RIV_TILE12)
+.end
+ENDC
 CarTiles:   INCBIN "{GEN}/car.bin"
 .end
 ObjPal:     INCBIN "{GEN}/objpal.bin"
@@ -3475,6 +3489,9 @@ wPic:   ds 256                              ; the picture's two chains, copied o
 
 SECTION "rivals", WRAM0[$C600]
 wRivals:   ds R_SIZE * NUM_RIVALS
+IF !DEF(DMG)
+wRivHull:  ds 8                             ; each rival's hull: its 16 px tile in bank 1 (InitRivals)
+ENDC
 wSegZ:     ds 2 * NSEG                      ; the road ahead by chunk: depth at its start,
 wSegPhi:   ds 2 * NSEG                      ; heading against the view there (steps, 8.8),
 wSegC:     ds NSEG                          ; its curve

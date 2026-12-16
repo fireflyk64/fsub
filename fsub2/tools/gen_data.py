@@ -1412,6 +1412,11 @@ def build():
     put("menu_font.bin", b"".join(tile_bytes(font, i % 13, i // 13) for i in range(26)))
     put("result.bin", result_glyphs())
     put("cars.bin", b"".join(sprite_tiles(f"car_{n}.png") for n in ("arrow", "hornet", "bison", "comet")))
+    # the Color's rivals' hulls, in VRAM bank 1 from $8000 (tiles 0..15: the four 16 px cars as
+    # above; 16..23: each one's 12 px left half, drawn mirrored as rival_12px.png is)
+    put("rivals.bin", b"".join(sprite_tiles(f"car_{n}.png") for n in ("arrow", "hornet", "bison", "comet"))
+        + sprite_tiles("rival_12px.png", 1)
+        + b"".join(sprite_tiles(f"rival_12px_{n}.png", 1) for n in ("hornet", "bison", "comet")))
     put("brake.bin", phys["brake_per_frame_256ths"])
 
     with open(os.path.join(BUILD, "data.inc"), "w") as f:

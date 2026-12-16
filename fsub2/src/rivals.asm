@@ -106,6 +106,32 @@ MulU8:
     ret
 
 InitRivals:
+IF !DEF(DMG)
+    ld a, [wCar]                            ; each rival's hull: the slowest backmarker the
+    ld c, a                                 ; player's own, the other six the other three in
+    add a                                   ; turn (two of every hull on the grid, the
+    add a                                   ; player's included)
+    ld hl, wRivHull
+    ld [hl+], a
+    ld b, 0
+    ld e, NUM_RIVALS - 1
+.hull
+    ld a, c
+    add b
+    inc a
+    and 3
+    add a
+    add a                                   ; its 16 px tile (bank 1)
+    ld [hl+], a
+    inc b
+    ld a, b
+    cp 3
+    jr nz, .hullNext
+    ld b, 0
+.hullNext
+    dec e
+    jr nz, .hull
+ENDC
     ld de, RivalStart
     ld hl, wRivals
     ld bc, R_SIZE * NUM_RIVALS
@@ -1105,6 +1131,7 @@ ENDC
     ld [de], a
     inc e
     jr .emitted
+IF DEF(DMG)
 .size12
     add HORIZON_Y + 16 - 10
     ld h, a
@@ -1119,6 +1146,41 @@ ENDC
     ld c, 0
     ld l, 2
     ldh a, [hRpal]
+ELSE                                        ; the Color: the rival's own hull, from bank 1
+.size12
+    add HORIZON_Y + 16 - 10
+    call .hull
+    srl a                                   ; its 12 px half: tile 16 + 2 x the hull
+    add 16
+    ld c, a
+    ld l, a
+    ldh a, [hRpal]
+    or OAMF_XFLIP
+    jr .pair
+.size16
+    add HORIZON_Y + 16 - 8
+    call .hull
+    ld c, a
+    add 2
+    ld l, a
+    ldh a, [hRpal]
+    jr .pair
+.hull                                       ; a = y -> h = y, a = the hull's 16 px tile, and
+    ld c, a                                 ; both halves' flags to bank 1
+    ldh a, [hRpal]
+    or OAMF_BANK1
+    ldh [hRpal], a
+    ldh a, [hRiv]
+    swap a
+    add LOW(wRivHull)
+    ld l, a
+    ld h, HIGH(wRivHull)
+    ld a, c
+    ld c, [hl]
+    ld h, a
+    ld a, c
+    ret
+ENDC
 .pair                                       ; h = y, c / l = tiles, a = the right half's flags
     ldh [hRw], a
     push hl
@@ -1864,8 +1926,19 @@ FinishSprites:
     jr .text
 .d12
     add HORIZON_Y + 16 - 10
+IF DEF(DMG)
     ld hl, (4 << 8) | 4
     ld c, OAMF_XFLIP
+ELSE
+    ld h, a                                 ; the Color: the player's own hull's 12 px half
+    ld a, [wCar]
+    add a
+    add 16
+    ld l, a
+    ld a, h
+    ld h, l
+    ld c, OAMF_XFLIP | OAMF_BANK1
+ENDC
     jr .two
 .d16
     add HORIZON_Y + 16 - 8
@@ -1882,7 +1955,12 @@ FinishSprites:
     ld a, h
     ld [de], a
     inc e
+IF DEF(DMG)
     xor a
+ELSE
+    ld a, c                                 ; (the left half from the right's bank)
+    and OAMF_BANK1
+ENDC
     ld [de], a
     inc e
     pop af
