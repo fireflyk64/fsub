@@ -13,8 +13,9 @@
 ;
 ; A packet, the same layout both ways:
 ;   0  %1ttt_ttgw  sync (the only byte with bit 7 set): t = track (bits 2-4), g = which race
-;                  (it flips when that player starts the race again), w = 0
-;   1  position bits 0-6        2  bits 7-13      3  bits 14-15, then x bit 7, f2, state (2 bits)
+;                  (it flips when that player starts the race again), w = the car's bit 0
+;   1  position bits 0-6        2  bits 7-13      3  bits 14-15, then x bit 7, f2, state (2
+;                                                    bits), the car's bit 1
 ;   4  x bits 0-6
 ;   5  rival distance bits 0-6  6  bits 7-13      7  its lane, the level (3 bits; 0: no rival), f0-1
 ;   8  sum of 1..7, 7 bits
@@ -22,6 +23,8 @@
 ; rival's distance is ahead of the sender's car (14 bits signed) and its lane is the one it
 ; makes for: 0..3 for -33, -11, 11, 33.  f is the sender's count of frames driven (3 bits),
 ; so that the other side knows how far the cars went in how many frames, network or not.
+; The car (wCar) is sent by the Color only, which draws the other player and their rival in
+; its hull; the original Game Boy sends 0 there (the ARROW) and reads nothing of it.
 ; (fsub's packet has 0 in those bits; the rest is fsub's own.)
 
 SECTION "link frame", ROMX, BANK[BANK_TAB]  ; (called with that bank in: the main loop's between
@@ -60,6 +63,9 @@ LinkIdle:
     ld [wLinked], a
     xor a
     ld [wGen], a
+IF !DEF(DMG)
+    ld [wTheirHull], a                      ; (the ARROW until their first packet says)
+ENDC
     dec a
     ld [wTheirGen], a                       ; (not heard yet)
     jp Start
@@ -259,6 +265,12 @@ BuildPacket:
     add a
     or c
     or $80
+IF !DEF(DMG)
+    ld c, a                                 ; (the car's bit 0)
+    ld a, [wCar]
+    and 1
+    or c
+ENDC
     ld [hl+], a
     call Position                           ; de = where we are
     ld a, d
@@ -284,6 +296,14 @@ BuildPacket:
     and 4
     add a
     or b
+IF !DEF(DMG)
+    ld b, a                                 ; (the car's bit 1: bit 6)
+    ld a, [wCar]
+    and 2
+    swap a
+    add a
+    or b
+ENDC
     ld [hl+], a
     ld a, e
     and $7F
@@ -432,6 +452,22 @@ LinkApply:
     ld [wLevel], a
     jp Start
 .place
+IF !DEF(DMG)
+    ld a, [wRemote + 3]                     ; their car: its hull for them and their rival
+    rrca                                    ; (the 16 px tile, 4 x the car)
+    rrca
+    rrca
+    and 8
+    ld b, a
+    ld a, [wRemote]
+    rlca
+    rlca
+    and 4
+    or b
+    ld [wTheirHull], a
+    ld [wRivHull + 1], a
+    ld [wRivHull + 2], a
+ENDC
     ld a, [wRemote + 7]                     ; frames they drove since the packet before
     rlca
     rlca

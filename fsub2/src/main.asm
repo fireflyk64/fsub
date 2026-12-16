@@ -711,6 +711,28 @@ ELSE
     ldh [rOCPD], a
     dec b
     jr nz, .objPal
+    ld a, [wLinked]                         ; linked, the console that answered swaps its
+    cp LINK_SLAVE                           ; own livery (0) and the other player's (6): the
+    jr nz, .objOwn                          ; caller is white and the other orange on both
+    ld de, -64 + 6 * 8                      ; screens
+    add hl, de
+    ld a, BCPSF_AUTOINC | 0
+    call .objPal8
+    ld de, -6 * 8 - 8
+    add hl, de
+    ld a, BCPSF_AUTOINC | 6 * 8
+    call .objPal8
+    jr .objOwn
+.objPal8                                    ; 8 bytes at hl to OBJ palette byte a
+    ldh [rOCPS], a
+    ld b, 8
+.objPal8b
+    ld a, [hl+]
+    ldh [rOCPD], a
+    dec b
+    jr nz, .objPal8b
+    ret
+.objOwn
 ENDC
 
     ; --- the track: its bank, where its road pictures start, its tables and pictures
@@ -3491,6 +3513,7 @@ SECTION "rivals", WRAM0[$C600]
 wRivals:   ds R_SIZE * NUM_RIVALS
 IF !DEF(DMG)
 wRivHull:  ds 8                             ; each rival's hull: its 16 px tile in bank 1 (InitRivals)
+wTheirHull: ds 1                            ; linked: the other player's (LinkApply)
 ENDC
 wSegZ:     ds 2 * NSEG                      ; the road ahead by chunk: depth at its start,
 wSegPhi:   ds 2 * NSEG                      ; heading against the view there (steps, 8.8),

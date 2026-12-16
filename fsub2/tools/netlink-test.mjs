@@ -114,6 +114,9 @@ run(240);
 // Both pick LINK (and A the third track); then Start brings up the race screen ("2P").
 for (const gb of [A, B]) { tap(gb, "down"); tap(gb, "down"); tap(gb, "down"); tap(gb, "right"); tap(gb, "right"); }   // (TRACK, CAR, RIVALS, MODE)
 tap(A, "up"); tap(A, "up"); tap(A, "up"); tap(A, "right"); tap(A, "right");
+tap(A, "down"); tap(A, "right");                        // A flies the HORNET (car 1), B the BISON (2)
+tap(B, "up"); tap(B, "up"); tap(B, "right"); tap(B, "right");
+check("menu: A the HORNET, B the BISON", H(A, "wCar") === 1 && H(B, "wCar") === 2, [H(A, "wCar"), H(B, "wCar")]);
 check("menu: both in link mode, A on track 2", H(A, "wMode") === 2 && H(B, "wMode") === 2 && H(A, "wTrack") === 2 && H(B, "wTrack") === 0, [H(A, "wMode"), H(B, "wMode"), H(A, "wTrack"), H(B, "wTrack")]);
 A.cable.plug(true); B.cable.plug(false);
 tap(A, "start"); tap(B, "start"); run(90);
@@ -126,6 +129,11 @@ tap(A, "start", 2); run(30);
 check("A's call taken: A clocks, B answers", linked().join() === "1,2" && A.cable.state === "master" && B.cable.state === "slave", [linked(), A.cable.state, B.cable.state]);
 run(60);
 check("B follows the caller's track", H(B, "wTrack") === 2, H(B, "wTrack"));
+if (sym.wRivHull) {   // (the Color: each player and their own rival in that player's hull, on both screens)
+  const hulls = (gb) => [0, 1, 2].map((r) => gb.rd(sym.wRivHull + r) / 4);
+  check("hulls: on A's screen its rival a HORNET, B and B's rival BISONs; on B's the other way round",
+    hulls(A).join() === "1,2,2" && hulls(B).join() === "2,1,1", [hulls(A), hulls(B)]);
+}
 shot("grid");
 if (process.env.DUMP) for (const gb of [A, B]) console.log(gb.name, "grid: rec(frac,lo,hi,a,d,x,laps,flag)", [0, 1, 2].map((r) => [0, 1, 2, 5, 9, 10, 11, 15].map((o) => gb.rd(sym.wRivals + r * 16 + o)).join(",")).join(" | "), "wA", signed(gb.rd(sym.wA + 1)), "state", H(gb, "wState"), "\n   oam", [...Array(12).keys()].map((i) => [0, 1, 2, 3].map((o) => gb.rd(sym.wOam + i * 4 + o)).join(",")).join(" "), "used", H(gb, "wOamUsed"));
 check("side by side on the grid: A left, B right", signed(A.rd(sym.wA + 1)) < 0 && signed(B.rd(sym.wA + 1)) > 0, [signed(A.rd(sym.wA + 1)), signed(B.rd(sym.wA + 1))]);

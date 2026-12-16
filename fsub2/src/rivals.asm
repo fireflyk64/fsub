@@ -245,6 +245,11 @@ LinkGrid:
     ld [wRivals + R_SIZE + R_PAL], a
     ld a, 6 | RIVAL_OBP                     ; the other player's livery
     ld [wRivals + 2 * R_SIZE + R_PAL], a
+IF !DEF(DMG)
+    ld a, [wTheirHull]                      ; the other player and their rival in their hull
+    ld [wRivHull + 1], a                    ; (LinkApply keeps it up to date)
+    ld [wRivHull + 2], a
+ENDC
     ld hl, wRivals + 2 * R_SIZE             ; the other player, on the grid beside us
     xor a
     ld [hl+], a
