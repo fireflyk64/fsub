@@ -29,7 +29,7 @@ ROW_MAX = 234                       # the last row a line is given (the rows aft
 # the even lines have a record, and its three scanlines after the first show the next three
 # rows of the picture.  (64: none.  The edges near the car are all but straight, and the
 # line interrupt and the spans-to-scroll pass are a third of the machine.)
-QUAD_FROM = int(os.environ.get("QUAD_FROM", "28"))
+QUAD_FROM = int(os.environ.get("QUAD_FROM", "40"))
 FULL_ROW = NG.FULL_ROW
 
 

@@ -101,8 +101,10 @@ GRID_SHAKE = 2                  ; ... and up and down on the grid
 WRECK_HALF = 6                  ; the wreck's two halves: their middles from the car's
 SHADOW_Y   = HERO_Y + 1
 
-RivPal:                         ; a livery (R_PAL's low bits: 1..6) -> the shape's palette
-    .byte 1, 1, 2, 3, 1, 2, 3, 1
+RivPal:                         ; a livery (R_PAL's low bits: 1..6: the Color's red, blue,
+    .byte 1, 1, 1, 3, 2, 2, 3, 1  ; yellow (white here), green, purple, orange) -> the palette
+RivVar:                         ; ... and the shapes' copy: the body in its colour 1 or 2
+    .byte RIV_A, RIV_A, RIV_B, RIV_B, RIV_A, RIV_B, RIV_A, RIV_A
 
 .if .defined(RIVTEST) .or .defined(OBJTEST)
 ; ----------------------------------------------------------------------------------------
@@ -928,6 +930,10 @@ MODE_LINK = 2
     tay
     lda RivPal, y
     sta shPal
+    lda rvShape                             ; (the livery's copy of the shape)
+    clc
+    adc RivVar, y
+    sta rvShape
     lda rvX
     sta shX
     sec

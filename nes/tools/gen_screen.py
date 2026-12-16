@@ -195,16 +195,18 @@ def track_screen(t, track, mm, ids):
 
 
 def sprite_palettes(colour):
-    """The sprites' four palettes: the player's car (white, grey, black), then three liveries
-    (body, shade, black): the Game Boy's red, green and yellow; the third is the patches' too
-    (light, dirt, black).  In grey with COLOUR OFF."""
+    """The sprites' four palettes: the player's car (white, grey, black), then two liveries
+    each (body, body, black: a rival's shade is black), the Color's red and blue, green and
+    purple, orange and white (in yellow's place); the energy cells' bright colour is each
+    one's first (red, green, amber), the recharge patch the green, and the third is the
+    patches' too (the dirt orange, the light white).  In grey with COLOUR OFF."""
     n = lambda c: nes_colour(*c)
     if not colour:
-        return [0x0F, 0x30, 0x2D, 0x0F, 0x0F, 0x10, 0x2D, 0x0F, 0x0F, 0x3D, 0x00, 0x0F, 0x0F, 0x30, 0x00, 0x0F]
+        return [0x0F, 0x30, 0x2D, 0x0F, 0x0F, 0x10, 0x00, 0x0F, 0x0F, 0x3D, 0x2D, 0x0F, 0x0F, 0x00, 0x30, 0x0F]
     return [0x0F, 0x30, 0x2D, 0x0F,
-            0x0F, n((31, 12, 8)), n((14, 4, 4)), 0x0F,
-            0x0F, n((10, 28, 10)), n((3, 12, 4)), 0x0F,
-            0x0F, n((31, 29, 12)), n((16, 10, 4)), 0x0F]
+            0x0F, n((31, 12, 8)), n((8, 20, 31)), 0x0F,
+            0x0F, n((10, 28, 10)), n((28, 12, 30)), 0x0F,
+            0x0F, n((31, 20, 6)), 0x30, 0x0F]
 
 
 def palette_sets():

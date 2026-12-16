@@ -350,7 +350,8 @@ def nes_cars(nes, c):
     """The NES's, from the PutShape calls noted: [(kind, size, x, ground scanline, lean, pal)]."""
     n = nes.peek("tRivLogN")
     log = nes.peek("tRivLog", 6 * 20)
-    sizes = {c["SH_RIV24"]: 24, c["SH_RIV18"]: 18, c["SH_RIV12"]: 12, c["SH_RIV6"]: 6}
+    sizes = {c["SH_RIV24"] + v: 24 for v in (0, c["RIV_A"], c["RIV_B"])}     # (a livery's copy too)
+    sizes.update({c[f"SH_RIV{n}"] + v: n for n in (18, 12, 6) for v in (0, c["RIV_A"], c["RIV_B"])})
     under = {24: c["RIV_Y24"], 18: c["RIV_Y18"], 12: c["RIV_Y12"], 6: c["RIV_Y6"]}
     out = []
     for i in range(n):

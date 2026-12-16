@@ -29,8 +29,10 @@ the road the same road.
   from a vanishing point, one row for each depth; a bigger window on it is more rows (240)
   and more width (512: the console's two nametables side by side; the MMC5 puts its own RAM
   under them as a third, for the sky, the course map, the bar).
-* **A ground line is a pair of scanlines** (64 lines); from line 34 down a line of four
-  (QUAD_FROM: the edges near the car are all but straight).  The scroll is set by the MMC5's
+* **A ground line is a pair of scanlines** (64 lines); from line 40 down a line of four
+  (QUAD_FROM: its three scanlines after the first are the next rows of the picture, a road
+  seen straight on, so an edge is out by its slant from that: line 28 was the first, and the
+  edges were jagged; every line a pair, RING ROAD is late too often).  The scroll is set by the MMC5's
   line interrupt (`Irq` in `src/main.s`): `$2006` and `$2005` (the row) at once, the tile
   page (`$512B`), `$2005` (x) and `$2006` in the line's horizontal blank.  The scanlines after
   a line's first show the picture's next rows: the next wider road.  In Mesen the picture is
