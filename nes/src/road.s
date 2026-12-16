@@ -59,6 +59,7 @@ wX0:     .res 1             ; the walk: x, 16.8
 wX1:     .res 1
 wX2:     .res 1
 wSl:     .res 2             ; |slope|, 8.8
+wNg:     .res 2             ; 65536 - |slope| (the one-player walk down)
 wN1:     .res 1
 wDd:     .res 2
 wDx:     .res 2
@@ -953,7 +954,7 @@ out:
 .macro CHAIN spanLo, spanHi, noneLo, noneHi
     .local next, vertex, marker, end, gap, hold, holda, modeHold, lines, noLines, fromNone
     .local fill, fillLoop, fillDone, setCur, walk, up, down, upLoop, downLoop, upNext, downNext
-    .local walkDone, flat, endFill, endNone, endLoop, endDone, clampN, ddOk, slopeOk, slopeMax
+    .local walkDone, upGo, upCarry, downBorrow, flat, endFill, endNone, endLoop, endDone, clampN, ddOk, slopeOk, slopeMax
     .local pre, preDone, preUp, accDone, noHi, holdFill, holdLoop, holdDone, holdTop, setCurJ, splitW, splitDown
     lda #D_TOP
     sta cN
@@ -1109,47 +1110,63 @@ walk:
     bit splitOn                             ; (a split screen: the lines with records only)
     bpl :+
     jmp splitW
-:   ldx wX1
-    bit wDir
-    bmi downLoop
-upLoop:
-    txa
-    sta spanLo - D_TOP, y
-    lda wX2
-    sta spanHi - D_TOP, y
-    lda wX0
+:   ldx wX1                                 ; (x's middle byte in X; the carry clear at each
+    bit wDir                                ; add: cpy leaves it so while there are lines)
+    bpl upGo
+    lda wSl                                 ; x falls: x + (65536 - slope), the top byte
+    ora wSl + 1                             ; taken one when nothing carries (no slope: as up)
+    beq upGo
+    sec
+    lda #0
+    sbc wSl
+    sta wNg
+    lda #0
+    sbc wSl + 1
+    sta wNg + 1
     clc
-    adc wSl
-    sta wX0
-    txa
-    adc wSl + 1
-    tax
-    bcc upNext
-    inc wX2
-upNext:
-    iny
-    cpy wN1
-    bne upLoop
-    jmp fillDone
 downLoop:
     txa
     sta spanLo - D_TOP, y
     lda wX2
     sta spanHi - D_TOP, y
     lda wX0
-    sec
-    sbc wSl
+    adc wNg
     sta wX0
     txa
-    sbc wSl + 1
+    adc wNg + 1
     tax
-    bcs downNext
-    dec wX2
+    bcc downBorrow
 downNext:
     iny
     cpy wN1
     bne downLoop
     jmp fillDone
+downBorrow:
+    dec wX2
+    jmp downNext
+upGo:
+    clc
+upLoop:
+    txa
+    sta spanLo - D_TOP, y
+    lda wX2
+    sta spanHi - D_TOP, y
+    lda wX0
+    adc wSl
+    sta wX0
+    txa
+    adc wSl + 1
+    tax
+    bcs upCarry
+upNext:
+    iny
+    cpy wN1
+    bne upLoop
+    jmp fillDone
+upCarry:
+    inc wX2
+    clc
+    bcc upNext
 splitW:                                     ; (x as the line by line walk has it: the same sums)
     jsr SplitSlopes
 :   cpy wN1                                 ; on to the first line with a record
@@ -1478,23 +1495,19 @@ SplitGapT:                                  ; by line: 0 if it has a record, els
 ; One line.  Y = the line (0..63); stripe: the zero page pointer its pair of shades is read by.
 .macro FIN_LINE recNT, recRow, recX, recLo, recBank, stripe, RowW, RowXB, sfx
     .local slowL, slowR, noneR, noneL, full, right, store, done, leftX, rightX, lpage1, rpage1
+    .local slowLJ, slowRJ, noneRJ, out
     lda spanLH, y
     cmp #3
-    beq :+
-    jmp slowL
-:   lda spanRH, y
+    bne slowLJ
+    lda spanRH, y
     cmp #3
-    beq :+
-    jmp slowR
-:   sec                                     ; both edges on the screen
-    lda spanRL, y
+    bne slowRJ
+    lda spanRL, y                           ; (the carry set: both 3)
     sbc spanLL, y
-    beq :+
-    bcs :++
-:   jmp noneR
-:   tax
-    lda RowXB, x                            ; x = xb[w] - l (a borrow: the right half)
-    sec
+    beq noneRJ
+    bcc noneRJ
+    tax
+    lda RowXB, x                            ; (the carry set)
     sbc spanLL, y
     sta recX + REC0, y
     sta finX
@@ -1503,7 +1516,25 @@ SplitGapT:                                  ; by line: 0 if it has a record, els
     and #4
     sta recNT + REC0, y
     lda RowW, x
-    jmp store
+    sta recRow + REC0, y
+    tax
+    lda finX
+    lsr a
+    lsr a
+    lsr a
+    ora RowLo, x
+    sta recLo + REC0, y
+    lda RowBase, x
+    clc
+    adc (stripe), y
+    sta recBank + REC0, y
+    jmp out
+slowLJ:
+    jmp slowL
+slowRJ:
+    jmp slowR
+noneRJ:
+    jmp noneR
 
 slowL:
     bcc :+                                  ; the left edge is off the right of the screen
@@ -1638,6 +1669,7 @@ done:
     clc
     adc (stripe), y
     sta recBank + REC0, y
+out:
 .endmacro
 
 .segment "REND"

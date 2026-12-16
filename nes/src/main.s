@@ -752,6 +752,11 @@ OamPages: .byte >oamA, >oamB
     bit splitOn
     bpl :+
     jmp SplitPicture
+:   bit preDone                             ; (the steps made while the last picture waited:
+    bpl :+                                  ; it is up now, the frame between's slide for it)
+    jsr MapGame
+    jsr MidPost
+    jmp @draw
 :   lda steps
     bne :+
     lda #PIC_FRAMES
@@ -771,6 +776,8 @@ OamPages: .byte >oamA, >oamB
 @steps:
     jsr GameSteps
 @draw:
+    lda #0
+    sta preDone
     lda idle
     sta tIdle
     lda idle + 1
@@ -795,6 +802,45 @@ OamPages: .byte >oamA, >oamB
     inc tDone
     lda #1
     sta ready
+    ; The next picture's steps, while this one waits to go up (as SplitPicture): as many as
+    ; the frames it will have stood (the vertical blank's count + 1, PIC_FRAMES at least), or
+    ; the count the blank has already set (it has gone up)
+    lda tMode
+    ora preOff                              ; (tools/check_grass.py: the game as drawn)
+    bne @main
+:   lda hMid                                ; (the last frame between applied first: its
+    bne :-                                  ; numbers are made again)
+    lda since
+    ldx ready
+    beq @up
+    clc
+    adc #1
+    cmp #PIC_FRAMES
+    bcs @pre
+    lda #PIC_FRAMES
+    bne @pre
+@up:
+    lda steps
+@pre:
+    sta hSteps
+    sta hStepsN
+    jsr ReadKeys
+    jsr MapGame
+    lda hKeys                               ; (Select and Start: the menu, left to the
+    and #PADF_SELECT | PADF_START           ; picture's turn)
+    cmp #PADF_SELECT | PADF_START
+    beq @main
+    jsr UpdateHud
+    jsr UpdateMap
+    jsr RaceKeys
+    lda #$80
+    sta preNow
+    jsr GameSteps
+    lda #0
+    sta preNow
+    lda #$80
+    sta preDone                             ; (up already or not: @play's MidPost)
+@main:
     jmp Main
 .endproc
 
@@ -810,6 +856,9 @@ OamPages: .byte >oamA, >oamB
     ora splitOn
     bne :+
     jsr MidNote
+    bit preNow                              ; (made ahead: MidPost once the picture is up)
+    bmi :+
+    jsr MidPost
 :
     jsr RaceRules
     jsr MoveRivals
