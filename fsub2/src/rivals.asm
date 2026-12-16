@@ -243,7 +243,11 @@ LinkGrid:
     ld [wRivals + R_SIZE + R_FLAG], a
     ld a, 3 | RIVAL_OBP                     ; (the same livery as on its own screen)
     ld [wRivals + R_SIZE + R_PAL], a
+IF DEF(DMG)
     ld a, 6 | RIVAL_OBP                     ; the other player's livery
+ELSE
+    ld a, 1                                 ; the other player's livery: red (no rival of
+ENDC                                        ; that colour races linked)
     ld [wRivals + 2 * R_SIZE + R_PAL], a
 IF !DEF(DMG)
     ld a, [wTheirHull]                      ; the other player and their rival in their hull

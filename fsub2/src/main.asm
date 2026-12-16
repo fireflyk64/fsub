@@ -712,15 +712,15 @@ ELSE
     dec b
     jr nz, .objPal
     ld a, [wLinked]                         ; linked, the console that answered swaps its
-    cp LINK_SLAVE                           ; own livery (0) and the other player's (6): the
-    jr nz, .objOwn                          ; caller is white and the other orange on both
-    ld de, -64 + 6 * 8                      ; screens
+    cp LINK_SLAVE                           ; own livery (0) and the other player's (1): the
+    jr nz, .objOwn                          ; caller is white and the other red on both
+    ld de, -64 + 8                          ; screens
     add hl, de
     ld a, BCPSF_AUTOINC | 0
     call .objPal8
-    ld de, -6 * 8 - 8
+    ld de, -16
     add hl, de
-    ld a, BCPSF_AUTOINC | 6 * 8
+    ld a, BCPSF_AUTOINC | 8
     call .objPal8
     jr .objOwn
 .objPal8                                    ; 8 bytes at hl to OBJ palette byte a
