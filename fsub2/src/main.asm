@@ -3395,7 +3395,7 @@ FwdTables:
 SECTION "graphics", ROMX, BANK[BANK_GFX]
 HeroTiles:  INCBIN "{GEN}/cars.bin"
 IF !DEF(DMG)
-RivalTiles: INCBIN "{GEN}/rivals.bin"       ; (VRAM bank 1: RIV_TILE16, RIV_TILE12)
+RivalTiles: INCBIN "{GEN}/rivals.bin"       ; (VRAM bank 1: every hull at 16, 12, 8 and 4 px)
 .end
 ENDC
 CarTiles:   INCBIN "{GEN}/car.bin"

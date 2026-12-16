@@ -1112,11 +1112,27 @@ ENDC
     cp RIV_D8
     jr nc, .size8
     add HORIZON_Y + 16 - 13
+IF DEF(DMG)
     ld c, 8
+ELSE
+    call .hull                              ; (the Color: its own hull, 4 px: tile 32 + 2 x it)
+    srl a
+    add 32
+    ld c, a
+    ld a, h
+ENDC
     jr .single
 .size8
     add HORIZON_Y + 16 - 12
+IF DEF(DMG)
     ld c, 6
+ELSE
+    call .hull                              ; (8 px: tile 24 + 2 x the hull)
+    srl a
+    add 24
+    ld c, a
+    ld a, h
+ENDC
 .single
     ld [de], a
     inc e
@@ -1877,7 +1893,11 @@ DEF TEXT_DROP   EQU 16                      ; frames it falls for, two pixels a 
 FinishSprites:
     ld a, [wDepart]
     dec a
+IF DEF(DMG)
     jr nz, .text
+ELSE
+    jp nz, .text
+ENDC
     ld a, [wGone + 1]
     ld c, a
     ld a, [wGone + 2]
@@ -1904,10 +1924,25 @@ FinishSprites:
     jr nc, .d16
     cp RIV_D12
     jr nc, .d12
+IF DEF(DMG)
     ld h, 8
     cp RIV_D8
     jr c, .one
     ld h, 6
+ELSE
+    ld c, a                                 ; the Color: the player's own hull, 4 px (tile
+    ld a, [wCar]                            ; 32 + 2 x it) or 8 px (24 + 2 x it), bank 1
+    add a
+    add 32
+    ld h, a
+    ld a, c
+    cp RIV_D8
+    jr c, .one
+    ld a, h
+    sub 8
+    ld h, a
+    ld a, c
+ENDC
     add 1
 .one
     add HORIZON_Y + 16 - 13
@@ -1920,7 +1955,11 @@ FinishSprites:
     ld a, h
     ld [de], a
     inc e
+IF DEF(DMG)
     xor a
+ELSE
+    ld a, OAMF_BANK1
+ENDC
     ld [de], a
     inc e
     jr .text

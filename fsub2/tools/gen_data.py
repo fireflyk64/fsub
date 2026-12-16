@@ -1413,10 +1413,15 @@ def build():
     put("result.bin", result_glyphs())
     put("cars.bin", b"".join(sprite_tiles(f"car_{n}.png") for n in ("arrow", "hornet", "bison", "comet")))
     # the Color's rivals' hulls, in VRAM bank 1 from $8000 (tiles 0..15: the four 16 px cars as
-    # above; 16..23: each one's 12 px left half, drawn mirrored as rival_12px.png is)
+    # above; 16..23: each one's 12 px left half, drawn mirrored as rival_12px.png is; then the
+    # 8 px and 4 px ones, whole)
     put("rivals.bin", b"".join(sprite_tiles(f"car_{n}.png") for n in ("arrow", "hornet", "bison", "comet"))
         + sprite_tiles("rival_12px.png", 1)
-        + b"".join(sprite_tiles(f"rival_12px_{n}.png", 1) for n in ("hornet", "bison", "comet")))
+        + b"".join(sprite_tiles(f"rival_12px_{n}.png", 1) for n in ("hornet", "bison", "comet"))
+        + b"".join(sprite_tiles("rival_8px.png" if n == "arrow" else f"rival_8px_{n}.png", 1)
+                   for n in ("arrow", "hornet", "bison", "comet"))       # 24..31: 8 px
+        + b"".join(sprite_tiles("rival_4px.png" if n == "arrow" else f"rival_4px_{n}.png", 1)
+                   for n in ("arrow", "hornet", "bison", "comet")))      # 32..39: 4 px
     put("brake.bin", phys["brake_per_frame_256ths"])
 
     with open(os.path.join(BUILD, "data.inc"), "w") as f:
