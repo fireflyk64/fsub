@@ -80,8 +80,10 @@ oamB:    .res 256
 BANK_OFF = $200
 bufA: .res 256
 bufB: .res 256
+.ifndef SOLO
 bankA: .res 256
 bankB: .res RECS
+.endif
 
 .segment "WBSS"
 wTrack:  .res 1             ; the menu's lines, in its order (kept from race to race)
@@ -100,7 +102,11 @@ wThings: .res 64            ; the scenery (bit 7: ice)
 wWind:   .res 64
 wScenery: .res 64
 
+.ifdef SOLO
+.include "solo.inc"
+.else
 .include "road.s"
+.endif
 .include "sprites.s"
 .include "drive.s"
 .include "rivals.s"
@@ -111,6 +117,9 @@ wScenery: .res 64
 .include "menu.s"
 .include "scene.s"
 .include "bar.s"
+.ifdef SOLO
+.include "solo.s"
+.else
 .include "mid.s"
 .include "split.s"
 .include "grass.s"
@@ -506,6 +515,8 @@ OamPages: .byte >oamA, >oamB
     jmp Menu
 .endproc
 
+.endif
+
 ; copy X pages from (src) to (dst)
 .proc CopyPages
     ldy #0
@@ -523,6 +534,7 @@ OamPages: .byte >oamA, >oamB
 ; ----------------------------------------------------------------------------------------
 ; A = the track: its bank, its bends, its ground's picture (the screen must be off)
 ; ----------------------------------------------------------------------------------------
+.ifndef SOLO
 .proc LoadTrack
     cmp #TRACKS
     bcc :+
@@ -613,6 +625,8 @@ OamPages: .byte >oamA, >oamB
     jmp MusicStart
 .endproc
 
+.endif
+
 ; palSet = the 32 colours of the track's scenery A (0..2) at the menu's COLOUR
 ; (PalSets is 32 bytes for each track, COLOUR, scenery; the game's bank is put back at $8000)
 .proc LoadPalSet
@@ -651,6 +665,7 @@ OamPages: .byte >oamA, >oamB
 ; ----------------------------------------------------------------------------------------
 ; One picture into the back buffer
 ; ----------------------------------------------------------------------------------------
+.ifndef SOLO
 .macro EDGE_RECS buf
     ; below the course map and below the bar: the blank rows; the sky, the far band, the bar
     lda #8                                  ; (all in the third nametable)
@@ -905,11 +920,14 @@ OamPages: .byte >oamA, >oamB
     jmp Main
 .endproc
 
+.endif
+
 ; The game's steps for one picture: hSteps of them.
 .proc GameSteps
 @step:
     jsr Drive
     inc hDriven
+.ifndef SOLO
     lda hSteps                              ; after the first step: the frame between
     cmp hStepsN
     bne :+
@@ -921,6 +939,7 @@ OamPages: .byte >oamA, >oamB
     bmi :+
     jsr MidPost
 :
+.endif
     jsr RaceRules
     jsr MoveRivals
     jsr UpdateObjects
@@ -978,7 +997,11 @@ OamPages: .byte >oamA, >oamB
     sta nmiOn
     sta PPUCTRL
     sta PPUMASK
+.ifdef SOLO
+    sta $E000
+.else
     sta MMC5_IRQSTAT
+.endif
     sta ready
     sta xqN
     sta gqN
@@ -988,7 +1011,11 @@ OamPages: .byte >oamA, >oamB
 .proc ScreenOn
     lda #1
     sta nmiOn
+.ifdef SOLO
+    lda #%10100000
+.else
     lda #%10100010
+.endif
     sta PPUCTRL
     rts
 .endproc
@@ -1008,11 +1035,18 @@ OamPages: .byte >oamA, >oamB
     dex
     cpx #$FF
     bne :-
+.ifdef SOLO
+    sta dst                                 ; page-aligned, stop before MMC3 registers
+    lda #>wKeptEnd
+    sta dst + 1
+    ldy #<wKeptEnd
+.else
     lda #<wKeptEnd
     sta dst
     lda #>wKeptEnd
     sta dst + 1
     ldy #0
+.endif
     lda #0
 :   sta (dst), y
     iny
@@ -1028,6 +1062,7 @@ OamPages: .byte >oamA, >oamB
     lda wTrack
     jsr LoadTrack
     jsr MapGame
+.ifndef SOLO
     lda wCar                                ; the player's car: its page of the sprites' tiles
     and #3
     clc
@@ -1064,6 +1099,11 @@ OamPages: .byte >oamA, >oamB
     sta irqRecP + 1
     lda #IRQ_FIRST
     sta irqFirst
+.else
+    lda #0
+    sta player
+    sta splitOn
+.endif
     jsr RaceInit
     lda #0
     sta back
@@ -1122,9 +1162,13 @@ OamPages: .byte >oamA, >oamB
 
 ; the game's three banks at $8000-$DFFF
 .proc MapGame
+.ifdef SOLO
+    BANK8 BANK_GAME
+.else
     BANK8 BANK_GAME
     BANKA BANK_GAME + 1
     BANKC BANK_GAME + 2
+.endif
     rts
 .endproc
 

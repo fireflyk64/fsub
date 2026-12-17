@@ -160,6 +160,7 @@ def style_bank(rom, g, si, split=False):
     put("GapHalfT", bytes(half))
     full = F.record(g, F.FULL_ROW, 0, 0)
     put("FullRec", bytes(full))
+    put("WidthBank", bytes(base(m) for m in roww[:256]), 256)
     return b.done()
 
 

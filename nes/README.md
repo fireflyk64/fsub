@@ -20,7 +20,42 @@ Controls: B the gas, A or Down the brake, Left and Right steer, Up a boost, Sele
 engine note, Select and Start together the menu.  In the menu Up and Down pick a line, Left
 and Right change it, Start races.  MODE SPLIT: two players, a controller each.
 
-## The picture
+## Battery-free single player
+
+Run `make solo` (or `make SOLO`) here or `make -C nes solo` from the repository root. The result
+is `nes/build/solo/fsub.nes`. It uses the same build tools as the default game
+and generates its own road data. Plain `make` still builds the MMC5 game.
+
+For a cartridge, use an NTSC MMC3 board (mapper 4) with vertical mirroring,
+256 KiB PRG ROM, 64 KiB CHR ROM and **one 8 KiB volatile PRG RAM** at
+`$6000–$7FFF`. The game clears that RAM on power-up. There is no battery,
+save memory or RAM bank switching. The 16-byte NES 2.0 header is for the
+ROM file only. For separate chips use the headerless images
+`build/solo/prg.bin` and `build/solo/chr.bin`.
+
+Race and Practice keep the five courses, four cars and up to seven rivals.
+The road has a fixed width at each depth. The skyline stays still and all
+courses share the same roadside tiles. The grass animation is omitted.
+The songs use the NES APU. When the engine is audible it takes the second
+pulse channel. Select toggles the engine.
+
+`src/solo.s` uses one MMC3 interrupt per video frame to start a timed loop.
+The loop interpolates 17 projected road centres and writes horizontal scroll
+on all 128 road scanlines. Three lines take 341 CPU cycles. The timing assumes
+NTSC and no DMC sample playback. Fine scroll changes can disturb a few pixels
+at the right edge. This build has been tested in Mesen only.
+
+With Mesen's libretro core installed, run the following from `nes/` to check
+the release ROM with controller input. Add `--expert` for the highest difficulty.
+
+    for track in 0 1 2 3 4; do
+        python3 tools/check_solo.py --track "$track" --frames 3600 || exit 1
+    done
+
+The check verifies the cartridge header, track selection, motion, a new
+picture every two video frames after warm-up, and return to the menu.
+
+## The MMC5 picture
 
 The Game Boy's screen scaled by 1.6 is 256 x 230: the NES's.  So the view is the same view,
 the road the same road.
@@ -118,6 +153,38 @@ picture waits for vblank. Only the edge arrays are written early. The visible
 scroll records and sprite buffers stay separate. A solo view shares the road
 depth calculations between cars and objects. Each player caches HUD values
 so unchanged digits and bars need no new writes.
+
+Finalize leaves out the lines a gap in the road covers (the gap's own pass
+writes them). The edge walk's slope takes a short path when the edge moves
+under 256 half pixels. A split view's strips mark an edge that does not
+move between samples in its high byte, and the directory marks strips whose
+nearest 8, 14 or 20 lines are exactly the opening straight's: those lines
+are the camera's term plus a constant.
+
+### The time a picture has
+
+Two NTSC frames are 59,561 CPU cycles. The MMC5's line interrupt comes at
+the start of a scanline and the scroll has to be written in that line's
+horizontal blank, 84 cycles later, so each of the 67 interrupts a frame
+costs about 118 cycles whatever it does: a third of the processor while
+the ground is on the screen. With the vertical blank's work the main
+program has about 41,000 cycles for a picture. A two-player picture (two
+steps of both games, both roads, both views' records and sprites) takes
+37,000 on average and 45,000 to 48,000 through a bend with cars in sight.
+A picture that is not ready stands a third frame and the games take a
+third step.
+
+Measured in Mesen at stock speed, 3,600 frames a course, steered, two
+rivals (`tools/bench_scroll.py`): pictures that stood three frames
+
+    course       one player   two players
+    NEO CITY          0            0
+    BLUE DEEP         1            3
+    GOLD WIND         0            1
+    OLD PORT          0            2
+    RING ROAD        10            4
+
+of 1,800 each. `make solo`'s MMC3 game: none on any course.
 
 ## Stock NTSC timing experiment
 

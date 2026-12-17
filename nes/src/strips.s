@@ -39,48 +39,46 @@ ResidualStep:
 
 .segment "GAME"
 .macro STRIP_EDGE lo, hi, line, off
-    .local constant, done
-
-    ldy #off + 2
+    .local constant, translate
+    ldy #off + 1
     lda (strip), y
-    beq constant
-    sta MMC5_MULA
-    dey
-    lda (strip), y
+    bpl constant
+    and #$7F
     tax
-    dey
+    iny
+    lda (strip), y
+    sta MMC5_MULA
     lda MMC5_MULB
     sec
     sbc rT1
     bcs :+
     dex
-:   clc
+:   ldy #off
+    clc
     adc (strip), y
-    bcc :+
+    bcc translate
     inx
-:   clc
+    jmp translate
+constant:
+    tax
+    dey
+    lda (strip), y
+translate:
+    clc
     adc moveX + 1
     sta lo + line
     txa
     adc moveX + 2
     sta hi + line
-    jmp done
-constant:
-    ldy #off
-    clc
-    lda (strip), y
-    adc moveX + 1
-    sta lo + line
-    iny
-    lda (strip), y
-    adc moveX + 2
-    sta hi + line
-done:
 .endmacro
 
 .macro STRIP_LINE line, off
     STRIP_EDGE spanLL, spanLH, line, off
     STRIP_EDGE spanRL, spanRH, line, off + 3
+    ADVANCE_CAMERA
+.endmacro
+
+.macro ADVANCE_CAMERA
     clc
     lda moveX
     adc stripStep
@@ -235,8 +233,45 @@ done:
         STRIP_LINE 14+2*k, 6*k
     .endrepeat
     jsr StripBank
+    ; Like the MMC3 road, a straight needs just the camera accumulator
+    ; and fixed offsets. Use it only for exact matches tagged by strips.py.
+    lda strip + 1
+    and #$60
+    sta rT3
+    eor strip + 1
+    sta strip + 1
     .repeat 20, k
+        .if k = 0 || k = 6 || k = 12
+            lda rT3
+            cmp #($60 - (k / 6) * $20)
+            bne :+
+            jmp .ident(.sprintf("straight%d", k))
+:
+        .endif
         STRIP_LINE 24+2*k, 6*k
+    .endrepeat
+    rts
+    .repeat 20, k
+        .if k = 0 || k = 6 || k = 12
+.ident(.sprintf("straight%d", k)):
+        .endif
+        clc
+        lda moveX + 1
+        adc #<.ident(.sprintf("StraightL%d", k+12))
+        sta spanLL + 24 + 2*k
+        lda moveX + 2
+        adc #>.ident(.sprintf("StraightL%d", k+12))
+        sta spanLH + 24 + 2*k
+        clc
+        lda moveX + 1
+        adc #<.ident(.sprintf("StraightR%d", k+12))
+        sta spanRL + 24 + 2*k
+        lda moveX + 2
+        adc #>.ident(.sprintf("StraightR%d", k+12))
+        sta spanRH + 24 + 2*k
+        .if k < 19
+            ADVANCE_CAMERA
+        .endif
     .endrepeat
     rts
 .endproc

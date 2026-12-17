@@ -207,9 +207,9 @@ BOOST_TIME  = 80            ; objects: frames a boost lasts
     ldy #63                                 ; the two tables: F-Zero's x the car's / 4
 @entry:
     lda AccelTab, y
-    sta MMC5_MULA
+    FACTOR_A
     lda dT1
-    sta MMC5_MULB
+    PRODUCT_B
     lda MMC5_MULB
     lsr a
     sta dT0
@@ -219,9 +219,9 @@ BOOST_TIME  = 80            ; objects: frames a boost lasts
     ror a
     sta wAccelTab, y
     lda TurnFTab, y
-    sta MMC5_MULA
+    FACTOR_A
     lda dT2
-    sta MMC5_MULB
+    PRODUCT_B
     lda MMC5_MULB
     lsr a
     sta dT0
@@ -480,10 +480,10 @@ CarStats:
     sta dL
     jmp @turned
 @turning:
-    sta MMC5_MULA
+    FACTOR_A
     jsr SpeedQ
     lda wTurnTab, x
-    sta MMC5_MULB
+    PRODUCT_B
     lda MMC5_MULB
     lsr a
     sta dH
@@ -903,12 +903,12 @@ CarStats:
     NIBBLES wSpeed + 1, wSpeed
     ora dT1
     sta wSlipU
-    sta MMC5_MULA
+    FACTOR_A
     lda DrvSinA, x
-    sta MMC5_MULB
+    PRODUCT_B
     PROD16TH dE, dD                         ; across
     lda DrvCos, x
-    sta MMC5_MULB
+    PRODUCT_B
     PROD16TH dL, dH                         ; along
     txa
     bmi @right
@@ -1074,9 +1074,9 @@ CarStats:
     eor #$FF
     clc
     adc #1
-:   sta MMC5_MULA
+:   FACTOR_A
     lda dL
-    sta MMC5_MULB
+    PRODUCT_B
     lda MMC5_MULB                           ; turn * |a| >> 8 (a byte)
     asl a
     asl a
@@ -1090,9 +1090,9 @@ CarStats:
     ; * 13.5  (pi/96 steps -> radians, 104/64 units, 8.8): 13 times, and the half rounded
     ; down (to the left, the whole of it negative)
     tay
-    sta MMC5_MULA
+    FACTOR_A
     lda #13
-    sta MMC5_MULB
+    PRODUCT_B
     lda wA + 1
     eor wTurn + 1
     bmi @uNeg
@@ -1157,9 +1157,9 @@ CarStats:
 :   NIBBLES wU + 1, wU
 @u8:
     sta hU8
-    sta MMC5_MULA
+    FACTOR_A
     lda SecTab, x
-    sta MMC5_MULB
+    PRODUCT_B
     PROD16TH dL, dH
     clc
     lda wU
@@ -1189,7 +1189,7 @@ CarStats:
 
     ; --- da = u * tan(theta)
     lda TanTab, x
-    sta MMC5_MULB
+    PRODUCT_B
     PROD16TH dL, dH
     lda wTheta + 2
     bmi @daLeft
@@ -1233,7 +1233,7 @@ CarStats:
     eor #$FF
     clc
     adc #1
-:   sta MMC5_MULB
+:   FACTOR_B
     lda wDs + 1
     cmp #16
     bcc :+
@@ -1241,7 +1241,7 @@ CarStats:
     beq @ds8                                 ; (always)
 :   NIBBLES wDs + 1, wDs
 @ds8:
-    sta MMC5_MULA                           ; ds * 16 * |3 level|: times 16 is 8.16 steps
+    PRODUCT_A                           ; ds * 16 * |3 level|: times 16 is 8.16 steps
     lda MMC5_MULB
     tay
     lsr a
@@ -1430,9 +1430,9 @@ CarStats:
     sta dL
     bne @hit                                 ; (always)
 @inRange:
-    sta MMC5_MULA
+    FACTOR_A
     lda DrvCos, x
-    sta MMC5_MULB
+    PRODUCT_B
     lda MMC5_MULB                           ; a cos(theta), signed
     ldy #0
     bit dSign
@@ -1450,7 +1450,7 @@ CarStats:
     ; where a bend begins or ends).  Where the two differ the car is at the rail if either
     ; bend says so: between them the true answer is, and out is the one that must not happen.
     lda RSinTab, x
-    sta MMC5_MULB
+    PRODUCT_B
     lda MMC5_MULA
     asl a
     lda MMC5_MULB
@@ -1550,8 +1550,8 @@ CarStats:
     adc #1
 :   sta dT2
     lda hRailA                              ; a^2 / 2R = a^2 x |curve3| / 9629
-    sta MMC5_MULA
-    sta MMC5_MULB
+    FACTOR_A
+    PRODUCT_B
     lda MMC5_MULB
     cmp #32
     bcc :+
@@ -1569,9 +1569,9 @@ CarStats:
     lsr a
     ora dT0                                 ; a^2 / 32
 @squared:
-    sta MMC5_MULA
+    FACTOR_A
     lda dT2
-    sta MMC5_MULB                           ; / 256, x 0.85
+    PRODUCT_B                           ; / 256, x 0.85
     lda MMC5_MULB
     sta dT0
     lsr a
@@ -1582,9 +1582,9 @@ CarStats:
     adc dT0
     sta dT1                                 ; a^2 / 2R
     lda dT2
-    sta MMC5_MULA
+    FACTOR_A
     lda #RAIL_X2                            ; X^2 / 2R = |curve3| / 5
-    sta MMC5_MULB
+    PRODUCT_B
     sec
     lda dT1
     sbc MMC5_MULB                           ; (a^2 - X^2) / 2R
@@ -1644,9 +1644,9 @@ CarStats:
     lda #FACING_MAX
 :   asl a
     asl a
-    sta MMC5_MULA
+    FACTOR_A
     lda wSpeed + 1
-    sta MMC5_MULB
+    PRODUCT_B
     sec
     lda wSpeed
     sbc MMC5_MULA

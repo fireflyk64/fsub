@@ -41,7 +41,11 @@ MenuLabels:
     MTEXT "ENGINE  "
     MTEXT "COLOUR  "
 MenuCounts:
+.ifdef SOLO
+    .byte TRACKS, 4, 6, 2, 2, 5
+.else
     .byte TRACKS, 4, 6, 4, 2, 5
+.endif
 MenuValLo:
     .byte <MenuTracks, <MenuCars, <MenuLevels, <MenuModes, <MenuEngine, <MenuColour
 MenuValHi:
@@ -107,8 +111,10 @@ MenuBuild:
     lda #1
     sta inMenu
     jsr MusicStop
+    .ifndef SOLO
     lda #2
     sta MMC5_EXMODE
+    .endif
     lda #FONT0                              ; blank, palette 0
     ldx #0
 :   sta EXRAM, x
@@ -133,8 +139,12 @@ MenuBuild:
     lda hMenuI
     cmp #MENU_ROWS
     bne :-
+    .ifdef SOLO
+    jsr UploadMenu
+    .else
     lda #0
     sta MMC5_EXMODE
+    .endif
     jsr MenuPalette
     lda #CHR_BAR
     sta topBank

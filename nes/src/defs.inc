@@ -30,9 +30,52 @@ MMC5_BG      = $512B        ; the background's tiles (8x16 sprites: its own set)
 MMC5_CHRHI   = $5130
 MMC5_IRQLINE = $5203
 MMC5_IRQSTAT = $5204
+.ifdef SOLO
+MMC5_MULA = product
+MMC5_MULB = product + 1
+EXRAM = $7000                   ; menu staging buffer
+.else
 MMC5_MULA    = $5205        ; write: the two numbers; read: the product's low, high byte
 MMC5_MULB    = $5206
 EXRAM        = $5C00
+.endif
+
+; Keep the original register protocol on MMC5. On MMC3 only the final
+; operand invokes the software multiply, preserving flags and registers.
+.macro FACTOR_A
+.ifdef SOLO
+    sta factorA
+.else
+    sta MMC5_MULA
+.endif
+.endmacro
+.macro FACTOR_B
+.ifdef SOLO
+    sta factorB
+.else
+    sta MMC5_MULB
+.endif
+.endmacro
+.macro PRODUCT_A
+    FACTOR_A
+.ifdef SOLO
+    jsr Multiply
+.endif
+.endmacro
+.macro PRODUCT_B
+    FACTOR_B
+.ifdef SOLO
+    jsr Multiply
+.endif
+.endmacro
+.macro PRODUCT_X
+.ifdef SOLO
+    stx factorB
+    jsr Multiply
+.else
+    stx MMC5_MULB
+.endif
+.endmacro
 
 ; the screen, top to bottom
 MAP_Y    = 0                ; the band the course map is in: 56 scanlines (the first 8 seldom seen)
@@ -70,11 +113,19 @@ SPLIT_FRAMES = 2            ; ... in a split screen (make AFLAGS=-DSPLIT_FRAMES=
 .macro BANK8 n
     lda #(n) | $80
     sta prg8
+.ifdef SOLO
+    jsr Select8
+.else
     sta MMC5_PRG8
+.endif
 .endmacro
 .macro BANK8_A
     sta prg8
+.ifdef SOLO
+    jsr Select8
+.else
     sta MMC5_PRG8
+.endif
 .endmacro
 .macro BANKA n
     lda #(n) | $80

@@ -51,7 +51,7 @@ vB1:     .res 1
 vY:      .res 2
 vX:      .res 2
 vLine:   .res 1
-vQ:      .res 1
+finLimit: .res 1            ; first depth after a run of ordinary road records
 vM:      .res 1
 vE:      .res 2
 vC:      .res 1
@@ -713,10 +713,7 @@ spanRH:  .res LINES
     sta vY
     lda (fwdYH), y
     sta vY + 1
-    lda (fwdLn), y
-    sta vLine
-    lda (fwdQ), y
-    sta vQ
+    sty vLine
     lda (fwdG), y
     sta MMC5_MULA
     ; m = |xs - 256|, 255 at most
@@ -765,26 +762,44 @@ spanRH:  .res LINES
     sta vX + 1
 @slide:
     ; sh = (ka * min(y >> 2, 255)) >> 9   (the second from the forward table)
-    lda vQ
+    lda (fwdQ), y
     sta MMC5_MULA
     lda rKa
     sta MMC5_MULB
-    lda MMC5_MULB                           ; (ka's low byte * yq) >> 8
+    ldx rKa + 1
+    bne @wide
+    ; A one-byte camera coefficient needs just the high product byte.
+    ; The slide is then under 128 half pixels.
+    lda MMC5_MULB
+    lsr
+    beq @turn
     sta vE
-    lda #0
-    sta vE + 1
-    lda rKa + 1
-    beq @shDone
-    sta MMC5_MULB
+    bit rNeg
+    bmi @add
+    sec
+    lda vX
+    sbc vE
+    sta vX
+    bcs @turn
+    dec vX + 1
+    jmp @turn
+@add:
     clc
-    lda MMC5_MULA
-    adc vE
+    adc vX
+    sta vX
+    bcc @turn
+    inc vX + 1
+    jmp @turn
+@wide:
+    lda MMC5_MULB
+    stx MMC5_MULB
+    clc
+    adc MMC5_MULA
     sta vE
     lda MMC5_MULB
     adc #0
+    lsr
     sta vE + 1
-@shDone:
-    lsr vE + 1
     ror vE
     bit rNeg
     bmi @slideRight
@@ -841,6 +856,8 @@ spanRH:  .res LINES
     lda AdjHigh, x
     sta adjP + 1
     ldy vLine
+    lda (fwdLn), y
+    tay
     lda (adjP), y
     bit vC
     bmi @shrink
@@ -1012,9 +1029,7 @@ fillDone:
     jmp setCur
 
 lines:                                      ; the edge from the last vertex to this one
-    lda cN
-    cmp #D_END
-    bcs fillDone
+    ; The vertex dispatch already checked cN < D_END for this mode.
     ; dd = vY - cY: more than nothing, or the lines take the last x
     sec
     lda vY
@@ -1159,16 +1174,16 @@ endDone:
 ; wSl = |slope| in 1/256 px a line, wDir, and wX0..2 = x on line cN.
 .proc Slope
     ; dd under 256, the slope's shift k
-    lda #0
-    sta wK
+    ldx #0
     lda wDd + 1
     beq @ddOk
 :   lsr a
     ror wDd
-    inc wK
+    inx
     cmp #0
     bne :-
 @ddOk:
+    stx wK
     ; dx = vX - cX: its size and sign
     sec
     lda vX
@@ -1188,25 +1203,30 @@ endDone:
     lda wDx
     sta MMC5_MULB
     lda MMC5_MULB
-    sta wP                                  ; bits 8..15
+    sta wSl                                  ; bits 8..15
     lda RecipHi, x
     sta MMC5_MULA
     clc
     lda MMC5_MULA
-    adc wP
-    sta wP
+    adc wSl
+    sta wSl
     lda MMC5_MULB
     adc #0
-    sta wP + 1                              ; bits 16..23
-    lda #0
-    sta wP + 2
+    sta wSl + 1                              ; bits 16..23
     lda wDx + 1
-    beq @noHi
+    bne @wide
+    ; The common 8 by 16 bit product already fits after dropping
+    ; the fractional byte. No saturation or shifts when dd < 256.
+    ldx wK
+    beq @startX
+    sta wP + 2
+    jmp @shift
+@wide:
     sta MMC5_MULB                           ; |dx| high * RECIP high
     clc
     lda MMC5_MULA
-    adc wP + 1
-    sta wP + 1
+    adc wSl + 1
+    sta wSl + 1
     lda MMC5_MULB
     adc #0
     sta wP + 2
@@ -1214,46 +1234,42 @@ endDone:
     sta MMC5_MULA                           ; |dx| high * RECIP low
     clc
     lda MMC5_MULA
-    adc wP
-    sta wP
+    adc wSl
+    sta wSl
     lda MMC5_MULB
-    adc wP + 1
-    sta wP + 1
+    adc wSl + 1
+    sta wSl + 1
     bcc @noHi
     inc wP + 2
 @noHi:
     ldx wK
     beq @shifted
-:   lsr wP + 2
-    ror wP + 1
-    ror wP
+@shift:
+    lsr wP + 2
+    ror wSl + 1
+    ror wSl
     dex
-    bne :-
+    bne @shift
 @shifted:
     lda wP + 2
-    beq :+
+    beq @startX
     lda #$FF
-    sta wP
-    sta wP + 1
-:   lda wP
     sta wSl
-    lda wP + 1
     sta wSl + 1
-
-    ; x = (cX << 7) + 128
-    lda cX + 1
-    lsr a
-    sta wX2
+@startX:
+    ; x = (cX + 1) << 7, rounding before the line walk.
+    clc
     lda cX
-    ror a
+    adc #1
     sta wX1
-    lda #$80
-    bcc :+
+    lda cX + 1
+    adc #0
+    lsr
+    sta wX2
+    ror wX1
     lda #0
-    inc wX1
-    bne :+
-    inc wX2
-:   sta wX0
+    ror
+    sta wX0
 
     ; o = 8 * cN - cY, in eighths of a line.
     ldx cN
@@ -1264,9 +1280,11 @@ endDone:
     lda DepthHigh, x
     sbc cY + 1
     sta wP + 1
+    beq @remainder
 @pre:
     lda wP + 1
     bne @step
+@remainder:
     lda wP
     cmp #8
     bcc @preDone
@@ -1366,13 +1384,44 @@ DepthHigh:
 ; ----------------------------------------------------------------------------------------
 ; Finalize: the spans -> the back buffer's records 1..LINES.
 ; ----------------------------------------------------------------------------------------
-; One line.  Y = the line (0..63); stripe: the zero page pointer its pair of shades is read by.
-.macro FIN_LINE recNT, recRow, recX, recBank, stripe, RowW, RowXB, sfx
-    .local slowL, slowR, noneR, noneL, full, right, store, done, leftX, rightX, lpage1, rpage1
-    .local slowLJ, slowRJ, noneRJ, out
+.segment "REND"
+
+; Skip the interval that GAP_SCROLL fills separately. finX is the
+; first missing depth, or a sentinel after the end of the road.
+.proc GapStart
+    ldy #0
+    lda hGapN
+    beq :+
+    lda hGapD
+    sec
+    sbc #D_TOP
+    sta finX
+    rts
+:   lda #$FF
+    sta finX
+    rts
+.endproc
+
+; Y carries the first unprocessed depth from one range to the next.
+.macro FIN_RANGE buf, base, stripe, stop, stride, RowW, RowXB
+    .local slowL, slowR, noneR, full, right, store, done, leftX, rightX, lpage1, rpage1
+    .local slowRJ, noneRJ, out, hot, advance, boundary
+    .local recNT, recRow, recX, recBank
+    recNT = buf + base - REC0
+    recRow = recNT + RECS
+    recX = recRow + RECS
+    recBank = recNT + BANK_OFF
+    lda finX
+    cmp #stop
+    bcc :+
+    lda #stop
+:   sta finLimit
+    cpy finLimit
+    bcs boundary
+hot:
     lda spanLH, y
     cmp #3
-    bne slowLJ
+    bne slowL
     lda spanRH, y
     cmp #3
     bne slowRJ
@@ -1390,14 +1439,41 @@ DepthHigh:
     sta recNT + REC0, y
     lda RowW, x
     sta recRow + REC0, y
-    tax
-    lda RowBase, x
+    .if .xmatch(RowW, ::RowW4)
+        tax
+        lda RowBase, x
+    .else
+        lda WidthBank, x
+    .endif
     clc
     adc (stripe), y
     sta recBank + REC0, y
-    jmp out
-slowLJ:
-    jmp slowL
+advance:
+    .repeat stride
+        iny
+    .endrepeat
+    cpy finLimit
+    bcc hot
+boundary:
+    cpy #stop
+    bcs :+
+    ; Resume at the first displayed depth beyond the gap. It can
+    ; cross the boundary between far and near stripe tables.
+    lda finX
+    clc
+    adc hGapN
+    .if stride = 2
+        adc #1
+        and #$FE
+    .endif
+    tay
+    lda #$FF
+    sta finX
+    lda #stop
+    sta finLimit
+    cpy #stop
+    bcc hot
+:   jmp out
 slowRJ:
     jmp slowR
 noneRJ:
@@ -1410,13 +1486,13 @@ slowL:
     cmp #3
     beq right
     bcs full
-    lda .ident(.concat("NoneLNT", sfx)), y                          ; the road is off the left
+    lda NoneLNT, y                          ; the road is off the left
     sta recNT + REC0, y
-    lda .ident(.concat("NoneLRow", sfx)), y
+    lda NoneLRow, y
     sta recRow + REC0, y
-    lda .ident(.concat("NoneLX", sfx)), y
+    lda NoneLX, y
     sta recX + REC0, y
-    lda .ident(.concat("NoneLBase", sfx)), y
+    lda NoneLBase, y
     jmp done
 full:
     lda FullRec
@@ -1504,13 +1580,13 @@ leftX:
     jmp store
 
 noneR:
-    lda .ident(.concat("NoneRNT", sfx)), y
+    lda NoneRNT, y
     sta recNT + REC0, y
-    lda .ident(.concat("NoneRRow", sfx)), y
+    lda NoneRRow, y
     sta recRow + REC0, y
-    lda .ident(.concat("NoneRX", sfx)), y
+    lda NoneRX, y
     sta recX + REC0, y
-    lda .ident(.concat("NoneRBase", sfx)), y
+    lda NoneRBase, y
     jmp done
 store:                                      ; A = the row
     sta recRow + REC0, y
@@ -1520,38 +1596,21 @@ done:
     clc
     adc (stripe), y
     sta recBank + REC0, y
+    jmp advance
 out:
 .endmacro
 
-.segment "REND"
-
-; (from line QUAD_FROM on only every second line has a record: four scanlines to it)
 .macro FINALIZE buf
-    .local far, near, quad
-    ldy #0
-far:
-    FIN_LINE buf, buf + RECS, buf + 2 * RECS, buf + BANK_OFF, finP, ::RowW, ::RowXB, ""
-    iny
-    cpy #FAR_N
-    beq :+
-    jmp far
-:
-near:
-    FIN_LINE buf, buf + RECS, buf + 2 * RECS, buf + BANK_OFF, finQ, ::RowW, ::RowXB, ""
-    iny
-    cpy #QUAD_FROM
-    beq :+
-    jmp near
-:
+    jsr GapStart
+    FIN_RANGE buf, REC0, finP, FAR_N, 1, ::RowW, ::RowXB
+    FIN_RANGE buf, REC0, finQ, QUAD_FROM, 1, ::RowW, ::RowXB
 .if ::QUAD_FROM < ::LINES
-quad:
-    FIN_LINE buf, buf + RECS, buf + 2 * RECS, buf + BANK_OFF, finQ, ::RowW4, ::RowXB4, ""
-    iny
-    iny
-    cpy #LINES
-    beq :+
-    jmp quad
-:
+    tya
+    clc
+    adc #1
+    and #$FE
+    tay
+    FIN_RANGE buf, REC0, finQ, LINES, 2, ::RowW4, ::RowXB4
 .endif
 .endmacro
 .assert QUAD_FROM > FAR_N && (QUAD_FROM & 1) = 0, error, "QUAD_FROM"
@@ -1567,31 +1626,27 @@ quad:
     jmp done
 :   clc
     adc hGapD
-    sta finX                                ; (one past the last line)
+    sec
+    sbc #D_TOP
+    sta finX                                ; first depth after the gap
     lda hGapD
     sec
     sbc #D_TOP
-    tay                                     ; the line's index
-each:
 .if split
-    cpy #SPLIT_SIX                          ; (a line with no record of its own: nothing)
-    bcs :+
-    tya
-    lsr a
-    bcc :++                                 ; (an even line: it has)
-    jmp next
-:   tya
-    sec
-    sbc #SPLIT_SIX
-    and #3
-    beq :+
-    jmp next
+    ; The split screen draws only even depths.
+    adc #0                                  ; carry set
+    and #$FE
+    cmp finX
+    bcc :+
+    jmp done
 :
-.else
-    cpy #QUAD_FROM                          ; (a line with no record of its own: nothing)
+.endif
+    tay
+each:
+.if !split && ::QUAD_FROM < ::LINES
+    cpy #QUAD_FROM
     bcc :+
     tya
-    eor #QUAD_FROM
     lsr a
     bcs next
 :
@@ -1650,10 +1705,10 @@ far:
     sta buf + BANK_OFF + base, y
 next:
     iny
-    tya
-    clc
-    adc #D_TOP
-    cmp finX
+.if split
+    iny
+.endif
+    cpy finX
     bcs done
     jmp each
 done:
@@ -1749,24 +1804,9 @@ done:
 .segment "REND"
 
 .macro FIN_SPLIT buf, base
-    .local far, near
-    ldy #0
-far:
-    FIN_LINE buf + base - REC0, buf + RECS + base - REC0, buf + 2 * RECS + base - REC0, buf + BANK_OFF + base - REC0, finP, ::RowW, ::RowXB, ""
-    iny
-    iny
-    cpy #FAR_N + 1
-    beq :+
-    jmp far
-:
-near:
-    FIN_LINE buf + base - REC0, buf + RECS + base - REC0, buf + 2 * RECS + base - REC0, buf + BANK_OFF + base - REC0, finQ, ::RowW, ::RowXB, ""
-    iny
-    iny
-    cpy #SPLIT_SIX
-    beq :+
-    jmp near
-:
+    jsr GapStart
+    FIN_RANGE buf, base, finP, FAR_N+1, 2, ::RowW, ::RowXB
+    FIN_RANGE buf, base, finQ, SPLIT_SIX, 2, ::RowW, ::RowXB
     GAP_SCROLL buf, base, "", 1
     rts
 .endmacro

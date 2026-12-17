@@ -20,15 +20,22 @@ def pack(rom, tracks):
     data = bytearray()
     dirs = []
     cache = {}
-    for track in tracks:
+    for t, track in enumerate(tracks):
         spans = samples(track)
+        # Specialize the most common foreground (the opening straight).
+        # Both edges and both slopes must match, including rounding.
+        if t == 0:
+            straight = spans[0]
+            for j in range(12, 32):
+                rom.const(f"StraightL{j}", int(straight[j, 0]))
+                rom.const(f"StraightR{j}", int(straight[j, 1]))
         diff = np.roll(spans, -1, axis=0) - spans
         # A discontinuity at a bend is a cut. Never stretch an edge across the screen.
         delta = np.where(abs(diff) < 128, diff, 0)
-        # -128 is already excluded. Reserve zero for constant edges so
-        # the hot path can branch directly on the loaded byte.
-        slope = np.where(delta == 0, 0, delta + 128)
-        records = np.stack((spans, spans >> 8, slope), axis=-1).astype('u1')
+        # Most edges are stationary. Tag moving edges in the high
+        # coordinate byte so stationary edges need only two reads.
+        high = (spans >> 8) | ((delta != 0) << 7)
+        records = np.stack((spans, high, delta + 128), axis=-1).astype('u1')
         directory = []
         for first, end in zip(CUTS, CUTS[1:]):
             offsets = []
@@ -40,9 +47,16 @@ def pack(rom, tracks):
                     cache[key] = len(data)
                     data.extend(key)
                 offsets.append(cache[key])
+            # A pointer in $8000-$9FFF has two spare high bits. Encode
+            # how far from the camera the fixed-width projection applies.
+            flags = np.zeros(len(offsets), dtype=int)
+            if end == 32:
+                for code, n in enumerate((8, 14, 20), 1):
+                    same = (spans[:, -n:] == straight[-n:]) & (delta[:, -n:] == 0)
+                    flags[same.all(axis=(1, 2))] = code << 5
             directory.extend((bytes((x >> 13) + len(rom.banks) + 128 for x in offsets),
                               bytes(x & 255 for x in offsets),
-                              bytes(128 + ((x >> 8) & 31) for x in offsets)))
+                              bytes(128 + ((x >> 8) & 31) + int(f) for x, f in zip(offsets, flags))))
         dirs.append(b''.join(directory))
     data.extend(bytes(-len(data) % 8192))
     assert len(data) <= 10 * 8192, "strip data exceeds the MMC5 PRG budget"

@@ -606,13 +606,13 @@ MODE_LINK = 2
     cmp wRivCap
     bcc :+
     lda wRivCap
-:   sta MMC5_MULA                           ; for each of the picture's steps
+:   FACTOR_A                           ; for each of the picture's steps
     lda hStepsN                             ; fold 1/16 -> 8.8 into the multiplier
     asl a
     asl a
     asl a
     asl a
-    sta MMC5_MULB
+    PRODUCT_B
     lda MMC5_MULA
     sec                                     ; its speed - ours
     sbc wDsUse
@@ -787,6 +787,7 @@ MODE_LINK = 2
 @onTime:
     ; --- the road ahead starts at the car: depth and heading (against the view) there.
     ;     MoreRoad adds the start of the next chunk when a rival is that far off.
+.ifndef SOLO
     bit splitOn
     bmi @noChords
     lda wS + 1
@@ -813,6 +814,7 @@ MODE_LINK = 2
     sta wNSeg
     lda #0
     sta wSegGone
+.endif
     ; --- each rival, nearest first: its ground line and its x, then its shape.  Only one
     ;     close enough to touch is placed afresh every picture.  Further off, its ground
     ;     line is worked out every other picture and its x on that line every picture; a
@@ -943,9 +945,9 @@ MODE_LINK = 2
     dec wRivals + R_HOP, x
     tay
     lda HopArc, y
-    sta MMC5_MULA
+    FACTOR_A
     lda hRd
-    sta MMC5_MULB                           ; scanlines: the arc x its line / 64
+    PRODUCT_B                           ; scanlines: the arc x its line / 64
     lda MMC5_MULB
     asl a
     asl a
@@ -1057,15 +1059,15 @@ MODE_LINK = 2
     ora wZ + 1
     beq @done
     lda wZ
-    sta MMC5_MULA
+    FACTOR_A
     lda #205                                ; 1.6 * 128
-    sta MMC5_MULB
+    PRODUCT_B
     lda MMC5_MULB
     sta rvT
     lda wZ + 1
-    sta MMC5_MULA
+    FACTOR_A
     lda #205
-    sta MMC5_MULB
+    PRODUCT_B
     clc
     lda MMC5_MULA
     adc rvT
@@ -1290,8 +1292,10 @@ MODE_LINK = 2
 @ahead:
     ; SplitRoad uses a camera aligned with the track. Use distance down
     ; that track for depth and place the sprite between its sampled edges.
+.ifndef SOLO
     bit splitOn
     bpl :+
+.endif
     clc
     lda rvC
     adc #<CAR_Z
@@ -1299,6 +1303,7 @@ MODE_LINK = 2
     lda rvB
     adc #>CAR_Z
     sta rvB
+.ifndef SOLO
     jmp @zDone
 :   clc
     lda hRo
@@ -1354,9 +1359,9 @@ MODE_LINK = 2
     eor #$FF
     clc
     adc #1
-:   sta MMC5_MULA
+:   FACTOR_A
     lda hRt
-    sta MMC5_MULB
+    PRODUCT_B
     lda MMC5_MULB
     bit hSc
     bpl @turnSet
@@ -1405,9 +1410,9 @@ MODE_LINK = 2
 @noLean:
     ldx hRk                                 ; along its chunk's chord, as far as it is into it
     lda wSegCos, x
-    sta MMC5_MULA
+    FACTOR_A
     lda hRt
-    sta MMC5_MULB
+    PRODUCT_B
     txa
     asl a
     tay
@@ -1422,13 +1427,13 @@ MODE_LINK = 2
     bne @zDone                              ; (further off than our own chunk: near enough)
     ldx wSegIdx                             ; a car off the centre of a road that runs across
     lda RSin, x                             ; the view is nearer or further by that much
-    sta MMC5_MULA
+    FACTOR_A
     lda hRa
     bpl :+
     eor #$FF
     clc
     adc #1
-:   sta MMC5_MULB
+:   PRODUCT_B
     lda MMC5_MULA
     asl a
     lda MMC5_MULB
@@ -1451,6 +1456,7 @@ MODE_LINK = 2
     sta rvC
     bcc @zDone
     inc rvB
+.endif
 @zDone:
     lda rvB
     bne @farZ
@@ -1495,6 +1501,9 @@ MODE_LINK = 2
 ; the left one to the right.  An edge far off the screen (RIV_EDGE_M) is not used: the
 ; width is then a straight road's, from the edge that is near.
 ProjectLine:
+.ifdef SOLO
+    jsr SpriteAxis
+.else
     sta hRd
     tay
     bit splitOn                             ; (a split screen: the line with a record at or
@@ -1507,7 +1516,7 @@ ProjectLine:
     adc #64
     tax
     lda RFrac, x
-    sta MMC5_MULA
+    FACTOR_A
     lda spanLH - D_TOP, y
     cmp #3
     bne @slowL
@@ -1520,7 +1529,7 @@ ProjectLine:
     sbc spanLL - D_TOP, y
     beq @hid
     bcc @hid
-    sta MMC5_MULB
+    PRODUCT_B
     clc
     lda spanLL - D_TOP, y
     adc MMC5_MULB                           ; + its part of the width
@@ -1528,6 +1537,7 @@ ProjectLine:
     lda #3
     adc #0
     sta rvX + 1
+.endif
 @haveX:
     lda rvX
     cmp #<RIV_X_MIN
@@ -1545,6 +1555,7 @@ ProjectLine:
     sec
     rts
 
+.ifndef SOLO
 @slowL:
     bcs @hid                                ; the left edge is off the right, or no road
     cmp #2                                  ; off the left: by how much?
@@ -1573,13 +1584,13 @@ ProjectLine:
     bne @wide
     lda hRw
     beq @hid
-    sta MMC5_MULB
+    PRODUCT_B
     lda MMC5_MULB
     ldx #0
     beq @fromLeft
 @wide:                                      ; (over 255)
     lda hRw
-    sta MMC5_MULB
+    PRODUCT_B
     clc
     lda MMC5_MULB
     adc RFrac, x
@@ -1599,7 +1610,7 @@ ProjectLine:
     bcc @hid2                               ; the right edge is off the left, or no road
 @rightFar:                                  ; the width a straight has, from the left edge
     lda RWidth, y
-    sta MMC5_MULB
+    PRODUCT_B
     lda MMC5_MULB
     ldx #0
     beq @fromLeft
@@ -1613,7 +1624,7 @@ ProjectLine:
     cmp #RIV_EDGE_M + 1
     bcs @hid2
 :   lda RWidth, y
-    sta MMC5_MULB
+    PRODUCT_B
     sec
     sbc MMC5_MULB
     sta rvT
@@ -1628,6 +1639,7 @@ ProjectLine:
 @hid2:
     sec
     rts
+.endif
 .endproc
 ProjectLine = Project::ProjectLine
 
@@ -1651,13 +1663,13 @@ LeanBit: .byte 1, 2, 4, 8, 16, 32, 64, 128
     clc
     adc #1
     sta hRlen                               ; what is left of the car's own chunk
-    sta MMC5_MULB
+    FACTOR_B
     lda hSc
     bpl :+
     eor #$FF
     clc
     adc #1
-:   sta MMC5_MULA
+:   PRODUCT_A
     lda MMC5_MULA
     sta rvE
     lda MMC5_MULB
@@ -1715,8 +1727,8 @@ LeanBit: .byte 1, 2, 4, 8, 16, 32, 64, 128
     sta wSegCos, y                          ; the chunk's chord against the view
     ldx hRlen
     beq @fullLen
-    sta MMC5_MULA
-    stx MMC5_MULB
+    FACTOR_A
+    PRODUCT_X
     lda MMC5_MULB
 @fullLen:
     clc

@@ -38,7 +38,11 @@
 
 ; (BANK_GAME + 3 is the integrator's BANK_REND: until that bank is in this tree the Makefile
 ; packs an empty one in its place)
+.ifdef SOLO
+BANK_MUSIC = BANK_GAME - 2
+.else
 BANK_MUSIC = BANK_GAME + 4
+.endif
 
 MMC5_SND = $5000                            ; the MMC5's two pulses: $5000-$5003, $5004-$5007
 MMC5_SNDON = $5015
@@ -269,7 +273,23 @@ musVarsEnd:
     sta vLast
     ora #$08
     sta $4003
-:   lda vCtl + 1
+:   .ifdef SOLO
+    lda gVol
+    beq @second
+    ora #$70
+    sta $4004
+    lda gLo
+    sta $4006
+    lda gHi
+    cmp vLast + 1
+    beq @bassStart
+    sta vLast + 1
+    ora #8
+    sta $4007
+    jmp @bassStart
+@second:
+    .endif
+    lda vCtl + 1
     ora eVol + 1
     DBGMUTE 2, $30
     sta $4004
@@ -282,6 +302,7 @@ musVarsEnd:
     ora #$08
     sta $4007
 :
+@bassStart:
     ldx #$80                                ; x, y: the triangle's and the MMC5 pulse's bytes
     ldy #$30
     lda bOn
@@ -293,6 +314,7 @@ musVarsEnd:
         and #4
         bne @bass
     .endif
+    .ifndef SOLO
     lda bCtl
     beq @tri
     tay
@@ -306,6 +328,7 @@ musVarsEnd:
     sta MMC5_SND + 7
     bne @bass
 @tri:
+    .endif
     ldx #$FF
     lda bLo
     sta $400A
@@ -314,7 +337,9 @@ musVarsEnd:
     sta $400B
 @bass:
     stx $4008
+    .ifndef SOLO
     sty MMC5_SND + 4
+    .endif
 
     lda nWait
     beq :+
@@ -328,6 +353,7 @@ musVarsEnd:
     lda nPer
     sta $400E
 
+    .ifndef SOLO
     lda gVol
     ora #$70                                ; 25% duty, as the Game Boy's
     DBGMUTE 16, $30
@@ -340,7 +366,8 @@ musVarsEnd:
     sta gLast
     ora #$08
     sta MMC5_SND + 3
-:   rts
+:   .endif
+    rts
 .endproc
 
 ; X = the channel (0, 1, 3): its length counter and its envelope, a frame on.  Keeps X.
@@ -572,14 +599,18 @@ musVarsEnd:
     sta musOn
     lda #$0F                                ; the channels on, and silent
     sta APUSTATUS
+    .ifndef SOLO
     lda #$03
     sta MMC5_SNDON
+    .endif
     lda #$30
     sta $4000
     sta $4004
     sta $400C
+    .ifndef SOLO
     sta MMC5_SND
     sta MMC5_SND + 4
+    .endif
     lda #$80
     sta $4008
     lda #$08                                ; no sweep; the length counters loaded (and held)
@@ -624,7 +655,11 @@ musVarsEnd:
     adc #BANK_MUSIC
     ora #$80
     sta musBank
+.ifdef SOLO
+    sta $8001                               ; NMI holds R6 selected
+.else
     sta MMC5_PRG8
+.endif
     lda SongLo - 1, x
     sta mSong
     sta mQ

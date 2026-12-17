@@ -15,7 +15,6 @@ sys.path.insert(0, HERE)
 import nesfin as F  # noqa: E402
 import nesroad as R
 import strips  # noqa: E402
-from check import GREYS  # noqa: E402
 from nesrun import Nes  # noqa: E402
 
 VIEW_TOP = (16, 128)
@@ -46,6 +45,7 @@ def steer(nes, p):
 
 
 def main():
+    from check import GREYS  # loads the MMC5 build layout
     rom = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "build", "fsub.nes")
     frames = int(sys.argv[2]) if len(sys.argv) > 2 else 900
     t = int(sys.argv[3]) if len(sys.argv) > 3 else 0

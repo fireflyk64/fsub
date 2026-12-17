@@ -1,4 +1,5 @@
-# fsub for the NES: make -> build/fsub.nes (see README.md)
+# fsub for the NES: make -> build/fsub.nes, the MMC5 game with the two-player split screen;
+# make solo (or make SOLO) -> build/solo/fsub.nes, one player on an MMC3 (see README.md)
 #   CA65, LD65  the cc65 assembler and linker;  PY  a python3 with numpy and Pillow
 #   make roads  the road pictures again (after tools/nesroad.py or nesroadgen.py change)
 TOOLS ?= $(HOME)/dev/nes-tools
@@ -54,3 +55,23 @@ clean:
 burst:
 	$(MAKE) OUT=build/burst AFLAGS="$(AFLAGS) -D BURST" all
 .PHONY: burst
+
+# Battery-free MMC3 edition. Independent of the MMC5 road cache and its ROM layout.
+SOLO = build/solo
+.PHONY: solo SOLO
+solo: $(SOLO)/fsub.nes
+SOLO: solo
+
+$(SOLO)/shapes.inc: tools/gen_sprites.py tools/nesfin.py
+	@mkdir -p $(SOLO)
+	$(PY) tools/gen_sprites.py $(SOLO) --solo
+$(SOLO)/gen.inc: tools/gen_solo.py $(SOLO)/shapes.inc tools/gen_screen.py tools/nesfin.py tools/nesground.py tools/nesroad.py tools/nesroadgen.py
+	$(PY) tools/gen_solo.py $(SOLO)
+$(SOLO)/main.o: $(SRC) $(SOLO)/gen.inc build/drive_tabs.inc build/rival_tabs.inc build/music.inc build/object_tabs.inc
+	$(CA65) -g -D SOLO -I $(SOLO) -I build -I src -o $@ -l $(SOLO)/main.lst src/main.s
+$(SOLO)/fixed.bin: $(SOLO)/main.o solo.cfg
+	$(LD65) -C solo.cfg -o $@ -m $(SOLO)/fsub.map -Ln $(SOLO)/fsub.lbl $<
+$(SOLO)/music.bin: $(SOLO)/fixed.bin build/music.inc
+	$(PY) tools/gen_music.py --bank $<.music $@
+$(SOLO)/fsub.nes: $(SOLO)/fixed.bin $(SOLO)/music.bin tools/pack_solo.py
+	$(PY) tools/pack_solo.py $@

@@ -776,12 +776,12 @@ set:
 
 ; A = energy lost (a bump, the rail).  Keeps X, Y.
 .proc Damage
-    sta MMC5_MULA
+    FACTOR_A
     lda wMode                               ; (none in PRACTICE)
     cmp #MODE_PRACTICE
     beq done
     lda wArmour                             ; the car's build: the cost in quarters, rounded up
-    sta MMC5_MULB
+    PRODUCT_B
     lda MMC5_MULA
     clc
     adc #3
@@ -1051,8 +1051,10 @@ ObjPal:
 ; of the car along the lap, hRa = across the road -> hRd = its ground line, oX = its x + 768;
 ; carry if it is out of sight.
 .proc ObjProject
+.ifndef SOLO
     bit splitOn
     bpl :+
+.endif
     clc
     lda oAhead
     adc #<CAR_Z
@@ -1060,6 +1062,7 @@ ObjPal:
     lda oAhead + 1
     adc #>CAR_Z
     sta oZ + 1
+.ifndef SOLO
     jmp depth
 :
     lda oAhead + 1
@@ -1103,9 +1106,9 @@ reach:                                      ; is the road summed to the end of i
 reached:
     ldx hRk                                 ; along its chunk's chord, as far as it is into it
     lda wSegCos, x
-    sta MMC5_MULA
+    FACTOR_A
     lda hRt
-    sta MMC5_MULB
+    PRODUCT_B
     txa
     asl a
     tay
@@ -1120,13 +1123,13 @@ reached:
     bne zDone                               ; (further off than our own chunk: near enough)
     ldy wSegIdx                             ; a thing off the centre of a road that runs across
     lda RSin, y                          ; the view is nearer or further by that much
-    sta MMC5_MULA
+    FACTOR_A
     lda hRa
     bpl :+
     eor #$FF
     clc
     adc #1
-:   sta MMC5_MULB
+:   PRODUCT_B
     lda MMC5_MULA
     asl a
     lda MMC5_MULB
@@ -1150,6 +1153,7 @@ further:
     bcc zDone
     inc oZ + 1
 zDone:
+.endif
 depth:
     lda oZ + 1
     bne farZ
@@ -1196,6 +1200,13 @@ hidden2:
 ; known off the screen here (16 bits), so the x is always between the two on its line (the
 ; Game Boy's edges stop at the screen's, and it takes a straight road's width then).
 .proc ObjProjectLine
+.ifdef SOLO
+    jsr SpriteAxis
+    lda rvX
+    sta oX
+    lda rvX+1
+    sta oX+1
+.else
     sta hRd
     tax
     bit splitOn                             ; (a split screen: the line with a record at or
@@ -1235,9 +1246,9 @@ none:
     and #127
     tay
     lda ObjRFrac, y
-    sta MMC5_MULA
+    FACTOR_A
     lda oW
-    sta MMC5_MULB                           ; px from the left edge
+    PRODUCT_B                           ; px from the left edge
     clc
     lda MMC5_MULB
     adc oL
@@ -1247,7 +1258,7 @@ none:
     sta oX + 1
     lda oW + 1
     beq :+
-    sta MMC5_MULB
+    PRODUCT_B
     clc
     lda MMC5_MULA
     adc oX
@@ -1255,7 +1266,9 @@ none:
     lda MMC5_MULB
     adc oX + 1
     sta oX + 1
-:   lda oX
+:
+.endif
+    lda oX
     cmp #<OBJ_X_MIN
     lda oX + 1
     sbc #>OBJ_X_MIN
@@ -1355,15 +1368,15 @@ inSight:
     sbc oT + 1
     sta oL + 1
 :   lda oCos
-    sta MMC5_MULA
+    FACTOR_A
     lda oL
-    sta MMC5_MULB
+    PRODUCT_B
     lda MMC5_MULA
     sta oW                                  ; (the low byte: a borrow when the sign is put back)
     lda MMC5_MULB
     sta oZ
     lda oL + 1
-    sta MMC5_MULB
+    PRODUCT_B
     clc
     lda MMC5_MULA
     adc oZ
@@ -1394,9 +1407,9 @@ inSight:
     jsr line                                ; the start's line
     sta oL
     lda oCos                                ; (its length x cos, in two halves: over 255)
-    sta MMC5_MULA
+    FACTOR_A
     lda #GAP_LEN / 2
-    sta MMC5_MULB
+    PRODUCT_B
     lda MMC5_MULA
     asl a
     lda MMC5_MULB

@@ -273,7 +273,11 @@ def build():
 
 
 def main():
-    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "build")
+    args = [a for a in sys.argv[1:] if a != "--solo"]
+    out = args[0] if args else os.path.join(HERE, "..", "build")
+    # MMC3 clocks its counter from sprite fetches at $1000. The low
+    # tile bit selects that pattern table for every 8x16 sprite.
+    solo = "--solo" in sys.argv
     sh, cars = build()
     assert len(sh.cells) <= 128, len(sh.cells)
     pages = []
@@ -301,6 +305,9 @@ def main():
     sh.consts["SH_DXMIN"] = min(p[0] for p in allp)
     sh.consts["SH_DXMAX"] = max(p[0] for p in allp)
     sh.consts["SH_UPMAX"] = max(p[1] for p in allp)
+    if solo:
+        for key in ("SPR_DOT", "SPR_CELL"):
+            sh.consts[key] |= 1
     for k, v in sh.consts.items():
         lines.append(f"{k} = {v}")
     lines.append(f"SH_COUNT = {len(sh.shapes)}")
@@ -310,11 +317,11 @@ def main():
     for i, (_n, pieces) in enumerate(sh.shapes):
         lines.append(f"Shape{i}:\n    .byte {len(pieces)}")
         for dx, up, cell, flips, side in pieces:
-            lines.append(f"    .byte <({dx}), {up}, {2 * cell}, ${flips:02X}, {side}")
+            lines.append(f"    .byte <({dx}), {up}, {2 * cell + int(solo)}, ${flips:02X}, {side}")
     with open(os.path.join(out, "shapes.inc"), "w") as f:
         f.write("\n".join(lines) + "\n")
     print(f"gen_sprites: {len(sh.cells)} sprite tiles of 128, {len(sh.shapes)} shapes")
-    if len(sys.argv) > 2:                               # a sheet of every shape, to look at
+    if len(args) > 1:                               # a sheet of every shape, to look at
         grey = np.array([40, 255, 150, 0], dtype=np.uint8)
         sheet = np.full((70, 60 * len(sh.shapes) + 300), 90, dtype=np.uint8)
         hero = None
@@ -346,7 +353,7 @@ def main():
                         if px[yy, xx]:
                             sheet[y + yy, x0 + dx - lo + xx] = grey[px[yy, xx]]
             x0 += hi - lo + 4
-        Image.fromarray(sheet[:, :x0]).resize((x0 * 3, 210), Image.NEAREST).save(sys.argv[2])
+        Image.fromarray(sheet[:, :x0]).resize((x0 * 3, 210), Image.NEAREST).save(args[1])
 
 
 if __name__ == "__main__":
