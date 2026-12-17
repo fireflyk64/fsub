@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<title>FSUB Racer (NES)</title><link rel="icon" href="data:,">
+<style>
+/* The NES game in the browser: Mesen (mesen.js, mesen.wasm: tools/mesenweb) runs the cartridge,
+   the MMC5 game (one or two players) or the MMC3 one (one player), picked at the top. */
+*{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#111;color:#ddd;font:14px sans-serif;text-align:center;overscroll-behavior:none}
+#wrap{height:100vh;height:100dvh;display:flex;flex-direction:column;align-items:center;touch-action:none;background:#111;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#top{display:flex;gap:8px;align-items:center;justify-content:center;width:100%;padding:6px;flex:none}
+#msg{flex:1;font-size:12px;color:#aaa;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#msg.act{color:#111;background:#fc6;font-weight:bold;border-radius:6px;padding:3px 7px}
+button{font:bold 15px sans-serif;border-radius:14px;border:2px solid #666;background:#222;color:#ddd;touch-action:none;padding:0;margin:0}
+button.on{background:#555;border-color:#aaa}
+#top button{padding:8px 12px;font-size:12px;border-radius:9px}
+#top a{flex:none;font:bold 12px sans-serif;padding:9px 12px;border-radius:9px;border:2px solid #666;background:#222;color:#8af;text-decoration:none;white-space:nowrap}
+/* The cartridge: two halves of one switch, where the Game Boy page has its 2P SPLIT SCREEN. */
+#cart{display:flex;flex:none;border:2px solid #666;border-radius:9px;overflow:hidden}
+#top #cart button{border:0;border-radius:0;background:#222;color:#8af;padding:7px 11px;font-size:12px;white-space:nowrap}
+#top #cart button+button{border-left:2px solid #666}
+#top #cart button.on{background:#8af;color:#111}
+#cart small{font-weight:normal;opacity:.8}
+/* The screen: 256 x 240, square pixels (SHARP) or as a television draws them, 8:7 and
+   through Mesen's NTSC filter (TV). */
+#screen{display:block;flex:none;image-rendering:pixelated;background:#000;aspect-ratio:var(--ar);
+  width:min(calc(100vw - 16px),calc((100dvh - 64px - var(--padsH))*var(--ar)));margin:4px 0}
+:root{--ar:256/240;--padsH:0px}
+body.tv{--ar:2048/1680} body.tv #screen{image-rendering:auto}
+/* Touch: the steering pad at the left, gas, brake and boost at the right (a touch screen only). */
+#pads{display:none;flex:1;width:100%;min-height:0;gap:10px;padding:6px 10px 12px}
+#stick{flex:1;position:relative;border:2px solid #555;border-radius:18px;display:flex;overflow:hidden;min-height:90px}
+#stick>div{flex:1;display:flex;align-items:center;justify-content:center;font-size:44px;color:#8af}
+#stick>div+div{border-left:2px solid #555}
+#stick>div.on{background:#357}
+#stick .ud{display:none;position:absolute;left:0;right:0;font-size:30px;color:#8af;pointer-events:none}
+#stick .ud.u{top:4px} #stick .ud.d{bottom:4px}
+body.inmenu #stick .ud{display:block}
+#acts{flex:1;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 2fr;gap:10px;min-height:90px}
+#acts button.on{filter:brightness(1.6)}
+#gas{background:#243;border-color:#5a8} #brake{background:#422;border-color:#a55} #boost{grid-column:1/3}
+.short{display:none}
+@media (pointer:coarse){
+  :root{--padsH:30dvh}
+  #pads{display:flex}
+  .long,#fs,#rom,#gb,#keysHint{display:none} .short{display:inline}
+  #top{position:relative;flex-wrap:wrap;gap:5px;padding:5px 6px 2px}
+  #top button{flex:1 1 auto;padding:8px 5px;font-size:11px;border-width:1px;border-radius:8px;white-space:nowrap}
+  #top #msg{order:9;flex:1 1 100%;min-width:0;white-space:normal}
+  #top #msg:empty{display:none}
+}
+@media (pointer:coarse) and (min-aspect-ratio:11/10){
+  :root{--padsH:0px}
+  #wrap{flex-direction:row;flex-wrap:wrap;justify-content:center;align-content:flex-start}
+  #top{height:44px;flex-wrap:nowrap}
+  #pads{display:contents}
+  #screen{order:2;width:min(calc((100dvh - 60px)*var(--ar)),56vw)}
+  #stick{order:1;height:calc(100dvh - 68px);margin:6px;max-width:22vw}
+  #acts{order:3;height:calc(100dvh - 68px);margin:6px;max-width:22vw}
+}
+@media (max-width:1100px){#rom,#gb{display:none}}
+@media (max-width:760px){#keysHint{display:none}}
+/* How to play: a window over the game. */
+#help{position:fixed;z-index:6;top:calc(52px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);width:min(700px,calc(100vw - 16px));max-height:calc(100dvh - 64px);
+  display:flex;flex-direction:column;text-align:left;background:#181818;border:2px solid #666;border-radius:12px;box-shadow:0 10px 40px #000c}
+#help[hidden]{display:none}
+#helpHead{display:flex;align-items:center;padding:8px 8px 8px 14px;border-bottom:1px solid #333;flex:none}
+#helpHead b{flex:1;font-size:15px;color:#8af}
+#help #helpClose{font:bold 20px/1 sans-serif;width:36px;height:32px;padding:0;margin:0}
+#helpText{overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;padding:2px 14px 8px;line-height:1.35}
+#helpText,#helpText *{-webkit-user-select:text;user-select:text}
+#helpText h3{font-size:13px;margin:8px 0 2px;color:#fc6} #helpText ul{margin:0;padding-left:18px} #helpText li{margin:2px 0}
+#helpText table{border-spacing:0} #helpText td{padding:2px 12px 2px 0;vertical-align:top} #helpText td:first-child{white-space:nowrap}
+#helpText th{text-align:left;color:#8af;font-size:12px;padding:2px 12px 2px 0}
+#helpText kbd{font:bold 12px sans-serif;color:#ddd;background:#222;border:1px solid #666;border-radius:5px;padding:1px 6px}
+#helpText .small{font-size:12px;color:#999}
+#helpBtn.on{border-color:#8af;color:#8af}
+p{margin:.5em 0} a{color:#8af}
+</style></head><body>
+<div id="wrap">
+  <div id="top"><button data-k="select"><span class="long">SELECT</span><span class="short">SEL</span></button><button data-k="start">START</button><span id="msg">Loading…</span><button id="helpBtn" title="How to play: the keys for one and two players, the two cartridges">HELP</button><div id="cart" role="group" aria-label="Cartridge"><button data-cart="mmc5" title="The whole game on an MMC5 cartridge: one player, or two on a split screen (MODE SPLIT in the menu, a controller each)">MMC5 <small class="long">· 1-2 players</small></button><button data-cart="solo" title="The one-player game on an MMC3 cartridge with 8 KB of plain RAM and no battery (make solo)">MMC3 <small class="long">· solo</small></button></div><button id="skinBtn" title="The picture: SHARP (square pixels) or TV (as a television draws it: wider pixels, the NTSC signal's blur). Key: L">SKIN</button><button id="fs" title="Full screen. Key: F">FULL</button><a id="rom" href="fsub.nes" download="fsub.nes" title="This cartridge's ROM, for an NES flash cart or emulator">.nes ROM</a><a id="gb" href="../" title="The game on the Game Boy Color">Game Boy</a></div>
+  <canvas id="screen" width="256" height="240"></canvas>
+  <div id="pads">
+    <div id="stick"><div data-side="left">◀&#xFE0E;</div><div data-side="right">▶&#xFE0E;</div><span class="ud u">▲&#xFE0E;</span><span class="ud d">▼&#xFE0E;</span></div>
+    <div id="acts"><button id="brake" data-k="A">BRAKE</button><button id="gas" data-k="B">GAS</button><button id="boost" data-k="up">BOOST</button></div>
+  </div>
+  <div id="help" hidden><div id="helpHead"><b>FSUB on the NES</b><button id="helpClose" aria-label="Close">×</button></div><div id="helpText">
+<h3>The keyboard</h3>
+<table><tr><th></th><th>Player 1</th><th>Player 2</th></tr>
+<tr><td>steer</td><td><kbd>←</kbd> <kbd>→</kbd></td><td><kbd>A</kbd> <kbd>D</kbd></td></tr>
+<tr><td>gas</td><td><kbd>↑</kbd>, <kbd>Space</kbd> or <kbd>X</kbd></td><td><kbd>W</kbd></td></tr>
+<tr><td>brake</td><td><kbd>↓</kbd> or <kbd>Z</kbd></td><td><kbd>S</kbd></td></tr>
+<tr><td>boost; in the air, nose down</td><td><kbd>Enter</kbd></td><td><kbd>Tab</kbd></td></tr>
+<tr><td>engine sound; after a race, the menu</td><td><kbd>left Shift</kbd></td><td><kbd>Q</kbd> (after a race)</td></tr>
+<tr><td>back to the menu</td><td><kbd>Enter</kbd> + <kbd>left Shift</kbd>, or <kbd>Esc</kbd></td><td><kbd>Tab</kbd> + <kbd>Q</kbd></td></tr>
+</table>
+<p>In the menu the arrows choose a line and change it, and <kbd>Enter</kbd> starts. Once a race is over, <kbd>Enter</kbd> (or <kbd>Tab</kbd>) runs it again. The menu is player 1's, as on the console. The number pad works as player 1's arrows. <kbd>F</kbd>: full screen. <kbd>L</kbd>: the picture.</p>
+<h3>Two players</h3>
+<p>On the MMC5 cartridge, set <b>MODE</b> to <b>SPLIT</b> in the menu: player 1 races on the top half of the screen, player 2 on the bottom.</p>
+<h3>Controllers</h3>
+<p>Gamepads work: the first is player 1's, the second player 2's. They have the buttons of an NES controller: <b>B</b> the gas, <b>A</b> or <b>down</b> the brake, <b>up</b> a boost, <b>Select</b> the engine note, <b>Select</b> and <b>Start</b> together the menu. On a pad with four face buttons, the lower and left ones are the gas and the other two the brake; the shoulder buttons and triggers are gas (right) and brake (left).</p>
+<h3>The two cartridges</h3>
+<ul><li><b>MMC5</b>: the whole game: five tracks, four cars, seven rivals, the course map, the grass in the wind, and two players on one screen.</li>
+<li><b>MMC3 · solo</b>: one player on the most common kind of NES cartridge board: 8 KB of plain RAM and no battery. It has the same five courses, cars and rivals. Its road has a fixed width at each depth, and it has no grass in the wind.</li></ul>
+<p>Both run at 30 pictures a second, as on a console. The game's speed does not depend on the picture.</p>
+<h3>The emulator</h3>
+<p class="small">The console is <a href="https://github.com/SourMesen/Mesen" target="_blank" rel="noopener">Mesen</a> (GPL v3, <a href="MESEN-LICENSE">licence</a>), the emulator the port was made and tested on, compiled to WebAssembly. Its libretro core is unchanged; the page drives it through a small front end (nes/tools/mesenweb in the fsub repository). The picture and sound match Mesen's.</p>
+<p class="small">The game: <a href="../">on the Game Boy Color</a> · <a href="../../fsubgb/">on the original Game Boy</a> · <a href="../../makingfsub/">how it was made</a></p>
+</div></div>
+</div>
+<script src="mesen.js"></script>
+<script>
+'use strict';
+// ---- The cartridges: the ROM, and where the game keeps what the page reads (*.syms.json,
+// from ld65's labels: inMenu, wState, splitOn).
+const CARTS={mmc5:{rom:'fsub.nes',syms:'fsub.syms.json',name:'MMC5'},solo:{rom:'fsub-solo.nes',syms:'fsub-solo.syms.json',name:'MMC3 solo'}};
+const query=new URLSearchParams(location.search);
+let cartName=(/^(mmc5|solo)$/.exec(query.get('cart')||'')||[])[0];
+if(!cartName){try{cartName=localStorage.getItem('fsubnes:cart');}catch(err){} if(!CARTS[cartName]) cartName='mmc5';}
+// The NES controller's buttons, as the core's joypad bits (RETRO_DEVICE_ID_JOYPAD_*).
+const BIT={B:0,select:2,start:3,up:4,down:5,left:6,right:7,A:8}, KEYS=Object.keys(BIT);
+const FPS=39375000/655171;   // NTSC: 60.0988 frames a second
+
+const msg=document.getElementById('msg'), cv=document.getElementById('screen'), cx=cv.getContext('2d');
+let note='', noteUntil=0;
+const say=(t,ms=2500)=>{note=t; noteUntil=performance.now()+ms;};
+
+// ---- Sound: the core's 16-bit stereo, at the context's rate, queued in an AudioWorklet.
+let ac=null;
+try{ac=new (window.AudioContext||window.webkitAudioContext)({sampleRate:48000,latencyHint:'interactive'});}
+catch(err){try{ac=new (window.AudioContext||window.webkitAudioContext)();}catch(err2){}}
+const RATES=[11025,22050,44100,48000,96000];
+const rate=ac&&RATES.includes(ac.sampleRate)?ac.sampleRate:48000;
+let node=null, queued=0, queuedAt=0, sent=0;
+const WORKLET=`class Q extends AudioWorkletProcessor{
+  constructor(){super(); this.q=[]; this.off=0; this.n=0; this.k=0; this.port.onmessage=e=>{this.q.push(e.data); this.n+=e.data.length>>1;
+    while(this.n>${Math.round(rate*0.25)}){const b=this.q.shift(); this.n-=(b.length-this.off)>>1; this.off=0;}};}
+  process(_,outs){const L=outs[0][0], R=outs[0][1]||L;
+    for(let i=0;i<L.length;i++){ if(!this.q.length){L[i]=R[i]=0; continue;}
+      const b=this.q[0]; L[i]=b[this.off]/32768; R[i]=b[this.off+1]/32768; this.off+=2; this.n--;
+      if(this.off>=b.length){this.q.shift(); this.off=0;} }
+    if(++this.k%4===0) this.port.postMessage(this.n);
+    return true;}}
+registerProcessor('q',Q);`;
+const soundReady=(async()=>{ if(!ac||!ac.audioWorklet||rate!==ac.sampleRate) return;
+  await ac.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET],{type:'text/javascript'})));
+  node=new AudioWorkletNode(ac,'q',{outputChannelCount:[2]}); node.connect(ac.destination);
+  node.port.onmessage=e=>{queued=e.data; queuedAt=performance.now(); sent=0;};})().catch(err=>console.warn('no sound:',err));
+const soundOn=()=>node&&ac.state==='running';
+const level=()=>queued+sent-Math.max(0,performance.now()-queuedAt)*rate/1000;   // (samples waiting to be played)
+let played=false;
+const unlock=()=>{played=true; if(ac&&ac.state!=='running') ac.resume().catch(()=>{});};
+for(const t of ['pointerdown','keydown','touchend','click']) addEventListener(t,unlock,true);
+
+// ---- The console.
+let emu=null;   // {m, syms, ram(), sram(), wram()}
+const loadCart=async name=>{
+  const c=CARTS[name];
+  msg.textContent='Loading '+c.name+'…';
+  const [m,rom,syms]=await Promise.all([Mesen(),
+    fetch(c.rom).then(r=>{if(!r.ok) throw new Error('no '+c.rom); return r.arrayBuffer();}),
+    fetch(c.syms).then(r=>r.ok?r.json():{}).catch(()=>({}))]);
+  m._nes_init(rate);
+  const p=m._malloc(rom.byteLength); m.HEAPU8.set(new Uint8Array(rom),p);
+  if(!m._nes_load(p,rom.byteLength)) throw new Error('the emulator refused '+c.rom);
+  const view=(ptr,n)=>()=>new Uint8Array(m.HEAPU8.buffer,ptr,n);   // (views made anew: memory can grow)
+  const e={m,name,syms,ram:view(m._nes_ram(),2048),wram:view(m._nes_wram(),m._nes_wram_size()),
+    sram:m._nes_sram_size()?view(m._nes_sram(),m._nes_sram_size()):null};
+  emu=e; applySkin(); for(const s of seats){s.cur=-1; s.phaseWas='';}
+  document.getElementById('rom').href=c.rom;
+  document.getElementById('rom').download=name==='solo'?'fsub-solo.nes':'fsub.nes';
+  for(const b of document.querySelectorAll('[data-cart]')) b.classList.toggle('on',b.dataset.cart===name);
+  document.title='FSUB Racer (NES, '+c.name+')';
+};
+// Where the game is, for a player (0, 1): the menu, a race (the grid too), or past the flag.
+// wState is in the cartridge's work RAM: the MMC5 game's banks 0-3 are its battery chip in
+// Mesen (player 1's), 4-7 the other (player 2's on a split screen); the MMC3's is plain RAM.
+const splitOn=()=>emu&&emu.syms.splitOn!==undefined&&(emu.ram()[emu.syms.splitOn]&0x80)!==0;
+const phase=i=>{ const e=emu, s=e&&e.syms; if(!s||s.inMenu===undefined||s.wState===undefined) return '';
+  if(e.ram()[s.inMenu]===1) return 'menu';
+  const a=s.wState-0x6000, two=i===1&&splitOn()&&e.sram;
+  const st=two?e.wram()[a]:(e.sram||e.wram)()[a];
+  return st<2?'race':'over';};
+
+// ---- The players.  Each has the keyboard (its own keys), a gamepad, the touch pad (player
+// 1), and what the page presses itself (auto: Esc's way to the menu).  In a race the up arrow
+// (W) is the gas and Enter (Tab) the boost, as on the Game Boy page: what is pressed depends on
+// where the game is.  In the menu and once a race is over Enter (Tab) is Start, though not for
+// a second after the flag (a boost at the line would start the race again).
+const NUMPAD={Numpad8:'ArrowUp',Numpad2:'ArrowDown',Numpad5:'ArrowDown',Numpad4:'ArrowLeft',Numpad6:'ArrowRight',NumpadEnter:'Enter'}, codeOf=ev=>NUMPAD[ev.code]||ev.code;
+const seats=[
+  {i:0,keys:{ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',KeyZ:'A',Space:'B',KeyX:'B',Enter:'start',ShiftLeft:'select'},
+   gas:'ArrowUp',boost:'Enter',sel:'ShiftLeft'},
+  {i:1,keys:{KeyW:'up',KeyS:'down',KeyA:'left',KeyD:'right',Tab:'start',KeyQ:'select'},gas:'KeyW',boost:'Tab',sel:'KeyQ'}];
+for(const s of seats) Object.assign(s,{held:{},down:new Set(),downAt:{},pad:{},touch:{},auto:{},cur:-1,phaseWas:'',overAt:0});
+const roleOf=(s,c)=>{const p=phase(s.i), sel=s.sel in s.held;
+  if(c===s.gas&&(p==='race'||p==='over')) return 'B';
+  if(c===s.boost&&!sel&&p==='race') return 'up';
+  if(c===s.boost&&!sel&&p==='over'&&(s.phaseWas!=='over'||performance.now()-s.overAt<1000)) return null;
+  return s.keys[c];};
+const bitsOf=s=>{let b=0; const on={};
+  for(const c in s.held) if(s.held[c]) on[s.held[c]]=1;
+  for(const k of KEYS) if(on[k]||s.pad[k]||s.touch[k]||s.auto[k]) b|=1<<BIT[k];
+  return b;};
+const apply=()=>{ if(!emu) return; for(const s of seats){const b=bitsOf(s); if(b!==s.cur){s.cur=b; emu.m._nes_pad(s.i,b);}} };
+// From the menu to a race a gas key already down becomes the gas; back in the menu, whatever is
+// down does nothing until it is pressed again.
+const phaseStep=()=>{ for(const s of seats){const p=phase(s.i); if(p===s.phaseWas) continue;
+  if(p==='menu') for(const c in s.held) s.held[c]=null;
+  else if(s.phaseWas==='menu'&&s.held[s.gas]!==undefined) s.held[s.gas]='B';
+  if(p==='over') s.overAt=performance.now();
+  if(s.i===0) document.body.classList.toggle('inmenu',p==='menu');
+  s.phaseWas=p;} };
+const seatOf=c=>seats.find(s=>c in s.keys);
+const help=document.getElementById('help'), helpBtn=document.getElementById('helpBtn');
+const showHelp=on=>{help.hidden=!on; helpBtn.classList.toggle('on',on);};
+const wrap=document.getElementById('wrap');
+const toggleFS=()=>{try{ if(document.fullscreenElement||document.webkitFullscreenElement) (document.exitFullscreen||document.webkitExitFullscreen).call(document);
+  else {const f=wrap.requestFullscreen||wrap.webkitRequestFullscreen; if(f) f.call(wrap); else say('No full screen here',3000);} }catch(err){}};
+let escUntil=0;
+addEventListener('keydown',ev=>{
+  if(ev.ctrlKey||ev.metaKey||ev.altKey) return;
+  if(ev.code==='Escape'){ if(!help.hidden) showHelp(false); else if(phase(0)!=='menu'){escUntil=performance.now()+120;} ev.preventDefault(); return;}
+  if(ev.code==='KeyF'){if(!ev.repeat) toggleFS(); ev.preventDefault(); return;}
+  if(ev.code==='KeyL'){if(!ev.repeat) nextSkin(); ev.preventDefault(); return;}
+  const c=codeOf(ev), s=seatOf(c); if(!s) return; ev.preventDefault();
+  if(ev.repeat&&c in s.held) return;               // (a key keeps what it was pressed as)
+  s.held[c]=roleOf(s,c); s.downAt[c]=frameNo; s.down.add(c);
+  if(c===s.sel&&s.held[s.boost]!==undefined) s.held[s.boost]='start';   // (boost and select, in either order: the menu)
+  apply();});
+// A tap is held for three frames at least: the game reads the controller once a picture (30
+// a second), and a key can go down and up between two frames.
+let frameNo=0;
+const releases=[];
+addEventListener('keyup',ev=>{const c=codeOf(ev), s=seatOf(c); if(s) s.down.delete(c); if(!s||!(c in s.held)) return; ev.preventDefault();
+  const at=(s.downAt[c]||0)+3; if(frameNo<at){releases.push({s,c,at}); return;} delete s.held[c]; apply();});
+const releaseDue=()=>{ for(let i=releases.length-1;i>=0;i--){const r=releases[i]; if(frameNo>=r.at){releases.splice(i,1); if(!r.s.down.has(r.c)) delete r.s.held[r.c];}} };
+addEventListener('blur',()=>{for(const s of seats){s.held={}; s.down.clear();} releases.length=0; apply();});
+helpBtn.addEventListener('click',()=>showHelp(help.hidden));
+document.getElementById('helpClose').addEventListener('click',()=>showHelp(false));
+document.getElementById('fs').addEventListener('click',toggleFS);
+// (a button clicked lets go of the focus: Space and Enter are the game's, not the button's)
+addEventListener('click',ev=>{const b=ev.target.closest&&ev.target.closest('button'); if(b) b.blur();});
+
+// ---- Gamepads: the first is player 1's, the second player 2's (the Game Boy page's buttons).
+const pollPads=()=>{ const pads=[...(navigator.getGamepads?navigator.getGamepads():[])].filter(g=>g&&g.connected);
+  seats.forEach((s,i)=>{const g=pads[i], p={};
+    if(g){const B=n=>g.buttons[n]&&g.buttons[n].pressed;
+      if(B(0)||B(2)||B(5)||B(7)) p.B=1; if(B(1)||B(3)||B(4)||B(6)) p.A=1; if(B(8)) p.select=1; if(B(9)) p.start=1;
+      if(B(12)) p.up=1; if(B(13)) p.down=1; if(B(14)) p.left=1; if(B(15)) p.right=1;
+      const x=g.axes[0]||0, y=g.axes[1]||0; if(y<-0.5) p.up=1; if(y>0.5) p.down=1; if(x<-0.5) p.left=1; if(x>0.5) p.right=1;
+      if(Object.keys(p).length&&!played) unlock();}
+    s.pad=p;}); };
+addEventListener('gamepadconnected',ev=>say('Controller connected: '+ev.gamepad.id.slice(0,40),3000));
+
+// ---- Touch: SELECT and START at the top, the steering pad (in the menu its four ways, by
+// where the finger is from its middle), gas, brake and boost.
+const touch=seats[0].touch;
+for(const b of document.querySelectorAll('button[data-k]')){
+  const k=b.dataset.k, ids=new Set();
+  const up=ev=>{ids.delete(ev.pointerId); if(!ids.size){delete touch[k]; b.classList.remove('on'); apply();}};
+  b.addEventListener('pointerdown',ev=>{ids.add(ev.pointerId); touch[k]=1; b.classList.add('on'); apply(); ev.preventDefault();});
+  for(const t of ['pointerup','pointercancel','pointerleave']) b.addEventListener(t,up);
+}
+{ const st=document.getElementById('stick'), halves=st.querySelectorAll('[data-side]'); let id=null;
+  const set=ev=>{ for(const k of ['left','right','up','down']) delete touch[k];
+    if(ev){ const r=st.getBoundingClientRect(), dx=ev.clientX-(r.left+r.width/2), dy=ev.clientY-(r.top+r.height/2);
+      if(phase(0)==='menu'&&Math.abs(dy)/r.height>Math.abs(dx)/r.width) touch[dy<0?'up':'down']=1; else touch[dx<0?'left':'right']=1; }
+    halves[0].classList.toggle('on',!!touch.left); halves[1].classList.toggle('on',!!touch.right); apply();};
+  st.addEventListener('pointerdown',ev=>{id=ev.pointerId; st.setPointerCapture(id); set(ev); ev.preventDefault();});
+  st.addEventListener('pointermove',ev=>{if(ev.pointerId===id) set(ev);});
+  for(const t of ['pointerup','pointercancel','lostpointercapture']) st.addEventListener(t,ev=>{if(ev.pointerId===id){id=null; set(null);}});
+}
+for(const t of ['contextmenu','selectstart','dragstart','gesturestart']) wrap.addEventListener(t,ev=>{if(!help.contains(ev.target)) ev.preventDefault();});
+
+// ---- The picture: SHARP or TV (Mesen's composite NTSC filter, the pixels 8:7).
+const SKINS={sharp:{name:'Sharp',ntsc:'Disabled'},tv:{name:'TV',ntsc:'Composite (Blargg)'}};
+let skin='sharp'; try{const v=localStorage.getItem('fsubnes:skin'); if(SKINS[v]) skin=v;}catch(err){}
+const applySkin=()=>{ document.body.classList.toggle('tv',skin==='tv');
+  if(emu){const m=emu.m, k=m.stringToNewUTF8('mesen_ntsc_filter'), v=m.stringToNewUTF8(SKINS[skin].ntsc); m._nes_var(k,v); m._free(k); m._free(v);} };
+const nextSkin=()=>{skin=skin==='sharp'?'tv':'sharp'; try{localStorage.setItem('fsubnes:skin',skin);}catch(err){} applySkin(); say('Picture: '+SKINS[skin].name);};
+document.getElementById('skinBtn').addEventListener('click',nextSkin);
+let img=null;
+const draw=()=>{ const m=emu.m, w=m._nes_fb_w(), h=m._nes_fb_h();
+  if(cv.width!==w||cv.height!==h){cv.width=w; cv.height=h; img=null;}
+  if(!img) img=cx.createImageData(w,h);
+  img.data.set(new Uint8Array(m.HEAPU8.buffer,m._nes_fb(),w*h*4)); cx.putImageData(img,0,0);};
+
+// ---- The line at the top: a passing note, else the keys for where the game is.
+const coarse=matchMedia('(pointer:coarse)').matches;
+const showMsg=()=>{ const now=performance.now(); let t;
+  if(now<noteUntil) t=note;
+  else if(played&&ac&&ac.state!=='running') t='Sound is off: tap or press a key';
+  else if(coarse) t='';
+  else { const p=phase(0);
+    t=p==='menu'?'↑↓ pick a line · ←→ change it · Enter starts'+(emu&&emu.name==='mmc5'?' · MODE SPLIT: two players (W A S D, Tab)':'')
+     :p==='over'?'Enter: race again · left Shift: menu'
+     :splitOn()?'P1: ←→ ↑ ↓ Enter · P2: A D W S Tab · Esc: menu':'←→ steer · ↑ or Space: gas · ↓ brake · Enter: boost · Esc: menu'; }
+  if(msg.textContent!==t) msg.textContent=t; };
+
+// ---- The frames: as many as the sound has room for (or, with no sound, as the clock says).
+let acc=0, last=performance.now(), errors=0;
+const stats={busy:0,ticks:0,frames:0};   // (the time the frames take: tests)
+const frame=()=>{ const m=emu.m;
+  seats[0].auto=performance.now()<escUntil?{select:1,start:1}:{};
+  releaseDue(); pollPads(); phaseStep(); apply();
+  m._nes_frame(); frameNo++;
+  const n=m._nes_audio_take();
+  if(soundOn()&&n){ const a=new Int16Array(n*2); a.set(new Int16Array(m.HEAP16.buffer,m._nes_audio(),n*2)); node.port.postMessage(a,[a.buffer]); sent+=n; }};
+const tick=now=>{ requestAnimationFrame(tick); if(!emu) return;
+  const dt=Math.min(now-last,100); last=now; let n=0;
+  try{
+    if(soundOn()){ const per=rate/FPS, want=rate*0.07; while(n<4&&level()+n*per<want) n++; acc=0; }
+    else { acc+=dt/1000*FPS; n=Math.min(4,Math.floor(acc)); acc-=Math.floor(acc); }
+    const t0=performance.now();
+    for(let i=0;i<n;i++) frame();
+    if(n) draw();
+    stats.busy+=performance.now()-t0; stats.ticks++; stats.frames+=n;
+  }catch(err){ if(errors++<3) console.error(err); }
+  showMsg();};
+
+// ---- The cartridge switch: the other ROM in a console of its own (remembered, and in the address).
+for(const b of document.querySelectorAll('[data-cart]')) b.addEventListener('click',async()=>{
+  const name=b.dataset.cart; if(emu&&emu.name===name) return;
+  try{localStorage.setItem('fsubnes:cart',name);}catch(err){}
+  const u=new URL(location.href); u.searchParams.set('cart',name); history.replaceState(null,'',u);
+  emu=null; try{await loadCart(name); say(CARTS[name].name+': power on',2000);}catch(err){msg.textContent='Could not load: '+err.message;} b.blur();});
+
+(async()=>{ try{ await soundReady; await loadCart(cartName); requestAnimationFrame(tick); }
+  catch(err){ console.error(err); msg.textContent='Could not start: '+err.message; } })();
+// (for tests: tools/mesenweb/page-test.mjs)
+window.fsubNes={get emu(){return emu;},phase,splitOn,seats,stats,get sound(){return soundOn();}};
+</script>
+</body></html>

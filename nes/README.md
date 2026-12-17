@@ -195,6 +195,28 @@ at the third record. This adds six scroll writes per picture. Each timed
 pair occupies 227 CPU cycles, including time otherwise available to the game.
 The default build leaves this experiment off. Both builds run at stock speed.
 
+## In the browser
+
+`web/index.html` plays both cartridges in a page (https://fireflyk64.github.io/fsub/nes/):
+the switch at the top picks the MMC5 game (one player, or two with MODE SPLIT) or the MMC3
+one. The console is Mesen's libretro core, unchanged, compiled to WebAssembly
+(`web/mesen.js`, `web/mesen.wasm`) with a small front end, `tools/mesenweb/front.cpp`.
+Its pictures are the same bytes as the native core's (`tools/mesenweb/same.py`).
+
+The keys are the Game Boy page's. Player 1 has the arrows: in a race ↑ (or Space, X) is the
+gas, ↓ (or Z) the brake, Enter the boost, left Shift Select, Enter + left Shift the menu.
+Player 2 has W A S D, with Tab the boost and Q Select. In the menu and after a race, Enter
+(Tab) is Start. The page changes a key's meaning by where the game is (`inMenu`, and each
+player's `wState`: player 1's in the MMC5's battery chip, banks 0-3; player 2's in its other
+chip, banks 4-7). The first gamepad is player 1's and the second player 2's. A touch screen
+gets a steering pad and GAS, BRAKE and BOOST buttons. SKIN switches to TV: Mesen's composite
+NTSC filter, the pixels 8:7.
+
+    tools/mesenweb/build.sh          # web/mesen.js + .wasm (Emscripten; Mesen at e118095)
+    python3 tools/mesenweb/same.py   # the page's emulator against native Mesen, both ROMs
+    tools/mesenweb/page-test.sh      # the page in headless Chrome (playwright)
+    ./deploy-web.sh                  # make, make solo, publish to the Pages repo's fsub/nes/
+
 ## Checks
 
     python3 tools/check_game.py --tracks 0,4 -j 3   # the game against the Game Boy's
@@ -252,3 +274,4 @@ steering. Use `--level 0` for a race without AI.
 | `src/split.s` | two players |
 | `tools/gen_*.py`, `nes*.py`, `pack.py` | the cartridge's data and the references |
 | `tools/check*.py`, `prof*.py`, `sim.py`, `nesrun.py`, `gbtrace.*` | the checks and measures |
+| `web/`, `tools/mesenweb/`, `deploy-web.sh` | the page: Mesen in WebAssembly, its front end, build, checks, publishing |
