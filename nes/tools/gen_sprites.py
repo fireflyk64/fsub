@@ -120,6 +120,10 @@ class Sheet:
         self.shapes.append((name, pieces))
 
 
+LIVERY_A = {1: 1, 2: 3, 3: 3}         # a rival's body in colour 1, its shade black
+LIVERY_B = {1: 2, 2: 3, 3: 3}         # ... in colour 2
+
+
 def recolour(a, m):
     out = np.zeros_like(a)
     for k, v in m.items():
@@ -147,19 +151,34 @@ def build():
     r12 = art("rival_12px.png")
     full12 = np.concatenate([r12[4:, 2:], r12[4:, 2:][:, ::-1]], axis=1)      # 12 x 12
     idx = (np.arange(16) * 12) // 16
-    sh.shape("SH_RIV18", sh.cut(x15(full12)[1:17, 1:17] if False else full12[idx][:, idx]))
-    sh.shape("SH_RIV12", sh.cut(x15(art("rival_8px.png")[8:, :])))
-    sh.shape("SH_RIV6", sh.cut(x15(art("rival_4px.png")[12:, 2:6]), lean=False))
+    far = [(full12[idx][:, idx], True), (x15(art("rival_8px.png")[8:, :]), True),
+           (x15(art("rival_4px.png")[12:, 2:6]), False)]
+    for name, (pic, lean) in zip(("SH_RIV18", "SH_RIV12", "SH_RIV6"), far):
+        sh.shape(name, sh.cut(pic, lean=lean))
+    # ... and the rivals' own: a body and black (the Color's shade black), the body in the
+    # palette's colour 1 (A) or 2 (B), so that a palette has two liveries: the four sizes
+    # again for each, in the same order (SH_RIV24 + RIV_A, + RIV_B)
+    for v, (var, m) in enumerate((("A", LIVERY_A), ("B", LIVERY_B))):
+        cells = []
+        for k in range(6):
+            cells.append(len(sh.cells))
+            sh.cells.append(("hero", m, k))                     # (a page's own)
+        sh.shape(f"SH_RIV24{var}", [(dx, up, cells[hero_cells.index(c)], fl, sd)
+                                    for dx, up, c, fl, sd in hero])
+        for name, (pic, lean) in zip(("SH_RIV18", "SH_RIV12", "SH_RIV6"), far):
+            sh.shape(name + var, sh.cut(recolour(pic, m), lean=lean))
+    riv = {"RIV_A": sh.names["SH_RIV24A"] - sh.names["SH_RIV24"],
+           "RIV_B": sh.names["SH_RIV24B"] - sh.names["SH_RIV24"]}
     # the car's shadow in the air: a blob 21 x 6
     blob = np.zeros((4, 14), dtype=int)
     for y, x0 in ((0, 4), (1, 1), (2, 1), (3, 4)):
         blob[y, x0:14 - x0] = 3
     sh.shape("SH_SHADOW", sh.cut(x15(blob), lean=False))
     # the patches' pieces: 8 wide, 12, 18 and 24 scanlines deep.  The art's colour numbers are
-    # roles (1 arrows, 2 body, 3 specks); here in the sprites' palette 3 (1 light, 2 dirt,
-    # 3 black), the recharge in palette 2 (the green livery: 1 body, 2 shade, 3 black)
-    roles = {"DIRT": {1: 2, 2: 2, 3: 3}, "HEAL": {1: 3, 2: 1, 3: 2}, "JUMP": {1: 1, 2: 3, 3: 3},
-             "PAD": {1: 3, 2: 1, 3: 1}}
+    # roles (1 arrows, 2 body, 3 specks); here in the sprites' palette 3 (1 dirt (orange),
+    # 2 light (white), 3 black), the recharge in palette 2 (the green livery: 1 body, 3 black)
+    roles = {"DIRT": {1: 1, 2: 1, 3: 3}, "HEAL": {1: 3, 2: 1, 3: 3}, "JUMP": {1: 2, 2: 3, 3: 3},
+             "PAD": {1: 3, 2: 2, 3: 2}}
     for kind in ("DIRT", "HEAL", "JUMP", "PAD"):
         for i, (name, deep) in enumerate((("patch_8.png", 8), ("patch_12.png", 12), ("patch_16.png", 16))):
             pic = tall15(recolour(art(name)[16 - deep:, :], roles[kind]))
@@ -181,6 +200,8 @@ def build():
             for x in (15 - k, 16 + k, 14 - k, 17 + k, 13 - k, 18 + k):
                 if top + k < 15:
                     ramp[top + k, x] = 1
+    barrier = np.where(barrier == 1, 2, barrier)                 # (the light: palette 3's 2)
+    ramp = np.where(ramp == 1, 2, ramp)
     for name, full in (("SH_BAR", barrier), ("SH_RAMP", ramp)):
         for i, w in enumerate((40, 32, 24, 12, 6)):
             h = w // 2
@@ -211,12 +232,12 @@ def build():
     sh.shape("SH_MARK", [(-1, 2, mark_cell, 0, 0)])
     dot = np.zeros((16, 8), dtype=int)                # a rival on the course map: a pixel (two wide)
     dot[0, 0:2] = 1
-    sh.consts = {"SPR_DOT": 2 * sh.cell(dot)}
+    sh.consts = dict(riv, SPR_DOT=2 * sh.cell(dot))
     # the status bar's energy cells, as sprites so that they can be coloured (the Color's
     # green, amber, red): its tiles' white is the sprite's colour 1 (bright), its greys 2 (dim),
     # black clear
     hud = np.array([0, 1, 3, 2])[GD.colour_numbers(os.path.join(ART, "hud_tiles.png"))[::4, ::4]]
-    to_spr = np.array([0, 2, 2, 1])
+    to_spr = np.array([0, 3, 3, 1])                   # (dim: black; a palette's 2 is a livery)
     for k, name in enumerate(("FULL", "HALF", "EMPTY")):
         i = GD.HUD_ORDER.index(name)
         cell = np.zeros((16, 8), dtype=int)
@@ -257,6 +278,8 @@ def main():
             if px is None:
                 px = hero[k]
                 k += 1
+            elif isinstance(px, tuple):
+                px = recolour(hero[px[2]], px[1])
             page += F.tile_bytes(px[:8]) + F.tile_bytes(px[8:])
         pages.append(bytes(page).ljust(4096, b"\0"))
     with open(os.path.join(out, "sprites.chr"), "wb") as f:
@@ -294,7 +317,13 @@ def main():
             hi = max(p[0] for p in pieces) + 8
             for dx, up, cell, flips, side in pieces:
                 px = sh.cells[cell]
-                if px is None:
+                if isinstance(px, tuple):
+                    car = cars[0]
+                    canvas = np.zeros((32, 24), dtype=int)
+                    canvas[32 - car.shape[0]:, :car.shape[1]] = car
+                    k = px[2]
+                    px = recolour(canvas[(k // 3) * 16:(k // 3) * 16 + 16, (k % 3) * 8:(k % 3) * 8 + 8], px[1])
+                elif px is None:
                     car = cars[min(i, 3)]
                     canvas = np.zeros((32, 24), dtype=int)
                     canvas[32 - car.shape[0]:, :car.shape[1]] = car

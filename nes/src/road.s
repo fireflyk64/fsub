@@ -40,6 +40,7 @@ fwdQ:    .res 2
 rotD:    .res 2
 rotC:    .res 2
 adjP:    .res 2
+picOffset: .res 1
 picP:    .res 2
 cN:      .res 1             ; the chain: the next line to be given an x
 cY:      .res 2             ; the last vertex: y in eighths of a line
@@ -59,6 +60,7 @@ wX0:     .res 1             ; the walk: x, 16.8
 wX1:     .res 1
 wX2:     .res 1
 wSl:     .res 2             ; |slope|, 8.8
+wNg:     .res 2             ; 65536 - |slope| (the one-player walk down)
 wN1:     .res 1
 wDd:     .res 2
 wDx:     .res 2
@@ -70,7 +72,8 @@ finP:    .res 2             ; Finalize: the far lines' stripes, the near lines'
 finQ:    .res 2
 finX:    .res 1
 
-.segment "BSS"
+.segment "WBSS"             ; (a page of their own: no page crossed in the hot loops; in a split
+.align 256                  ; screen, the work RAM of the player whose view is being drawn)
 spanLL:  .res LINES         ; the road's left edge on each line: x + 768, low and high byte
 spanLH:  .res LINES
 spanRL:  .res LINES         ; ... and one past its right edge
@@ -694,6 +697,8 @@ spanRH:  .res LINES
 .ifdef NOCHAIN
     rts
 .else
+    lda #0
+    sta picOffset
     jsr ChainLeft
     jmp ChainRight
 .endif
@@ -830,14 +835,10 @@ spanRH:  .res LINES
 :   lda (rotC), y
     beq @nb
     sta vC
-    and #$7F
-    lsr a
     tax
-    lda #0
-    ror a
+    lda AdjLow, x
     sta adjP
-    txa
-    adc #>Adjm                              ; (carry clear)
+    lda AdjHigh, x
     sta adjP + 1
     ldy vLine
     lda (adjP), y
@@ -858,82 +859,51 @@ spanRH:  .res LINES
     bcs @nb
     dec vY + 1
 @nb:
-    ; the first line at or below the vertex
+    ldx vY + 1
+    ldy vY
     clc
-    lda vY
-    adc #7
+    lda Ceil8, y
+    adc Shl5, x
     sta vNb
-    lda vY + 1
-    adc #0
-    lsr a
-    ror vNb
-    lsr a
-    ror vNb
-    lsr a
-    ror vNb
-    lda vNb
     rts
 .endproc
 
+AdjLow:
+    .repeat 256, k
+        .byte <(Adjm + (k & 127) * 128)
+    .endrepeat
+AdjHigh:
+    .repeat 256, k
+        .byte >(Adjm + (k & 127) * 128)
+    .endrepeat
+Ceil8:
+    .repeat 256, k
+        .byte (k + 7) / 8
+    .endrepeat
 Shl5:
     .byte 0, 32, 64, 96, 128, 160, 192, 224
 
 ; ----------------------------------------------------------------------------------------
 ; One chain of the picture at picP into a pair of span arrays.
-; A split screen's walk (CHAIN): from line Y, while under `upto` and the segment's end
-; (wN1), x stored and moved on `by` lines (op: adc or sbc, with its carry `cc`)
-.macro SPLIT_RUN spanLo, spanHi, op, cc, slope, by, upto
-    .local run, out
-run:
-    cpy wN1
-    bcs out
-    cpy #upto
-    bcs out
-    lda wX1
-    sta spanLo - D_TOP, y
-    lda wX2
-    sta spanHi - D_TOP, y
-    cc
-    lda wX0
-    op slope
-    sta wX0
-    lda wX1
-    op slope + 1
-    sta wX1
-    lda wX2
-    op slope + 2
-    sta wX2
-    .repeat by
-        iny
-    .endrepeat
-    jmp run
-out:
-.endmacro
-
-; ----------------------------------------------------------------------------------------
 .macro CHAIN spanLo, spanHi, noneLo, noneHi
     .local next, vertex, marker, end, gap, hold, holda, modeHold, lines, noLines, fromNone
     .local fill, fillLoop, fillDone, setCur, walk, up, down, upLoop, downLoop, upNext, downNext
-    .local walkDone, flat, endFill, endNone, endLoop, endDone, clampN, ddOk, slopeOk, slopeMax
-    .local pre, preDone, preUp, accDone, noHi, holdFill, holdLoop, holdDone, holdTop, setCurJ, splitW, splitDown
+    .local walkDone, upGo, upCarry, downBorrow, flat, endFill, endNone, endLoop, endDone, clampN, ddOk, slopeOk, slopeMax
+    .local pre, preDone, preUp, accDone, noHi, holdFill, holdLoop, holdDone, holdTop, setCurJ
     lda #D_TOP
     sta cN
     lda #0
     sta cMode
 next:
-    ldy #0
+    ldy picOffset
     lda (picP), y
     sta vB0
     iny
     lda (picP), y
     sta vB1
-    clc
-    lda picP
-    adc #2
-    sta picP
-    bcc :+
-    inc picP + 1
-:   lda vB0
+    iny
+    sty picOffset
+    lda vB0
     and #$7F
     cmp #$7C
     bcs marker
@@ -1067,72 +1037,63 @@ walk:
     bcc :+
     lda #D_END
 :   sta wN1
-    bit splitOn                             ; (a split screen: the lines with records only)
-    bpl :+
-    jmp splitW
-:   ldx wX1
-    bit wDir
-    bmi downLoop
-upLoop:
-    txa
-    sta spanLo - D_TOP, y
-    lda wX2
-    sta spanHi - D_TOP, y
-    lda wX0
+    ldx wX1                                 ; (x's middle byte in X; the carry clear at each
+    bit wDir                                ; add: cpy leaves it so while there are lines)
+    bpl upGo
+    lda wSl                                 ; x falls: x + (65536 - slope), the top byte
+    ora wSl + 1                             ; taken one when nothing carries (no slope: as up)
+    beq upGo
+    sec
+    lda #0
+    sbc wSl
+    sta wNg
+    lda #0
+    sbc wSl + 1
+    sta wNg + 1
     clc
-    adc wSl
-    sta wX0
-    txa
-    adc wSl + 1
-    tax
-    bcc upNext
-    inc wX2
-upNext:
-    iny
-    cpy wN1
-    bne upLoop
-    jmp fillDone
 downLoop:
     txa
     sta spanLo - D_TOP, y
     lda wX2
     sta spanHi - D_TOP, y
     lda wX0
-    sec
-    sbc wSl
+    adc wNg
     sta wX0
     txa
-    sbc wSl + 1
+    adc wNg + 1
     tax
-    bcs downNext
-    dec wX2
+    bcc downBorrow
 downNext:
     iny
     cpy wN1
     bne downLoop
     jmp fillDone
-splitW:                                     ; (x as the line by line walk has it: the same sums)
-    jsr SplitSlopes
-:   cpy wN1                                 ; on to the first line with a record
-    bcc :+
-    jmp fillDone
-:   lda SplitGapT - D_TOP, y
-    beq :+
-    jsr StepX
+downBorrow:
+    dec wX2
+    jmp downNext
+upGo:
+    clc
+upLoop:
+    txa
+    sta spanLo - D_TOP, y
+    lda wX2
+    sta spanHi - D_TOP, y
+    lda wX0
+    adc wSl
+    sta wX0
+    txa
+    adc wSl + 1
+    tax
+    bcs upCarry
+upNext:
     iny
-    jmp :--
-:   bit wDir
-    bpl :+
-    jmp splitDown
-:
-    SPLIT_RUN spanLo, spanHi, adc, clc, wS2, 2, D_TOP + SPLIT_SIX
-    SPLIT_RUN spanLo, spanHi, adc, clc, wS4, 4, D_END
+    cpy wN1
+    bne upLoop
     jmp fillDone
-splitDown:
-    SPLIT_RUN spanLo, spanHi, sbc, sec, wS2, 2, D_TOP + SPLIT_SIX
-    SPLIT_RUN spanLo, spanHi, sbc, sec, wS4, 4, D_END
-    jmp fillDone
-
+upCarry:
+    inc wX2
+    clc
+    bcc upNext
 setCur:
     lda vX
     sta cX
@@ -1294,22 +1255,15 @@ endDone:
     inc wX2
 :   sta wX0
 
-    ; o = 8 * cN - cY: whole lines of it by steps, the rest by a multiply
-    lda #0
-    sta wP + 1
-    lda cN
-    asl a
-    rol wP + 1
-    asl a
-    rol wP + 1
-    asl a
-    rol wP + 1
+    ; o = 8 * cN - cY, in eighths of a line.
+    ldx cN
+    lda DepthLow, x
     sec
     sbc cY
     sta wP
-    lda wP + 1
+    lda DepthHigh, x
     sbc cY + 1
-    sta wP + 1                              ; o = wP+1 : wP (not under nothing)
+    sta wP + 1
 @pre:
     lda wP + 1
     bne @step
@@ -1373,42 +1327,14 @@ endDone:
     rts
 .endproc
 
-; A split screen's walk: the lines it has records for (tools/nesfin.py SPLIT_LINES)
-SplitGapT:                                  ; by line: 0 if it has a record, else not
-    .repeat LINES, k
-        .if (k < SPLIT_SIX && (k & 1) = 0) || (k >= SPLIT_SIX && ((k - SPLIT_SIX) & 3) = 0)
-            .byte 0
-        .else
-            .byte 1
-        .endif
+DepthLow:
+    .repeat D_END, k
+        .byte <(k * 8)
     .endrepeat
-
-.segment "ZEROPAGE"
-wS2:     .res 3             ; the slope two lines, and four
-wS4:     .res 3
-.segment "CODE"
-
-.proc SplitSlopes
-    lda wSl
-    asl a
-    sta wS2
-    lda wSl + 1
-    rol a
-    sta wS2 + 1
-    lda #0
-    rol a
-    sta wS2 + 2
-    lda wS2
-    asl a
-    sta wS4
-    lda wS2 + 1
-    rol a
-    sta wS4 + 1
-    lda wS2 + 2
-    rol a
-    sta wS4 + 2
-    rts
-.endproc
+DepthHigh:
+    .repeat D_END, k
+        .byte >(k * 8)
+    .endrepeat
 
 ; x += slope, one line
 .proc StepX
@@ -1441,34 +1367,41 @@ wS4:     .res 3
 ; Finalize: the spans -> the back buffer's records 1..LINES.
 ; ----------------------------------------------------------------------------------------
 ; One line.  Y = the line (0..63); stripe: the zero page pointer its pair of shades is read by.
-.macro FIN_LINE recNT, recRow, recX, recLo, recBank, stripe, RowW, RowXB, sfx
+.macro FIN_LINE recNT, recRow, recX, recBank, stripe, RowW, RowXB, sfx
     .local slowL, slowR, noneR, noneL, full, right, store, done, leftX, rightX, lpage1, rpage1
+    .local slowLJ, slowRJ, noneRJ, out
     lda spanLH, y
     cmp #3
-    beq :+
-    jmp slowL
-:   lda spanRH, y
+    bne slowLJ
+    lda spanRH, y
     cmp #3
-    beq :+
-    jmp slowR
-:   sec                                     ; both edges on the screen
-    lda spanRL, y
+    bne slowRJ
+    lda spanRL, y                           ; (the carry set: both 3)
     sbc spanLL, y
-    beq :+
-    bcs :++
-:   jmp noneR
-:   tax
-    lda RowXB, x                            ; x = xb[w] - l (a borrow: the right half)
-    sec
+    beq noneRJ
+    bcc noneRJ
+    tax
+    lda RowXB, x                            ; (the carry set)
     sbc spanLL, y
     sta recX + REC0, y
-    sta finX
     lda #$FF
     adc #0
     and #4
     sta recNT + REC0, y
     lda RowW, x
-    jmp store
+    sta recRow + REC0, y
+    tax
+    lda RowBase, x
+    clc
+    adc (stripe), y
+    sta recBank + REC0, y
+    jmp out
+slowLJ:
+    jmp slowL
+slowRJ:
+    jmp slowR
+noneRJ:
+    jmp noneR
 
 slowL:
     bcc :+                                  ; the left edge is off the right of the screen
@@ -1483,8 +1416,6 @@ slowL:
     sta recRow + REC0, y
     lda .ident(.concat("NoneLX", sfx)), y
     sta recX + REC0, y
-    lda .ident(.concat("NoneLLo", sfx)), y
-    sta recLo + REC0, y
     lda .ident(.concat("NoneLBase", sfx)), y
     jmp done
 full:
@@ -1494,8 +1425,6 @@ full:
     sta recRow + REC0, y
     lda FullRec + 2
     sta recX + REC0, y
-    lda FullRec + 3
-    sta recLo + REC0, y
     lda FullRec + 4
     jmp done
 
@@ -1517,7 +1446,6 @@ rpage1:
     sec
     sbc spanRL, y
     sta recX + REC0, y
-    sta finX
     lda #0
     rol a
     asl a
@@ -1532,7 +1460,6 @@ rightX:
     sec
     sbc spanRL, y
     sta recX + REC0, y
-    sta finX
     lda #0
     rol a
     asl a
@@ -1558,7 +1485,6 @@ lpage1:
     sec
     sbc spanLL, y
     sta recX + REC0, y
-    sta finX
     lda #$FF
     adc #0
     and #4
@@ -1570,7 +1496,6 @@ leftX:
     sec
     sbc spanLL, y
     sta recX + REC0, y
-    sta finX
     lda #$FF
     adc #0
     and #4
@@ -1585,24 +1510,17 @@ noneR:
     sta recRow + REC0, y
     lda .ident(.concat("NoneRX", sfx)), y
     sta recX + REC0, y
-    lda .ident(.concat("NoneRLo", sfx)), y
-    sta recLo + REC0, y
     lda .ident(.concat("NoneRBase", sfx)), y
     jmp done
 store:                                      ; A = the row
     sta recRow + REC0, y
     tax
-    lda finX
-    lsr a
-    lsr a
-    lsr a
-    ora RowLo, x
-    sta recLo + REC0, y
     lda RowBase, x
 done:
     clc
     adc (stripe), y
     sta recBank + REC0, y
+out:
 .endmacro
 
 .segment "REND"
@@ -1612,14 +1530,14 @@ done:
     .local far, near, quad
     ldy #0
 far:
-    FIN_LINE buf, buf + RECS, buf + 2 * RECS, buf + 3 * RECS, buf + 4 * RECS, finP, ::RowW, ::RowXB, ""
+    FIN_LINE buf, buf + RECS, buf + 2 * RECS, buf + BANK_OFF, finP, ::RowW, ::RowXB, ""
     iny
     cpy #FAR_N
     beq :+
     jmp far
 :
 near:
-    FIN_LINE buf, buf + RECS, buf + 2 * RECS, buf + 3 * RECS, buf + 4 * RECS, finQ, ::RowW, ::RowXB, ""
+    FIN_LINE buf, buf + RECS, buf + 2 * RECS, buf + BANK_OFF, finQ, ::RowW, ::RowXB, ""
     iny
     cpy #QUAD_FROM
     beq :+
@@ -1627,7 +1545,7 @@ near:
 :
 .if ::QUAD_FROM < ::LINES
 quad:
-    FIN_LINE buf, buf + RECS, buf + 2 * RECS, buf + 3 * RECS, buf + 4 * RECS, finQ, ::RowW4, ::RowXB4, ""
+    FIN_LINE buf, buf + RECS, buf + 2 * RECS, buf + BANK_OFF, finQ, ::RowW4, ::RowXB4, ""
     iny
     iny
     cpy #LINES
@@ -1717,11 +1635,6 @@ set:
     sec
     adc #128
     sta buf + 2 * RECS + base, y
-    lsr a
-    lsr a
-    lsr a
-    ora .ident(.concat("GapLoT", sfx)), y
-    sta buf + 3 * RECS + base, y
     lda #8
     sta buf + base, y
     lda .ident(.concat("GapRowT", sfx)), y
@@ -1734,7 +1647,7 @@ far:
     lda (finQ), y
 :   clc
     adc .ident(.concat("GapBaseT", sfx)), y
-    sta buf + 4 * RECS + base, y
+    sta buf + BANK_OFF + base, y
 next:
     iny
     tya
@@ -1829,18 +1742,17 @@ done:
 .segment "CODE"
 
 ;----------------------------------------------------------------------------------------
-; A split screen's view (src/split.s): a record for each of lines 0, 2 .. SPLIT_SIX - 2
-; (three scanlines) and SPLIT_SIX, + 4 .. 60 (six), into the back buffer: the first player's at record
+; A split view has one record every three scanlines. The first player is at record
 ; 1 + the line, the second's at 2 + the line (the line interrupt's tables go through them in
 ; their order).  tools/nesfin.py finalize_split is this.
 ; ----------------------------------------------------------------------------------------
 .segment "REND"
 
 .macro FIN_SPLIT buf, base
-    .local far, near, six
+    .local far, near
     ldy #0
 far:
-    FIN_LINE buf + base - REC0, buf + RECS + base - REC0, buf + 2 * RECS + base - REC0, buf + 3 * RECS + base - REC0, buf + 4 * RECS + base - REC0, finP, ::RowW, ::RowXB, ""
+    FIN_LINE buf + base - REC0, buf + RECS + base - REC0, buf + 2 * RECS + base - REC0, buf + BANK_OFF + base - REC0, finP, ::RowW, ::RowXB, ""
     iny
     iny
     cpy #FAR_N + 1
@@ -1848,28 +1760,19 @@ far:
     jmp far
 :
 near:
-    FIN_LINE buf + base - REC0, buf + RECS + base - REC0, buf + 2 * RECS + base - REC0, buf + 3 * RECS + base - REC0, buf + 4 * RECS + base - REC0, finQ, ::RowW, ::RowXB, ""
+    FIN_LINE buf + base - REC0, buf + RECS + base - REC0, buf + 2 * RECS + base - REC0, buf + BANK_OFF + base - REC0, finQ, ::RowW, ::RowXB, ""
     iny
     iny
     cpy #SPLIT_SIX
     beq :+
     jmp near
 :
-six:
-    FIN_LINE buf + base - REC0, buf + RECS + base - REC0, buf + 2 * RECS + base - REC0, buf + 3 * RECS + base - REC0, buf + 4 * RECS + base - REC0, finQ, ::RowW4, ::RowXB4, ""
-    iny
-    iny
-    iny
-    iny
-    cpy #64
-    beq :+
-    jmp six
-:   GAP_SCROLL buf, base, "", 1
+    GAP_SCROLL buf, base, "", 1
     rts
 .endmacro
-.assert (FAR_N & 1) = 1 && FAR_N + 1 < SPLIT_SIX, error, "FIN_SPLIT's far lines"
+.assert SPLIT_SIX = LINES && (FAR_N & 1) = 1 && FAR_N + 1 < SPLIT_SIX, error, "FIN_SPLIT's far lines"
 
-; A = the player (0, 1).  (The style's split twin at $A000: three and six scanlines a line.)
+; A = the player (0, 1).  (The style's split twin at $A000: three scanlines a line.)
 .proc FinalizeSplit
     pha
     jsr StripesAt                           ; (as Finalize: finP, finQ)

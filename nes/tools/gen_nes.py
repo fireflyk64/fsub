@@ -12,6 +12,7 @@ import sys
 import numpy as np
 
 import gen_grass
+import strips
 import gen_screen
 import nesfin as F
 import nesground as NG
@@ -206,6 +207,7 @@ def rtab_bank(rom, fwd_bank, fwd_addr, rot):
 
 def track_banks(rom, road_first, dirs):
     """A bank for each track (at $A000): where its road pictures are, its bends."""
+    strips_by_track = strips.pack(rom, TRACKS)
     for t, track in enumerate(TRACKS):
         b = Bank(rom, 0xA000)
         name = lambda s: s if t == 0 else None
@@ -222,6 +224,7 @@ def track_banks(rom, road_first, dirs):
         b.put(name("TrkScenery"), bytes(v | (128 if i else 0) for v, i in
                                         zip(track["scenery_per_chunk"], track.get("ice_per_chunk") or [0] * 64)))
         b.put(name("TrkStyle"), bytes([F.STYLES.index(F.style_of(track))]))
+        b.put(name("TrkStrips"), strips_by_track[t], 256)
         rom.add(f"TRK{t}", b.done())
     rom.const("TRACKS", len(TRACKS))
 

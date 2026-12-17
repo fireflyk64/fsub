@@ -6,7 +6,6 @@ player's game has) and the picture itself, scanline for scanline.
 usage: check_split.py [ROM] [FRAMES] [TRACK]
 """
 import os
-import pickle
 import sys
 
 import numpy as np
@@ -14,12 +13,12 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import nesfin as F  # noqa: E402
-import nesroad as R  # noqa: E402
+import nesroad as R
+import strips  # noqa: E402
 from check import GREYS  # noqa: E402
 from nesrun import Nes  # noqa: E402
 
 VIEW_TOP = (16, 128)
-RECS = 69
 
 
 def car(nes, p):
@@ -51,13 +50,13 @@ def main():
     frames = int(sys.argv[2]) if len(sys.argv) > 2 else 900
     t = int(sys.argv[3]) if len(sys.argv) > 3 else 0
     track = R.gb.load_tracks()[t]
-    levels = R.gb.chunk_levels(track)
+    spans = strips.samples(track)
     g = F.ground(F.style_of(track))
     gpx = F.gap_picture(g)
-    pics = pickle.load(open(os.path.join(HERE, "..", "build", f"road{t}.pkl"), "rb"))[1]
     nes = Nes(rom)
     nes.labels(os.path.join(os.path.dirname(os.path.abspath(rom)), "fsub.lbl"))
     nes.start(wTrack=t, wLevel=2, wMode=2, wColour=0)
+    nes.poke("preOff", 1)                    # (no steps ahead: the cars as drawn when the picture is done)
     checked = bad = badpix = 0
     pending = None
     chunk = int(os.environ.get("CHUNK", "-1"))            # CHUNK=n: both cars put there at frame 200
@@ -78,11 +77,14 @@ def main():
                                                     # another scenery recolours the ground)
         if pending is not None and nes.peek("since") == 0 and nes.peek("back") != pending[0]:
             # the picture went up in this frame's blank: the next frame shows it
+            oam = nes.peek(nes.peek("oamPage") << 8, 256)
+            visible = np.ones((240, 256), dtype=bool)
+            for y, _, _, x in np.frombuffer(oam, dtype=np.uint8).reshape(-1, 4).tolist():
+                visible[y + 1:y + 17, x:x + 8] = False
             nes.run()
             frame = nes.frame
             wrong = 0
             for p, recs in enumerate(pending[1]):
-                k = 0
                 for i, (nt, m, x8, lo, bank) in zip(F.SPLIT_LINES, recs):
                     x = x8 | (256 if nt & 4 else 0)
                     pic, m0 = (gpx, F.GAP_ROW) if nt & 8 else (g.px, 0)
@@ -95,29 +97,28 @@ def main():
                         row = lut[pic[m + k2, (np.arange(256) + x) % pic.shape[1]]]
                         got = GREYS[frame[y0 + k2, :, 0]]
                         # (sprites drawn over the ground are not the ground's)
-                        diff = (got != row)
-                        if diff.mean() > 0.2:
+                        diff = (got != row) & visible[y0 + k2]
+                        if diff.any():
                             wrong += 1
+                            if wrong < 4 and os.getenv("SHOWBAD"):
+                                print(f, p, i, k2, nt, m, x, diff.sum())
             badpix += wrong > 0
             pending = None
         if nes.peek("ready") and pending is None and f > 30 and not 195 <= f <= 215:
             back = nes.peek("back")
             buf = nes.sym["bufA" if back == 0 else "bufB"]
-            raw = nes.peek(buf, 5 * RECS)
             views = []
             errs = []
             for p in (0, 1):
                 S, A, T = car(nes, p)
-                pp = R.frame_params(S, A, T, 3 * levels[(S >> 16) & 63])
-                left, right = R.render_spans(pics[pp["si"]][pp["cell"]], pp)
+                left, right = strips.render(spans, S, A, T)
                 combos = F.combos(g, (S >> 12) & 255, (S >> 8) & 255)
                 want = F.finalize_split(g, left, right, combos)
-                gb = 0x8000 if p and nes.peek("player") != p else 0      # (their bank's copy)
                 ga = lambda nm: nes.wram[nes.sym[nm] - 0x6000 + (0x8000 if p else 0)]
                 gap = (ga("hGapD"), ga("hGapN"))
                 want = F.gap_scroll(g, want, left, right, combos, gap, split=True)
                 gaps += gap[1] > 0
-                got = [tuple(raw[fld * RECS + 1 + p + i] for fld in range(5)) for i in F.SPLIT_LINES]
+                got = F.read_records(nes, buf, (1 + p + i for i in F.SPLIT_LINES))
                 for i, a, b in zip(F.SPLIT_LINES, got, want):
                     if a != b:
                         errs.append(f"player {p + 1} line {i}: got {a} want {b}")
@@ -130,7 +131,7 @@ def main():
                     print(f"frame {f}: " + "; ".join(errs))
             pending = (back, views)
     print(f"check_split: track {t}: {checked} pictures, {bad} with records not the reference's, "
-          f"{badpix} whose ground on the screen is not its records' (lines over a fifth wrong); a gap in sight {gaps} times")
+          f"{badpix} whose ground on the screen is not its records' (outside sprite bounds); a gap in sight {gaps} times")
     return 1 if bad or badpix else 0
 
 

@@ -58,7 +58,7 @@ JUMP_VZ_MAX  = 500              ; (the take-off at a speed of about 9)
 LAND_COST    = $00A0            ; speed lost landing flat or nose first
 BOUNCE_MIN   = 24               ; a bounce slower than this is no bounce
 PAL_PATCH   = 3                 ; PutShape's palette of the patches, barriers, ramps, the shadow
-PAL_HEAL    = 1                 ; a recharge patch borrows a rival's (the Game Boy's: OBP1)
+PAL_HEAL    = 2                 ; a recharge patch borrows a rival's: the green (the Color's)
 
 ; --- owned by another module: move at the merge -----------------------------------------
 ; (Everything from here to the line like this one below.  Constants and variables are only

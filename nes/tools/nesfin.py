@@ -6,7 +6,7 @@ A record, for one pair of scanlines:
     nt    $2006's first write: the nametable (0 or 4: the left or right half of the picture)
     row   $2005: the picture's row the first scanline shows (the second shows the next row)
     x     $2005: the low eight bits of where the row sits
-    lo    $2006's second write: (row & $38) << 2 | x >> 3
+    lo    derived in the IRQ for $2006's second write: (row & $38) << 2 | x >> 3
     bank  $512B: the 4 KB page of tiles: the band the row's tiles are in, and the stripes
 """
 import os
@@ -25,11 +25,8 @@ LINES = D_END - D_TOP               # 64
 STYLES = ("city", "moon", "grass")
 ROW_W = [NG.W - 2 * NG.row_left(m) for m in range(NG.ROWS)]
 ROW_MAX = 234                       # the last row a line is given (the rows after 235 are all road)
-# The nearer lines are set every FOUR scanlines, not two: from line index QUAD_FROM on only
-# the even lines have a record, and its three scanlines after the first show the next three
-# rows of the picture.  (64: none.  The edges near the car are all but straight, and the
-# line interrupt and the spans-to-scroll pass are a third of the machine.)
-QUAD_FROM = int(os.environ.get("QUAD_FROM", "28"))
+# The stock profile uses pairs throughout. Lower QUAD_FROM for timing comparisons.
+QUAD_FROM = int(os.environ.get("QUAD_FROM", "64"))
 FULL_ROW = NG.FULL_ROW
 
 
@@ -194,10 +191,8 @@ def finalize_tables(g):
     return out[0], out[1], out[2], out[3], none
 
 
-# A split screen (two players, src/split.s): each view is 96 scanlines for the one-player
-# screen's 64 lines, 1.5 a line: records for lines 0, 2 .. 30 of three scanlines (rows m,
-# m + 1, m + 2), then for lines 24, 28 .. 60 of six
-SPLIT_SIX = 24                      # (lines from here: six scanlines)
+# 32 samples per viewport, each three scanlines. No six-scanline region.
+SPLIT_SIX = LINES
 SPLIT_LINES = list(range(0, SPLIT_SIX, 2)) + list(range(SPLIT_SIX, 64, 4))
 
 
@@ -399,3 +394,13 @@ if __name__ == "__main__":
         g = ground(s)
         print(s, "bands at tile rows", g.bands, [len(t) for t in g.tiles], "pairs", len(g.pairs),
               "pages", len(g.bands) * len(g.pairs), "from", g.page0)
+
+
+def read_records(nes, buf, indices):
+    """Read scroll records and reconstruct the low address byte formed during IRQ."""
+    raw = nes.peek(buf, 512 + LINES + 5)
+    out = []
+    for i in indices:
+        nt, y, x, bank = (raw[base + i] for base in (0, 69, 138, 512))
+        out.append((nt, y, x, ((y & 56) << 2) | (x >> 3), bank))
+    return out

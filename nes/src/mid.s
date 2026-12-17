@@ -14,6 +14,9 @@
 wARender:     .res 2        ; the car as the picture on the screen was drawn
 wThetaRender: .res 2
 hMid:     .res 1            ; for the next vertical blank: 1 the sky's scroll, 2 the slide too
+midNew:   .res 1            ; MidNote's answer (as hMid), handed over by MidPost
+preNow:   .res 1            ; bit 7: the steps are made ahead (the picture not up yet): MidPost
+                            ; after it goes up
 midSky:   .res 1
 midAcc:   .res 2            ; the slide at the first ground line (px 8.8), and a line's more
 midStep:  .res 2
@@ -29,7 +32,7 @@ MID_SPARE = 1100            ; (not when the last picture had under this x 14 cyc
 
 .proc MidNote
     lda #0
-    sta hMid
+    sta midNew
     ; the sky's scroll one step on: as SkyStep has it
     sec
     lda wSky
@@ -85,7 +88,7 @@ MID_SPARE = 1100            ; (not when the last picture had under this x 14 cyc
     cmp #4
     bcc :+
     lda #1
-    sta hMid
+    sta midNew
     rts
 :   ; g = dT x 37 >> 9 (1/256 px a Game Boy line), signed
     lda midT
@@ -115,7 +118,7 @@ MID_SPARE = 1100            ; (not when the last picture had under this x 14 cyc
     cmp #8
     bcc :+
     lda #1
-    sta hMid
+    sta midNew
     rts
 :   lda dst                                 ; cA = dA x 7 >> 9
     sta MMC5_MULA
@@ -246,10 +249,9 @@ MID_SPARE = 1100            ; (not when the last picture had under this x 14 cyc
     inx
     cpx #16
     bne @line4
-    jsr MidSprites
     lda #2
 @set:
-    sta hMid
+    sta midNew
     rts
 @quarter:                                   ; dst / 4, signed
     .repeat 2
@@ -273,6 +275,18 @@ MID_SPARE = 1100            ; (not when the last picture had under this x 14 cyc
     lda dst + 1
     adc src + 1
     sta dst + 1
+    rts
+.endproc
+
+; MidNote's answer to the next vertical blank: the road's sprites slid first (the picture it is
+; for is on the screen: just after its steps, or after it has gone up when they were made ahead)
+.proc MidPost
+    lda midNew
+    cmp #2
+    bne :+
+    jsr MidSprites
+    lda #2
+:   sta hMid
     rts
 .endproc
 
@@ -363,14 +377,6 @@ line:
     sbc midG + 1
     sta (pX), y
     ror midT                                ; (bit 7: no borrow)
-    lsr a
-    lsr a
-    lsr a
-    sta midT + 1
-    lda (pLo), y
-    and #$E0
-    ora midT + 1
-    sta (pLo), y
     lda midT
     eor midG + 1                            ; a borrow, or the slide to the left, not both:
     bmi same                                ; the other half
@@ -399,14 +405,6 @@ same:
     ldy #1                                  ; the sky and the far band
 :   lda midSky
     sta (pX), y
-    lsr a
-    lsr a
-    lsr a
-    sta midT
-    lda (pLo), y
-    and #$E0
-    ora midT
-    sta (pLo), y
     iny
     cpy #3
     bne :-
@@ -420,11 +418,13 @@ same:
     sta midG + 1
     ldy #REC0
     MID_LINES REC0 + QUAD_FROM, 1
+.if ::QUAD_FROM < ::LINES
     ldy #REC0 + QUAD_FROM
     lda midStep                             ; (from here two lines a record)
     asl a
     sta midStep
     rol midStep + 1
     MID_LINES REC0 + LINES, 2
+.endif
     rts
 .endproc

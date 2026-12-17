@@ -11,6 +11,8 @@ RecipHi  = $6100
 
 .segment "ZEROPAGE"
 dummy:   .res 1
+player:  .res 1             ; a split screen (src/split.s): whose game is in: 0, 1
+splitOn: .res 1             ; bit 7: a split screen
 ramBank: .res 1             ; the work RAM's bank at $6000 (0, or 4: the second player's)
 prg8:    .res 1             ; the bank at $8000 (with bit 7), as the main program set it
 frames:  .res 1             ; counts vertical blanks
@@ -32,11 +34,8 @@ irqRecP: .res 2
 irqFirst: .res 1
 irqSX:   .res 1
 irqSY:   .res 1
-pNT:     .res 2             ; the front buffer's five arrays
-pRow:    .res 2
+pNT:     .res 2             ; the front buffer's NT and X for MidApply
 pX:      .res 2
-pLo:     .res 2
-pBank:   .res 2
 oamPage: .res 1             ; the sprites on the screen: the page of their copy
 topBank: .res 1             ; the tiles of the top of the screen (the course map)
 pad2:    .res 1
@@ -76,8 +75,13 @@ oamA:    .res 256
 oamB:    .res 256
 
 .segment "BSS"
-bufA:    .res 5 * RECS      ; the records: nt, row, x, lo, bank (RECS of each)
-bufB:    .res 5 * RECS
+; Each front/back pair has identical low address bytes. This keeps
+; every indexed IRQ read on-page, and only high bytes change at vblank.
+BANK_OFF = $200
+bufA: .res 256
+bufB: .res 256
+bankA: .res 256
+bankB: .res RECS
 
 .segment "WBSS"
 wTrack:  .res 1             ; the menu's lines, in its order (kept from race to race)
@@ -122,40 +126,86 @@ wScenery: .res 64
 IRQ_DELAY = 1
 .endif
 
-.proc Irq
-    sta irqSA                               ; (as fast as pushing them, and quicker back)
+; Copy the fixed-cycle part to internal RAM at reset. Patch its absolute
+; operands only with rendering off or at vblank, to avoid indirect loads.
+; The IRQ computes the PPU address while waiting for hblank, freeing
+; the main loop from calculating and buffering coarse X on every line.
+.proc IrqTemplate
+    sta irqSA
     stx irqSX
     sty irqSY
     bit MMC5_IRQSTAT
+resume:
     ldy splitI
-    lda (pNT), y
+nt: lda bufA, y
     sta PPUADDR
-    lda (pRow), y
+row:lda bufA + RECS, y
     sta PPUSCROLL
-    lda (irqLineP), y                       ; (the next interrupt's line and record: this
-    sta MMC5_IRQLINE                        ; is time that has to pass before the blank
-    lda (irqRecP), y                        ; anyway)
-    sta splitI
-    lda (pLo), y
-    sta irqA
-    lda (pX), y
     tax
-    lda (pBank), y
+line:
+    lda IrqNextLine, y
+    sta MMC5_IRQLINE
+rec:lda IrqNextRec, y
+    sta splitI
+sx: lda bufA + 2 * RECS, y
+    lsr
+    lsr
+    lsr
+    ora CoarseY, x
+    sta irqA
+sx2:ldx bufA + 2 * RECS, y
+bank:
+    lda bufA + BANK_OFF, y
     ldy irqA
     .if ::IRQ_DELAY >= 2
         DELAY ::IRQ_DELAY
-    .elseif ::IRQ_DELAY < 0
-        .error "IRQ_DELAY"
     .endif
     sta MMC5_BG
     stx PPUSCROLL
     sty PPUADDR
+.ifdef BURST
+    bit splitI
+    bpl :+
+    jmp Timed
+:
+.endif
     lda irqSA
     ldx irqSX
     ldy irqSY
     rti
 .endproc
+.segment "BSS"
+Irq: .res .sizeof(IrqTemplate)
+.segment "CODE"
+.macro PATCH_IRQ field, ptr
+    lda ptr
+    sta Irq + IrqTemplate::field - IrqTemplate + 1
+    lda ptr + 1
+    sta Irq + IrqTemplate::field - IrqTemplate + 2
+.endmacro
 
+.ifdef BURST
+.segment "ZEROPAGE"
+burstRow: .res 2
+burstDx: .res 1
+.segment "CODE"
+.align 256
+HalfMove:
+    .repeat 256, k
+        .if k < 16
+            .byte (k + 1) / 2
+        .elseif k > 240
+            .byte (-(256 - k) / 2) & 255
+        .else
+            .byte 0
+        .endif
+    .endrepeat
+.endif
+.align 256
+CoarseY:
+    .repeat 256, i
+        .byte (i & $38) << 2
+    .endrepeat
 ; By record: the scanline the interrupt after its own comes on, and that one's record.  The
 ; sky's, the far band's, the ground's lines (from QUAD_FROM on only every second one), the bar's.
 IRQ_FIRST = MAP_END - 1
@@ -163,7 +213,9 @@ MAP_END   = 40              ; (the course map's three rows end here: blank down 
 IrqNextLine:
     .byte SKY_Y - 1, BAND_Y - 1, GROUND_Y - 1
     .repeat LINES, i
-        .if i = LINES - 1 || (i >= QUAD_FROM && i = LINES - 2)
+        .if .defined(BURST) && i >= 40 && i < 49 && ((i-40) .mod 3) < 2
+            .byte 0
+        .elseif i = LINES - 1 || (i >= QUAD_FROM && i = LINES - 2)
             .byte HUD_Y - 1
         .elseif i >= QUAD_FROM
             .byte GROUND_Y - 1 + 2 * (i + 2)
@@ -175,7 +227,9 @@ IrqNextLine:
 IrqNextRec:
     .byte 1, 2, 3
     .repeat LINES, i
-        .if i = LINES - 1 || (i >= QUAD_FROM && i = LINES - 2)
+        .if .defined(BURST) && i >= 40 && i < 49 && ((i-40) .mod 3) < 2
+            .byte $80 | (REC0 + i + 1)
+        .elseif i = LINES - 1 || (i >= QUAD_FROM && i = LINES - 2)
             .byte RECS - 2
         .elseif i >= QUAD_FROM
             .byte REC0 + i + 2
@@ -184,6 +238,13 @@ IrqNextRec:
         .endif
     .endrepeat
     .byte RECS - 1, 0
+.ifdef BURST
+    .assert QUAD_FROM >= 49, error, "burst needs consecutive anchors"
+    .assert IRQ_DELAY < 2, error, "burst assumes standard IRQ timing"
+.endif
+.assert <bufA = 0 && <bufB = 0, lderror, "IRQ reads must stay on page"
+.assert >IrqNextLine = >(IrqNextLine + RECS - 1), lderror, "IRQ timing"
+.assert >IrqNextRec = >(IrqNextRec + RECS - 1), lderror, "IRQ timing"
 
 ; ----------------------------------------------------------------------------------------
 ; The vertical blank
@@ -204,6 +265,13 @@ IrqNextRec:
     lda since
     cmp #PIC_FRAMES
     bcc @mid
+.if ::SPLIT_FRAMES > ::PIC_FRAMES
+    bit splitOn                             ; (a split screen: SPLIT_FRAMES at least)
+    bpl :+
+    cmp #SPLIT_FRAMES
+    bcc @mid
+:
+.endif
     sta steps
     lda #0
     sta ready
@@ -312,45 +380,33 @@ IrqNextRec:
 ; A = the buffer (0, 1) the interrupts are to read
 .proc SetFront
     tax
-    lda FrontLo, x
+    lda #0
     sta pNT
-    lda FrontHi, x
-    sta pNT + 1
-    clc
-    lda pNT
-    adc #RECS
-    sta pRow
-    lda pNT + 1
-    adc #0
-    sta pRow + 1
-    clc
-    lda pRow
-    adc #RECS
+    lda #2 * RECS
     sta pX
-    lda pRow + 1
-    adc #0
+    txa
+    clc
+    adc #>bufA
+    sta pNT + 1
+.ifdef BURST
+    sta burstRow + 1
+    ldy #RECS
+    sty burstRow
+.endif
     sta pX + 1
-    clc
-    lda pX
-    adc #RECS
-    sta pLo
-    lda pX + 1
-    adc #0
-    sta pLo + 1
-    clc
-    lda pLo
-    adc #RECS
-    sta pBank
-    lda pLo + 1
-    adc #0
-    sta pBank + 1
+    sta Irq + IrqTemplate::nt - IrqTemplate + 2
+    sta Irq + IrqTemplate::row - IrqTemplate + 2
+    sta Irq + IrqTemplate::sx - IrqTemplate + 2
+    sta Irq + IrqTemplate::sx2 - IrqTemplate + 2
+    adc #>BANK_OFF
+    sta Irq + IrqTemplate::bank - IrqTemplate + 2
+    PATCH_IRQ line, irqLineP
+    PATCH_IRQ rec, irqRecP
     lda OamPages, x
     sta oamPage
     rts
 .endproc
 
-FrontLo: .byte <bufA, <bufB
-FrontHi: .byte >bufA, >bufB
 OamPages: .byte >oamA, >oamB
 
 ; ----------------------------------------------------------------------------------------
@@ -404,6 +460,13 @@ OamPages: .byte >oamA, >oamB
     sta $0700, x
     inx
     bne :-
+    .assert .sizeof(IrqTemplate) <= 128, error, "IRQ copy loop"
+    ldx #.sizeof(IrqTemplate) - 1
+:   lda IrqTemplate, x
+    sta Irq, x
+    dex
+    bpl :-
+    inx
     lda #$F0                                ; sprites off the screen
 :   sta oamA, x
     sta oamB, x
@@ -609,28 +672,16 @@ OamPages: .byte >oamA, >oamB
     sta buf + 2 * RECS
     sta buf + 3 * RECS - 2
     sta buf + 3 * RECS - 1
-    lda #(BLANK_ROW & $38) << 2
-    sta buf + 3 * RECS
-    sta buf + 4 * RECS - 1
-    lda #(HUD_ROW & $38) << 2
-    sta buf + 4 * RECS - 2
     lda hSkyX                               ; the sky's own scroll
     sta buf + 2 * RECS + 1
     sta buf + 2 * RECS + 2
-    lsr a
-    lsr a
-    lsr a
-    ora #(SKY_ROW & $38) << 2
-    sta buf + 3 * RECS + 1
-    eor #((SKY_ROW & $38) << 2) ^ ((BAND_ROW & $38) << 2)
-    sta buf + 3 * RECS + 2
     lda topBank
-    sta buf + 4 * RECS
-    sta buf + 4 * RECS + 1
-    sta buf + 4 * RECS + 2
-    sta buf + 5 * RECS - 1
+    sta buf + BANK_OFF
+    sta buf + BANK_OFF + 1
+    sta buf + BANK_OFF + 2
+    sta buf + BANK_OFF + RECS - 1
     lda #CHR_BAR
-    sta buf + 5 * RECS - 2
+    sta buf + BANK_OFF + RECS - 2
 .endmacro
 
 .proc DrawPicture
@@ -743,6 +794,11 @@ OamPages: .byte >oamA, >oamB
     bit splitOn
     bpl :+
     jmp SplitPicture
+:   bit preDone                             ; (the steps made while the last picture waited:
+    bpl :+                                  ; it is up now, the frame between's slide for it)
+    jsr MapGame
+    jsr MidPost
+    jmp @draw
 :   lda steps
     bne :+
     lda #PIC_FRAMES
@@ -762,6 +818,8 @@ OamPages: .byte >oamA, >oamB
 @steps:
     jsr GameSteps
 @draw:
+    lda #0
+    sta preDone
     lda idle
     sta tIdle
     lda idle + 1
@@ -786,6 +844,45 @@ OamPages: .byte >oamA, >oamB
     inc tDone
     lda #1
     sta ready
+    ; The next picture's steps, while this one waits to go up (as SplitPicture): as many as
+    ; the frames it will have stood (the vertical blank's count + 1, PIC_FRAMES at least), or
+    ; the count the blank has already set (it has gone up)
+    lda tMode
+    ora preOff                              ; (tools/check_grass.py: the game as drawn)
+    bne @main
+:   lda hMid                                ; (the last frame between applied first: its
+    bne :-                                  ; numbers are made again)
+    lda since
+    ldx ready
+    beq @up
+    clc
+    adc #1
+    cmp #PIC_FRAMES
+    bcs @pre
+    lda #PIC_FRAMES
+    bne @pre
+@up:
+    lda steps
+@pre:
+    sta hSteps
+    sta hStepsN
+    jsr ReadKeys
+    jsr MapGame
+    lda hKeys                               ; (Select and Start: the menu, left to the
+    and #PADF_SELECT | PADF_START           ; picture's turn)
+    cmp #PADF_SELECT | PADF_START
+    beq @main
+    jsr UpdateHud
+    jsr UpdateMap
+    jsr RaceKeys
+    lda #$80
+    sta preNow
+    jsr GameSteps
+    lda #0
+    sta preNow
+    lda #$80
+    sta preDone                             ; (up already or not: @play's MidPost)
+@main:
     jmp Main
 .endproc
 
@@ -801,6 +898,9 @@ OamPages: .byte >oamA, >oamB
     ora splitOn
     bne :+
     jsr MidNote
+    bit preNow                              ; (made ahead: MidPost once the picture is up)
+    bmi :+
+    jsr MidPost
 :
     jsr RaceRules
     jsr MoveRivals
@@ -1074,6 +1174,10 @@ KeysLo:                                     ; Up Down Left Right -> $40 $80 $20 
     .repeat 16, i
         .byte (((i >> 3) & 1) << 6) | (((i >> 2) & 1) << 7) | (((i >> 1) & 1) << 5) | ((i & 1) << 4)
     .endrepeat
+
+.ifdef BURST
+.include "smooth.s"
+.endif
 
 .segment "VECTORS"
     .word Nmi, Reset, Irq

@@ -7,7 +7,7 @@ LD65  ?= $(TOOLS)/cc65/bin/ld65
 PY    ?= python3
 OUT   ?= build
 SRC   = $(wildcard src/*.s) $(wildcard src/*.inc)
-GEN   = tools/gen_nes.py tools/gen_grass.py tools/gen_screen.py tools/nesfin.py tools/nesground.py tools/nesroad.py
+GEN   = tools/strips.py tools/gen_nes.py tools/gen_grass.py tools/gen_screen.py tools/nesfin.py tools/nesground.py tools/nesroad.py
 ROADS = build/road0.bin build/road1.bin build/road2.bin build/road3.bin build/road4.bin
 
 all: $(OUT)/fsub.nes
@@ -43,9 +43,14 @@ $(OUT)/main.o: $(SRC) build/gen.inc build/shapes.inc build/drive_tabs.inc build/
 	@mkdir -p $(OUT)
 	$(CA65) -g $(AFLAGS) -I build -I src -o $@ -l $(OUT)/main.lst src/main.s
 $(OUT)/fixed.bin: $(OUT)/main.o nes.cfg
-	$(LD65) -C nes.cfg -o $@ -m $(OUT)/fsub.map -Ln $(OUT)/fsub.lbl $(OUT)/main.o
+	$(LD65) -C nes.cfg -o $@ -m $(OUT)/fsub.map -Ln $(OUT)/fsub.lbl --dbgfile $(OUT)/fsub.dbg $(OUT)/main.o
 $(OUT)/fsub.nes: $(OUT)/fixed.bin $(OUT)/music.bin build/gen.inc tools/pack.py
 	$(PY) tools/pack.py $@ build/data.prg build/chr.bin $(OUT)/fixed.bin $(OUT)/fixed.bin.game $(OUT)/fixed.bin.rend $(OUT)/music.bin
 clean:
 	rm -rf build
 .PHONY: all roads clean
+
+# Stock NTSC timing experiment, limited to a section of the solo road.
+burst:
+	$(MAKE) OUT=build/burst AFLAGS="$(AFLAGS) -D BURST" all
+.PHONY: burst

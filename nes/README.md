@@ -29,16 +29,15 @@ the road the same road.
   from a vanishing point, one row for each depth; a bigger window on it is more rows (240)
   and more width (512: the console's two nametables side by side; the MMC5 puts its own RAM
   under them as a third, for the sky, the course map, the bar).
-* **A ground line is a pair of scanlines** (64 lines); from line 34 down a line of four
-  (QUAD_FROM: the edges near the car are all but straight).  The scroll is set by the MMC5's
-  line interrupt (`Irq` in `src/main.s`): `$2006` and `$2005` (the row) at once, the tile
-  page (`$512B`), `$2005` (x) and `$2006` in the line's horizontal blank.  The scanlines after
-  a line's first show the picture's next rows: the next wider road.  In Mesen the picture is
-  right for writes 0 to 6 cycles later than the earliest (`tools/sweep.sh`).
+* **Solo ground** has 64 scroll records of two scanlines each, all the way to the car.
+  The MMC5 line interrupt selects the picture row and tile bank, and computes the low
+  address byte from X and Y while waiting for horizontal blank. The handler runs in
+  internal RAM. At buffer swap, SetFront patches absolute indexed reads to point at
+  the new buffer. Keeping those reads on the same page makes the timing predictable.
 * **The stripes** (the city flowing past) are the tiles themselves in other shades: each
   band of the picture's tile rows (256 tiles at most) is in the cartridge once for each pair
   of shades its two kinds of building can have, and a line's `$512B` picks band and pair.
-* **The road** (`tools/nesroad.py`, `src/road.s`): pictures every 64 units along the lap and
+* **The solo road** (`tools/nesroad.py`, `src/road.s`): pictures every 64 units along the lap and
   every 11.25 degrees of heading (the Color's are 16 units and 3.75: its cartridge is 8 MB,
   this one 1 MB), 608 KB for the five tracks.  The bigger gap between a stored picture and
   the car is closed by three exact maps of the ground plane (forward, sideways, a turn),
@@ -83,9 +82,29 @@ them, each player's half.  Each player's game is the one-player game in a bank o
 the work RAM (the MMC5's two 8 KB chips: one write switches player), and, as on the Game
 Boy's link cable, each sees the other player and the other's rival as remote rival records
 (`src/split.s` SplitSync, after LinkApply).  So four race: the two players and a rival each
-(RIVALS NONE: the two alone).  A view is 22 records: three scanlines for each of the far 24
-lines, six for each four of the rest, 1.5 scanlines a line all down.  Both views are drawn for
-every picture: about 18 pictures a second (three frames a picture, four when it is heavy).
+(RIVALS NONE: the two alone).  Each view uses 32 scroll records, three scanlines apiece.
+The two cameras draw fresh views on every picture.
+
+`tools/strips.py` projects both edges at 32-unit intervals along the course, facing
+along the track. It splits each view into four ranges of depths so different turns
+can share identical foreground data. The five courses share ten 8 KB banks. Each
+track keeps its four pointer tables in unused space in its existing bank.
+
+`src/strips.s` uses the MMC5 multiplier to interpolate the edges as the car advances.
+It moves both edges by the same amount at each depth for the driver's steering and
+lateral position. This approximates a camera rotation. Large heading changes can
+give a different width or visibility at tight bends, particularly at the horizon.
+Edge jumps of 128 pixels or more are held until the next sample. Sprites use the
+same spans as the displayed road. The race simulation still advances every frame.
+
+## Stock NTSC timing experiment
+
+`make burst` builds `build/burst/fsub.nes`. In solo play the MMC5 synchronizes
+three short sections starting at ground records 40, 43 and 46. Each section
+interpolates X on two intervening scanlines and returns to normal interrupts
+at the third record. This adds six scroll writes per picture. Each timed
+pair occupies 227 CPU cycles, including time otherwise available to the game.
+The default build leaves this experiment off. Both builds run at stock speed.
 
 ## Checks
 
@@ -103,17 +122,20 @@ The tools want Mesen's libretro core (`MESEN_CORE=`; github.com/SourMesen/Mesen,
 `make -C Libretro`), one per process; `py65` for `sim.py`; `node` and binjgb for the Game
 Boy side of the checks (`tools/gbtrace.cjs`).
 
-Measured (Mesen, `tools/prof.py`: 1,800 frames, the gas held, ROOKIE rivals): every picture
-in its two frames on four tracks (5,800 to 8,200 cycles to spare on average), 12 of 890 a
-frame late on RING ROAD (its Serpent, where the road shows in several pieces).  With a
-steering autopilot the race goes differently from build to build (a picture a frame late at
-another moment changes the pilot's next press), and the late ones are 0 to 41 in 900.
+For steered runs with stock Mesen timing, count buffer swaps over 1,200 frames
+after a 150-frame warm-up. The split reference checks records against the strip
+algorithm and pixels outside sprite bounds against the tile map. It skips pixel
+comparisons during palette changes and on moving grass.
+
+    python3 tools/bench_scroll.py build/fsub.nes --track 4
+    python3 tools/bench_scroll.py build/fsub.nes --track 4 --split
+    python3 tools/bench_scroll.py build/burst/fsub.nes --track 4
 
 ## Not done
 
 * A run on the real console (everything is measured in Mesen, which is cycle-accurate).
 * The places painted on the road at the finish, the tunnel short cut, signs: as fsub2.
-* A split screen has no frame-between slide; its pictures are 18 a second, not 20.
+* A split screen has no frame-between slide.
 
 ## Files
 

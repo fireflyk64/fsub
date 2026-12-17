@@ -61,6 +61,9 @@ BANK_REND = BANK_GAME + 3   ; a split screen's spans-to-records pass, at $C000 w
 RECS     = LINES + 5        ; a buffer's records: below the course map (blank), the sky, the
 REC0     = 3                ; far band, the ground's lines (from REC0), the bar, below it (blank)
 PIC_FRAMES = 2              ; a picture is shown for two frames at least
+.ifndef SPLIT_FRAMES
+SPLIT_FRAMES = 2            ; ... in a split screen (make AFLAGS=-DSPLIT_FRAMES=3: a steady 20)
+.endif
 
 ; (the bank at $8000 is also noted in prg8: the vertical blank puts the music's bank there
 ; and the noted one back)
