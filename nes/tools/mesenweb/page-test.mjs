@@ -1,7 +1,8 @@
 // Headless test of the NES page (web/index.html): both cartridges load and run at the
 // console's rate; player 1's keys and player 2's reach their own controllers, remapped as on
 // the Game Boy page (in a race the up arrow / W the gas, Enter / Tab the boost); MODE SPLIT
-// races two; Esc goes back to the menu; a second gamepad is player 2's; the TV picture; no
+// races two; Esc goes back to the menu; a second gamepad is player 2's; the CRT picture (WebGL,
+// the default) and the TV and sharp ones; no
 // cartridge switch (the MMC3 game by ?cart=solo only); the touch layout.  Run by tools/mesenweb/page-test.sh.
 //   node page-test.mjs SITE_URL
 import path from "node:path";
@@ -10,7 +11,7 @@ const [siteUrl] = process.argv.slice(2);
 const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || process.cwd(), "package.json"));
 const { chromium } = require("playwright");
 const shots = process.env.SHOT_DIR || ".";
-const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME || "/usr/bin/google-chrome", args: ["--no-sandbox", "--autoplay-policy=no-user-gesture-required"] });
+const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME || "/usr/bin/google-chrome", args: ["--no-sandbox", "--autoplay-policy=no-user-gesture-required", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
 let failures = 0;
 const check = (what, ok, detail) => { if (!ok) failures++; console.log(`${ok ? "ok  " : "FAIL"} ${what}${detail === undefined ? "" : ": " + JSON.stringify(detail)}`); };
 const sleep = (s) => new Promise((r) => setTimeout(r, s * 1000));
@@ -36,10 +37,24 @@ const rateCheck = async (what) => {
   check(what + ": runs at the console's rate", fps > 55 && fps < 65, { fps: +fps.toFixed(1), msPerFrame: +ms.toFixed(2), ticksPerSec: +((b.ticks - a.ticks) / (b.t - a.t) * 1000).toFixed(1), sound: b.sound });
 };
 await sleep(2);   // (the first seconds: the wasm compiled further, the page settling)
-await rateCheck("MMC5 menu");
+const skinTo = async (name) => { for (let i = 0; i < 3 && (await page.evaluate(() => window.fsubNes.skin)) !== name; i++) { await page.click("#skinBtn"); await sleep(0.4); } };
 const ph = (i) => page.evaluate((i) => window.fsubNes.phase(i), i);
 const cur = (i) => page.evaluate((i) => window.fsubNes.seats[i].cur, i);
 check("MMC5: the menu", (await ph(0)) === "menu");
+// the CRT picture by default: the WebGL canvas shown and drawn, the composite signal under it
+const crt = await page.evaluate(() => ({ skin: window.fsubNes.skin, gl: window.fsubNes.crt, draws: window.fsubNes.stats.crt,
+  shown: !document.querySelector("#crt").hidden && document.querySelector("#screen").hidden, w: window.fsubNes.emu.m._nes_fb_w(),
+  px: [document.querySelector("#crt").width, document.querySelector("#crt").height] }));
+check("CRT picture by default (WebGL 2)", crt.skin === "crt" && crt.gl && crt.draws > 10 && crt.shown && crt.w > 256 && crt.px[0] > 600, crt);
+await page.screenshot({ path: shots + "/mmc5-crt-menu.png" });
+// (the GPU draws the tube; headless Chrome has none, its software one too slow on a busy
+// machine to say anything of the console's speed: the speed checks then on the TV picture)
+const gpu = await page.evaluate(() => { const g = document.createElement("canvas").getContext("webgl2"), x = g && g.getExtension("WEBGL_debug_renderer_info");
+  return x ? g.getParameter(x.UNMASKED_RENDERER_WEBGL) : "?"; });
+const flat = /swiftshader|llvmpipe|software/i.test(gpu);
+console.log("     (WebGL: " + gpu + (flat ? ": speed checks on the TV picture" : "") + ")");
+if (flat) await skinTo("tv");
+await rateCheck("MMC5 menu");
 await page.screenshot({ path: shots + "/mmc5-menu.png" });
 // two players: MODE SPLIT (wMode, player 1's work RAM), then Enter
 await page.evaluate(() => { window.fsubNes.emu.sram()[0x203] = 2; });
@@ -68,12 +83,16 @@ await page.keyboard.press("Enter"); await sleep(1.5);
 check("one player: a race, no split", (await ph(0)) === "race" && !(await page.evaluate(() => window.fsubNes.splitOn())));
 await page.keyboard.down("ArrowUp"); await sleep(2); await rateCheck("MMC5 race"); await page.keyboard.up("ArrowUp");
 await page.screenshot({ path: shots + "/mmc5-race.png" });
-// the TV picture
-await page.click("#skinBtn"); await sleep(0.5);
+await skinTo("crt"); await sleep(0.5); await page.screenshot({ path: shots + "/mmc5-crt-race.png" });
+// the TV picture, the sharp one, back to the CRT
+await skinTo("tv"); await sleep(0.5);
 const tv = await page.evaluate(() => [window.fsubNes.emu.m._nes_fb_w(), window.fsubNes.emu.m._nes_fb_h(), document.body.classList.contains("tv")]);
 check("TV: Mesen's NTSC filter (wider picture)", tv[0] > 256 && tv[2], tv);
 await page.screenshot({ path: shots + "/mmc5-tv.png" });
-await page.click("#skinBtn"); await sleep(0.3);
+await page.click("#skinBtn"); await sleep(0.5);
+check("SHARP: square pixels", await page.evaluate(() => window.fsubNes.skin === "sharp" && window.fsubNes.emu.m._nes_fb_w() === 256 && !document.querySelector("#screen").hidden));
+await page.click("#skinBtn"); await sleep(0.5);
+check("and back to the CRT", await page.evaluate(() => window.fsubNes.skin === "crt" && !document.querySelector("#crt").hidden));
 // no cartridge switch; the MMC3 game only by its address (an old choice of it is not kept)
 check("no cartridge switch", await page.evaluate(() => !document.querySelector("[data-cart]")));
 await page.evaluate(() => localStorage.setItem("fsubnes:cart", "solo"));
@@ -83,6 +102,7 @@ check("MMC5 by default (an old MMC3 choice ignored)", await page.evaluate(() => 
 await page.goto(siteUrl + "?cart=solo");
 await page.waitForFunction(() => window.fsubNes && window.fsubNes.emu && window.fsubNes.emu.name === "solo", null, { timeout: 30000 });
 await sleep(1);
+if (flat) await skinTo("tv");
 await rateCheck("MMC3 (?cart=solo) menu");
 check("no page errors", errs.length === 0, errs.slice(0, 3));
 await context.close();
@@ -94,7 +114,7 @@ await pp.waitForFunction(() => window.fsubNes && window.fsubNes.emu, null, { tim
 await sleep(1);
 const vis = await pp.evaluate(() => ["#pads", "#gas", "#stick"].map((s) => getComputedStyle(document.querySelector(s)).display !== "none"));
 check("phone: touch pads shown", vis.every(Boolean), vis);
-const box = await pp.evaluate(() => { const r = document.querySelector("#screen").getBoundingClientRect(); return [r.width, r.height]; });
+const box = await pp.evaluate(() => { const r = document.querySelector(".scr:not([hidden])").getBoundingClientRect(); return [r.width, r.height]; });
 check("phone: the screen fits", box[0] <= 390 && box[0] > 250, box);
 await pp.screenshot({ path: shots + "/phone.png" });
 await phone.close();

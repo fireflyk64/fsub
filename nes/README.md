@@ -210,8 +210,12 @@ Player 2 has W A S D, with Tab the boost and Q Select. In the menu and after a r
 (Tab) is Start. The page changes a key's meaning by where the game is (`inMenu`, and each
 player's `wState`: player 1's in the MMC5's battery chip, banks 0-3; player 2's in its other
 chip, banks 4-7). The first gamepad is player 1's and the second player 2's. A touch screen
-gets a steering pad and GAS, BRAKE and BOOST buttons. SKIN switches to TV: Mesen's composite
-NTSC filter, the pixels 8:7.
+gets a steering pad and GAS, BRAKE and BOOST buttons. The picture is CRT by default where the
+browser has WebGL 2: Mesen's composite NTSC filter drawn on an 80s tube by a shader in the
+page (curved glass, a beam for each of the 240 lines, an aperture grille and slot mask, glow,
+convergence, hum bar, noise). SKIN (or L) cycles CRT, TV (the same filter, flat, the pixels
+8:7) and sharp pixels, remembered in the browser. page-test runs its speed checks on the TV
+picture when Chrome's WebGL is software (SwiftShader, as headless).
 
     tools/mesenweb/build.sh          # web/mesen.js + .wasm (Emscripten; Mesen at e118095)
     python3 tools/mesenweb/same.py   # the page's emulator against native Mesen, both ROMs

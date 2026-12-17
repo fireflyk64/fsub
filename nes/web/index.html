@@ -18,12 +18,15 @@ button{font:bold 15px sans-serif;border-radius:14px;border:2px solid #666;backgr
 button.on{background:#555;border-color:#aaa}
 #top button{padding:8px 12px;font-size:12px;border-radius:9px}
 #top a{flex:none;font:bold 12px sans-serif;padding:9px 12px;border-radius:9px;border:2px solid #666;background:#222;color:#8af;text-decoration:none;white-space:nowrap}
-/* The screen: 256 x 240, square pixels (SHARP) or as a television draws them, 8:7 and
-   through Mesen's NTSC filter (TV). */
-#screen{display:block;flex:none;image-rendering:pixelated;background:#000;aspect-ratio:var(--ar);
+/* The screen: 256 x 240, square pixels (SHARP), or as a television draws them, 8:7 and
+   through Mesen's NTSC filter (TV), or that on an 80s tube (CRT: #crt, WebGL, 4:3). */
+.scr{display:block;flex:none;image-rendering:pixelated;background:#000;aspect-ratio:var(--ar);
   width:min(calc(100vw - 16px),calc((100dvh - 64px - var(--padsH))*var(--ar)));margin:4px 0}
+.scr[hidden]{display:none}
+#crt{background:#111;image-rendering:auto}
 :root{--ar:256/240;--padsH:0px}
 body.tv{--ar:2048/1680} body.tv #screen{image-rendering:auto}
+body.crt{--ar:4/3}
 /* Touch: the steering pad at the left, gas, brake and boost at the right (a touch screen only). */
 #pads{display:none;flex:1;width:100%;min-height:0;gap:10px;padding:6px 10px 12px}
 #stick{flex:1;position:relative;border:2px solid #555;border-radius:18px;display:flex;overflow:hidden;min-height:90px}
@@ -51,7 +54,7 @@ body.inmenu #stick .ud{display:block}
   #wrap{flex-direction:row;flex-wrap:wrap;justify-content:center;align-content:flex-start}
   #top{height:44px;flex-wrap:nowrap}
   #pads{display:contents}
-  #screen{order:2;width:min(calc((100dvh - 60px)*var(--ar)),56vw)}
+  .scr{order:2;width:min(calc((100dvh - 60px)*var(--ar)),56vw)}
   #stick{order:1;height:calc(100dvh - 68px);margin:6px;max-width:22vw}
   #acts{order:3;height:calc(100dvh - 68px);margin:6px;max-width:22vw}
 }
@@ -75,8 +78,8 @@ body.inmenu #stick .ud{display:block}
 p{margin:.5em 0} a{color:#8af}
 </style></head><body>
 <div id="wrap">
-  <div id="top"><button data-k="select"><span class="long">SELECT</span><span class="short">SEL</span></button><button data-k="start">START</button><span id="msg">Loading…</span><button id="helpBtn" title="How to play: the keys for one and two players, controllers">HELP</button><button id="skinBtn" title="The picture: SHARP (square pixels) or TV (as a television draws it: wider pixels, the NTSC signal's blur). Key: L">SKIN</button><button id="fs" title="Full screen. Key: F">FULL</button><a id="rom" href="fsub.nes" download="fsub.nes" title="This cartridge's ROM, for an NES flash cart or emulator">.nes ROM</a><a id="gb" href="../" title="The game on the Game Boy Color">Game Boy</a></div>
-  <canvas id="screen" width="256" height="240"></canvas>
+  <div id="top"><button data-k="select"><span class="long">SELECT</span><span class="short">SEL</span></button><button data-k="start">START</button><span id="msg">Loading…</span><button id="helpBtn" title="How to play: the keys for one and two players, controllers">HELP</button><button id="skinBtn" title="The picture: CRT (an 80s television tube: the curved glass, scanlines, the phosphor mask and glow), TV (the NTSC signal's blur, flat) or SHARP (square pixels). Key: L">SKIN</button><button id="fs" title="Full screen. Key: F">FULL</button><a id="rom" href="fsub.nes" download="fsub.nes" title="This cartridge's ROM, for an NES flash cart or emulator">.nes ROM</a><a id="gb" href="../" title="The game on the Game Boy Color">Game Boy</a></div>
+  <canvas id="screen" class="scr" width="256" height="240"></canvas><canvas id="crt" class="scr" hidden></canvas>
   <div id="pads">
     <div id="stick"><div data-side="left">◀&#xFE0E;</div><div data-side="right">▶&#xFE0E;</div><span class="ud u">▲&#xFE0E;</span><span class="ud d">▼&#xFE0E;</span></div>
     <div id="acts"><button id="brake" data-k="A">BRAKE</button><button id="gas" data-k="B">GAS</button><button id="boost" data-k="up">BOOST</button></div>
@@ -91,7 +94,7 @@ p{margin:.5em 0} a{color:#8af}
 <tr><td>engine sound; after a race, the menu</td><td><kbd>left Shift</kbd></td><td><kbd>Q</kbd> (after a race)</td></tr>
 <tr><td>back to the menu</td><td><kbd>Enter</kbd> + <kbd>left Shift</kbd>, or <kbd>Esc</kbd></td><td><kbd>Tab</kbd> + <kbd>Q</kbd></td></tr>
 </table>
-<p>In the menu the arrows choose a line and change it, and <kbd>Enter</kbd> starts. Once a race is over, <kbd>Enter</kbd> (or <kbd>Tab</kbd>) runs it again. The menu is player 1's, as on the console. The number pad works as player 1's arrows. <kbd>F</kbd>: full screen. <kbd>L</kbd>: the picture.</p>
+<p>In the menu the arrows choose a line and change it, and <kbd>Enter</kbd> starts. Once a race is over, <kbd>Enter</kbd> (or <kbd>Tab</kbd>) runs it again. The menu is player 1's, as on the console. The number pad works as player 1's arrows. <kbd>F</kbd>: full screen. <kbd>L</kbd> (or SKIN): the picture: <b>CRT</b>, the console's composite signal on an 80s television tube (curved glass, scanlines, the phosphor mask and its glow; where the browser has WebGL 2), <b>TV</b> (the same signal, flat) or <b>Sharp</b> (square pixels).</p>
 <h3>Two players</h3>
 <p>On the MMC5 cartridge, set <b>MODE</b> to <b>SPLIT</b> in the menu: player 1 races on the top half of the screen, player 2 on the bottom.</p>
 <h3>Controllers</h3>
@@ -267,15 +270,115 @@ for(const b of document.querySelectorAll('button[data-k]')){
 }
 for(const t of ['contextmenu','selectstart','dragstart','gesturestart']) wrap.addEventListener(t,ev=>{if(!help.contains(ev.target)) ev.preventDefault();});
 
-// ---- The picture: SHARP or TV (Mesen's composite NTSC filter, the pixels 8:7).
-const SKINS={sharp:{name:'Sharp',ntsc:'Disabled'},tv:{name:'TV',ntsc:'Composite (Blargg)'}};
-let skin='sharp'; try{const v=localStorage.getItem('fsubnes:skin'); if(SKINS[v]) skin=v;}catch(err){}
-const applySkin=()=>{ document.body.classList.toggle('tv',skin==='tv');
+// ---- The picture: CRT (the composite signal on an 80s tube, drawn by WebGL 2 where there
+// is one: the default), TV (Mesen's composite NTSC filter, flat, the pixels 8:7) or SHARP.
+const SKINS={crt:{name:'CRT',ntsc:'Composite (Blargg)'},tv:{name:'TV',ntsc:'Composite (Blargg)'},sharp:{name:'Sharp',ntsc:'Disabled'}};
+const gv=document.getElementById('crt');
+// The tube.  Canvas -1..1 bulged by the glass; in it a 4:3 tube with round corners, and the
+// picture (256 x 240 at 8:7: 0.914 of the tube's width to its height).  Each of the 240 lines
+// is a beam, its width growing with its brightness; the three colours a little out of
+// convergence toward the sides; an aperture grille (a slot mask too where there is room for
+// it), the light blooming through it where bright; halation (the picture's blurred mipmaps);
+// the corners darker, a slow hum bar, a little noise, the unlit phosphor's grey and a
+// reflection on the glass.  Worked in linear light.
+const CRT_FS=`#version 300 es
+precision highp float;
+uniform sampler2D src; uniform vec2 outSize; uniform float time,lines,ppl;
+out vec4 frag;
+const vec2 TUBE=vec2(0.955), PIC=vec2(0.85,0.93);
+vec3 lin(vec3 c){return pow(c,vec3(2.2));}
+vec3 tap(vec2 p){return lin(textureLod(src,p,0.0).rgb);}
+vec3 row(float v,float x,float cv){return vec3(tap(vec2(x+cv,v)).r,tap(vec2(x,v)).g,tap(vec2(x-cv,v)).b);}
+vec3 beam(vec3 c,float d){vec3 z=d/mix(vec3(0.2),vec3(0.36),sqrt(c)); return c*exp(-0.5*z*z);}
+float hash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+void main(){
+  vec2 q=gl_FragCoord.xy/outSize*2.0-1.0; q.y=-q.y;
+  vec2 t=q*(1.0+vec2(0.075,0.095)*q.yx*q.yx);
+  float px=2.0/outSize.y;
+  vec2 ar=vec2(4.0/3.0,1.0); float r=0.09;
+  vec2 e=abs(t*ar)-(TUBE*ar-r);
+  float d=length(max(e,0.0))+min(max(e.x,e.y),0.0)-r;
+  float glass=1.0-smoothstep(-px,px,d);
+  vec3 col=vec3(0.0);
+  if(glass>0.0){
+    vec2 p=t/PIC*0.5+0.5;
+    float scan=smoothstep(1.6,3.2,ppl);
+    float yl=p.y*lines-0.5, base=floor(yl), f=yl-base, cv=t.x*0.0016;
+    vec3 c0=row((base+0.5)/lines,p.x,cv), c1=row((base+1.5)/lines,p.x,cv);
+    vec3 lit=mix(mix(c0,c1,smoothstep(0.0,1.0,f)),(beam(c0,f)+beam(c1,1.0-f))*1.5,scan);
+    vec2 inP=smoothstep(vec2(0.0),vec2(0.004,0.002),p)*smoothstep(vec2(0.0),vec2(0.004,0.002),1.0-p);
+    lit*=inP.x*inP.y;
+    float mS=clamp(floor(ppl/4.0),1.0,3.0), mStr=mix(0.1,0.26,smoothstep(2.0,4.5,ppl));
+    vec2 fc=floor(gl_FragCoord.xy/mS); float k=mod(fc.x,3.0);
+    vec3 m=vec3(1.0-mStr)+mStr*vec3(1.0-step(0.5,k),step(0.5,k)*(1.0-step(1.5,k)),step(1.5,k));
+    if(mod(fc.y+2.0*mod(floor(fc.x/3.0),2.0),4.0)<1.0) m*=1.0-mStr*0.7*smoothstep(3.0,5.0,ppl);
+    m=mix(m,vec3(1.0),clamp(dot(lit,vec3(0.3,0.5,0.2))-0.55,0.0,0.45));
+    lit*=m/(1.0-mStr*0.72);
+    vec2 pc=clamp(p,0.0,1.0);
+    vec3 glow=lin(textureLod(src,pc,3.0).rgb)*0.55+lin(textureLod(src,pc,5.0).rgb)*0.45;
+    glow*=exp(-10.0*length(max(abs(p-0.5)-0.5,0.0)));
+    col=lit+glow*0.13;
+    col*=(1.0-0.2*t.x*t.x)*(1.0-0.26*t.y*t.y);
+    col*=1.0-0.035*(0.5+0.5*sin(p.y*4.4-time*1.3));
+    col=pow(clamp(col,0.0,1.0),vec3(1.0/2.2));
+    col=max(col,vec3(0.042,0.047,0.045));
+    col+=(hash(gl_FragCoord.xy+fract(time*7.31)*311.0)-0.5)*0.03;
+    col+=0.055*exp(-5.0*length((q-vec2(-0.48,-0.56))*vec2(0.85,1.7)));
+    col*=0.55+0.45*smoothstep(0.0,-0.035,d);
+  }
+  vec3 bez=vec3(0.067)+vec3(0.05)*smoothstep(0.035,0.0,d)*(0.6-0.4*q.y);
+  frag=vec4(mix(bez,col,glass),1.0);
+}`;
+let crt=null;   // {gl, u, tex, tw, th, cw, ch}
+const makeCrt=()=>{
+  const gl=gv.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false,powerPreference:'high-performance'});
+  if(!gl||gl.isContextLost()) return null;
+  const sh=(type,src)=>{const o=gl.createShader(type); gl.shaderSource(o,src); gl.compileShader(o);
+    if(!gl.getShaderParameter(o,gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o;};
+  const prog=gl.createProgram();
+  gl.attachShader(prog,sh(gl.VERTEX_SHADER,'#version 300 es\nvoid main(){vec2 v=vec2(gl_VertexID==1?3.0:-1.0,gl_VertexID==2?3.0:-1.0);gl_Position=vec4(v,0.0,1.0);}'));
+  gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,CRT_FS)); gl.linkProgram(prog);
+  if(!gl.getProgramParameter(prog,gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  gl.useProgram(prog); gl.bindVertexArray(gl.createVertexArray());
+  const tex=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,tex);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  const u={}; for(const n of ['src','outSize','time','lines','ppl']) u[n]=gl.getUniformLocation(prog,n);
+  gl.uniform1i(u.src,0); gl.uniform1f(u.lines,240);
+  return {gl,u,tex,tw:0,th:0,cw:gv.width||640,ch:gv.height||480};
+};
+const tryCrt=()=>{try{crt=makeCrt();}catch(err){console.warn('no CRT picture:',err); crt=null;}};
+tryCrt();
+// (the canvas as many pixels as it shows, the screen's own, up to about 4 million)
+const sizeCrt=(w,h)=>{const k=Math.min(1,Math.sqrt(4.2e6/(w*h))); if(crt){crt.cw=Math.max(64,Math.round(w*k)); crt.ch=Math.max(48,Math.round(h*k));}};
+if(window.ResizeObserver) new ResizeObserver(es=>{const en=es[es.length-1], b=en.devicePixelContentBoxSize&&en.devicePixelContentBoxSize[0];
+  if(b) sizeCrt(b.inlineSize,b.blockSize); else {const dpr=devicePixelRatio||1; sizeCrt(en.contentRect.width*dpr,en.contentRect.height*dpr);}}).observe(gv);
+const drawCrt=fresh=>{ const {gl,u}=crt, m=emu.m, w=m._nes_fb_w(), h=m._nes_fb_h();
+  if(fresh){ const px=new Uint8Array(m.HEAPU8.buffer,m._nes_fb(),w*h*4);
+    if(w!==crt.tw||h!==crt.th){gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,px); crt.tw=w; crt.th=h;}
+    else gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,px);
+    gl.generateMipmap(gl.TEXTURE_2D); }
+  if(gv.width!==crt.cw||gv.height!==crt.ch){gv.width=crt.cw; gv.height=crt.ch;}
+  gl.viewport(0,0,gv.width,gv.height);
+  gl.uniform2f(u.outSize,gv.width,gv.height); gl.uniform1f(u.ppl,gv.height*0.93/240);
+  gl.uniform1f(u.time,(performance.now()/1000)%1000);
+  gl.drawArrays(gl.TRIANGLES,0,3); stats.crt++; };
+let want='crt'; try{const v=localStorage.getItem('fsubnes:picture'); if(SKINS[v]) want=v;}catch(err){}
+let skin=want==='crt'&&!crt?'tv':want;
+const applySkin=()=>{ document.body.classList.toggle('tv',skin==='tv'); document.body.classList.toggle('crt',skin==='crt');
+  cv.hidden=skin==='crt'; gv.hidden=skin!=='crt';
   if(emu){const m=emu.m, k=m.stringToNewUTF8('mesen_ntsc_filter'), v=m.stringToNewUTF8(SKINS[skin].ntsc); m._nes_var(k,v); m._free(k); m._free(v);} };
-const nextSkin=()=>{skin=skin==='sharp'?'tv':'sharp'; try{localStorage.setItem('fsubnes:skin',skin);}catch(err){} applySkin(); say('Picture: '+SKINS[skin].name);};
+const ORDER=['crt','tv','sharp'];
+const nextSkin=()=>{ const o=ORDER.filter(k=>k!=='crt'||crt); skin=o[(o.indexOf(skin)+1)%o.length]; want=skin;
+  try{localStorage.setItem('fsubnes:picture',skin);}catch(err){} applySkin(); say('Picture: '+SKINS[skin].name);};
 document.getElementById('skinBtn').addEventListener('click',nextSkin);
+// (a lost WebGL context: the flat TV picture until it is back)
+gv.addEventListener('webglcontextlost',ev=>{ev.preventDefault(); crt=null; if(skin==='crt'){skin='tv'; applySkin();}});
+gv.addEventListener('webglcontextrestored',()=>{tryCrt(); if(crt&&want==='crt'){skin='crt'; applySkin();}});
 let img=null;
-const draw=()=>{ const m=emu.m, w=m._nes_fb_w(), h=m._nes_fb_h();
+const draw=()=>{ if(skin==='crt'&&crt){drawCrt(true); return;}
+  const m=emu.m, w=m._nes_fb_w(), h=m._nes_fb_h();
   if(cv.width!==w||cv.height!==h){cv.width=w; cv.height=h; img=null;}
   if(!img) img=cx.createImageData(w,h);
   img.data.set(new Uint8Array(m.HEAPU8.buffer,m._nes_fb(),w*h*4)); cx.putImageData(img,0,0);};
@@ -294,7 +397,7 @@ const showMsg=()=>{ const now=performance.now(); let t;
 
 // ---- The frames: as many as the sound has room for (or, with no sound, as the clock says).
 let acc=0, last=performance.now(), errors=0;
-const stats={busy:0,ticks:0,frames:0};   // (the time the frames take: tests)
+const stats={busy:0,ticks:0,frames:0,crt:0};   // (the time the frames take: tests)
 const frame=()=>{ const m=emu.m;
   seats[0].auto=performance.now()<escUntil?{select:1,start:1}:{};
   releaseDue(); pollPads(); phaseStep(); apply();
@@ -316,6 +419,6 @@ const tick=now=>{ requestAnimationFrame(tick); if(!emu) return;
 (async()=>{ try{ await soundReady; await loadCart(cartName); requestAnimationFrame(tick); }
   catch(err){ console.error(err); msg.textContent='Could not start: '+err.message; } })();
 // (for tests: tools/mesenweb/page-test.mjs)
-window.fsubNes={get emu(){return emu;},phase,splitOn,seats,stats,get sound(){return soundOn();}};
+window.fsubNes={get emu(){return emu;},get skin(){return skin;},get crt(){return !!crt;},phase,splitOn,seats,stats,get sound(){return soundOn();}};
 </script>
 </body></html>
