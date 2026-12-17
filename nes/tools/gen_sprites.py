@@ -132,11 +132,14 @@ def recolour(a, m):
 
 
 def canopy(car):
-    # Alternate the glass with the body colour. In the two-colour rival
-    # liveries the remaining shade becomes black, distinct from the outline.
-    # Do this after scaling, before cutting into tiles. Leave the engines solid.
+    # The shade at the back (the engines and pods, row 14 down) alternates with
+    # the body colour; the glass in front stays solid (the user, 2026-12-17: the
+    # checker on the cockpit "doesn't look good--maybe it belongs at the back of
+    # the vehicle where it's shaded").  In the two-colour rival liveries the
+    # shade is black: the back a body-and-black checker, the glass black.
+    # Do this after scaling, before cutting into tiles.
     y, x = np.indices(car.shape)
-    car[(car == 2) & (y < 14) & ((x + y) % 2 == 0)] = 1
+    car[(car == 2) & (y >= 14) & ((x + y) % 2 == 0)] = 1
     return car
 
 

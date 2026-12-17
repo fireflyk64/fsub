@@ -266,13 +266,18 @@ tRivLog:  .res 6 * 20           ; the shape, shX (2), shY, shPal, shLean
 @noneOfOurs:
     lda #RF_REMOTE | RF_PARKED
     sta wRivals + R_SIZE + R_FLAG
-    lda wLinked                             ; red on the left, blue on the right in both views
-    ora #RIVAL_OBP
+    lda wLinked                             ; the rivals green (the first player's) and purple
+    clc                                     ; (the second's) in both views
+    adc #3 | RIVAL_OBP
     sta wRivals + R_PAL
-    eor #3
+    eor #1
     sta wRivals + R_SIZE + R_PAL
-    lda #6 | RIVAL_OBP                      ; the other player's livery
-    sta wRivals + 2 * R_SIZE + R_PAL
+    lda #1 | RIVAL_OBP                      ; the other player: the second is red (as their own
+    ldx wLinked                             ; car in their view: Player), the first white
+    cpx #1
+    beq :+
+    lda #3 | RIVAL_OBP
+:   sta wRivals + 2 * R_SIZE + R_PAL
     lda #0                                  ; the other player, on the grid beside us
     sta wRivals + 2 * R_SIZE + R_FRAC
     sta wRivals + 2 * R_SIZE + R_LO
@@ -1136,6 +1141,16 @@ MODE_LINK = 2
     dex
 :   stx shLean
 @level:
+.ifndef SOLO
+    lda player                              ; a split screen's second player: red, as the other
+    beq @white                              ; view shows them (LinkGrid): the near rival's car
+    lda RivPal + 1                          ; in the red livery
+    sta shPal
+    lda #SH_RIV24 + RIV_A
+    PUT
+    rts
+@white:
+.endif
     clc
     lda wCar
     and #3
