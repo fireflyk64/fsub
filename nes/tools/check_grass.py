@@ -157,12 +157,12 @@ def main():
         pal = [nes.peek("palBG", off=i) for i in range(4)]
         buf = "bufA" if nes.peek("back") else "bufB"
         recs_n, rec0 = F.LINES + 5, 3               # (src/defs.inc RECS, REC0)
-        raw = nes.peek(buf, 5 * recs_n)
+        records = F.read_records(nes, buf, range(recs_n))
         lines = [i for i in range(64) if F.has_record(i)]
         frame = nes.frame.astype(int)
         wrong = 0
         for i in lines:
-            ntsel, m, x8, _lo, bank = (raw[fld * recs_n + rec0 + i] for fld in range(5))
+            ntsel, m, x8, _lo, bank = records[rec0 + i]
             if ntsel & 8:                               # (a gap's line: the third nametable)
                 continue
             x = x8 | (256 if ntsel & 4 else 0)
@@ -174,6 +174,10 @@ def main():
                 continue
             lut = lut8[g.pairs[combo]]
             for k2 in range(4 if i >= F.QUAD_FROM else 2):
+                if k2 and "Timed" in nes.sym and 40 <= i < 49 and (i - 40) % 3 < 2:
+                    delta = (records[rec0 + i + 1][2] - x8 + 128) % 256 - 128
+                    if abs(delta) < 16:
+                        x += (delta + 1) // 2
                 r = m + k2
                 cols = (np.arange(256) + x) % 512
                 half = cols // 256

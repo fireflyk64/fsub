@@ -15,8 +15,8 @@
 ; rival record (record 2, RF_REMOTE) and the other's own rival as another (record 1): placed
 ; here after every picture's steps from the other's game (SplitSync), as LinkApply places
 ; them from a packet.  So there are four in the race: the two players and a rival each
-; (RIVALS NONE: the two players alone).  A picture is made for both views, so pictures come
-; every three frames at most (20 a second), the game stepped once a frame as ever.
+; (RIVALS NONE: the two players alone).  Both views are drawn every picture and each
+; game is stepped once per elapsed frame.
 
 SPLIT_BAND1 = 8
 SPLIT_G1    = 16
@@ -24,11 +24,11 @@ SPLIT_BAR   = 112
 SPLIT_BAND2 = 120
 SPLIT_G2    = 128
 SPLIT_END   = 224
-; the records: the first band (0), the first view's lines at 1 + the line (1, 3 .. 23, 25,
-; 29 .. 61), the second's at 2 + the line, the bar, the second band, blank
-SPLIT_RBAR  = 63
-SPLIT_RB2   = 64
-SPLIT_RBLANK = 65
+; the records: the first band (0), the first view's lines at 1 + the line (1, 3 .. 63),
+; the second's at 2 + the line, the bar, the second band, blank
+SPLIT_RBAR  = 65
+SPLIT_RB2   = 66
+SPLIT_RBLANK = 67
 CAR_ZP      = 8             ; the car in zero page: wS, wA, wTheta (drive.s), one after another
 
 .segment "ZEROPAGE"
@@ -259,31 +259,17 @@ preOff:   .res 1            ; not 0: no steps ahead (tools/check_split.py)
     sta buf + RECS + SPLIT_RBLANK
     lda splitSky
     sta buf + 2 * RECS
-    lsr a
-    lsr a
-    lsr a
-    ora #(BAND_ROW & $38) << 2
-    sta buf + 3 * RECS
     lda splitSky + 1
     sta buf + 2 * RECS + SPLIT_RB2
-    lsr a
-    lsr a
-    lsr a
-    ora #(BAND_ROW & $38) << 2
-    sta buf + 3 * RECS + SPLIT_RB2
     lda #0
     sta buf + 2 * RECS + SPLIT_RBAR
     sta buf + 2 * RECS + SPLIT_RBLANK
-    lda #(HUD_ROW & $38) << 2
-    sta buf + 3 * RECS + SPLIT_RBAR
-    lda #(BLANK_ROW & $38) << 2
-    sta buf + 3 * RECS + SPLIT_RBLANK
     lda topBank
-    sta buf + 4 * RECS
-    sta buf + 4 * RECS + SPLIT_RB2
-    sta buf + 4 * RECS + SPLIT_RBLANK
+    sta buf + BANK_OFF
+    sta buf + BANK_OFF + SPLIT_RB2
+    sta buf + BANK_OFF + SPLIT_RBLANK
     lda #CHR_BAR
-    sta buf + 4 * RECS + SPLIT_RBAR
+    sta buf + BANK_OFF + SPLIT_RBAR
 .endmacro
 
 ; Both views into the back buffer: each player's road, cars and records; the sprites of both
@@ -312,6 +298,8 @@ preOff:   .res 1            ; not 0: no steps ahead (tools/check_split.py)
     rts
 .endproc
 
+.include "strips.s"
+
 ; A = the player: their view
 .proc SplitView
     pha
@@ -322,7 +310,7 @@ preOff:   .res 1            ; not 0: no steps ahead (tools/check_split.py)
     tax
     lda hSkyX
     sta splitSky, x
-    jsr RenderRoad
+    jsr SplitRoad
     jsr MapGame
     jsr PlaceRivals                         ; (its shapes to their view: PutShape)
     BANKC BANK_REND
@@ -339,17 +327,17 @@ splitSky: .res 2
 ; The line interrupt's next line and record, by record, in a split screen (a view's line i
 ; starts 1.5 i scanlines into it)
 IrqNextLineS:
-    .byte 15, 18, 130, 21, 133, 24, 136, 27, 139, 30, 142, 33, 145, 36, 148, 39
-    .byte 151, 42, 154, 45, 157, 48, 160, 51, 163, 57, 169, 0, 0, 63, 175, 0
-    .byte 0, 69, 181, 0, 0, 75, 187, 0, 0, 81, 193, 0, 0, 87, 199, 0
-    .byte 0, 93, 205, 0, 0, 99, 211, 0, 0, 105, 217, 0, 0, 111, 223, 119
-    .byte 127, 0, 0, 0, 0, 0
+    .byte 15
+    .repeat 32, i
+        .byte 18 + 3*i, 130 + 3*i
+    .endrepeat
+    .byte 119, 127, 0, 0
 IrqNextRecS:
-    .byte 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17
-    .byte 18, 19, 20, 21, 22, 23, 24, 25, 26, 29, 30, 0, 0, 33, 34, 0
-    .byte 0, 37, 38, 0, 0, 41, 42, 0, 0, 45, 46, 0, 0, 49, 50, 0
-    .byte 0, 53, 54, 0, 0, 57, 58, 0, 0, 61, 62, 0, 0, 63, 65, 64
-    .byte 2, 0, 0, 0, 0, 0
+    .byte 1
+    .repeat 31, i
+        .byte 3 + 2*i, 4 + 2*i
+    .endrepeat
+    .byte 65, 67, 66, 2, 0, 0
 
 .segment "GAME"
 

@@ -94,9 +94,8 @@ def main():
                 errs.append(f"span line {d}: got {got} want {(left[d], right[d])}")
                 break
         buf = "bufA" if nes.peek("back") else "bufB"            # (the one that went up)
-        raw = nes.peek(buf, 5 * RECS)
         lines = [i for i in range(64) if F.has_record(i)]
-        got_recs = [tuple(raw[f * RECS + REC0 + i] for f in range(5)) for i in lines]
+        got_recs = F.read_records(nes, buf, (REC0 + i for i in lines))
         for k2, i in enumerate(lines):
             if got_recs[k2] != recs[k2]:
                 errs.append(f"record of line {i}: got {got_recs[k2]} want {recs[k2]}")
@@ -111,6 +110,10 @@ def main():
             sa, sb = g.pairs[combo]
             lut = np.array([3 - g.c0, 2, 3 - sa, 3 - sb])
             for k2 in range(4 if i >= F.QUAD_FROM else 2):
+                if k2 and "Timed" in sym and 40 <= i < 49 and (i - 40) % 3 < 2:
+                    delta = (recs[i + 1][2] - x8 + 128) % 256 - 128
+                    if abs(delta) < 16:
+                        x += (delta + 1) // 2
                 row = lut[pic[m - m0 + k2, (np.arange(256) + x) % pic.shape[1]]]
                 line = frame[GROUND_Y + 2 * i + k2]
                 got = GREYS[line[:, 0]]

@@ -377,14 +377,6 @@ line:
     sbc midG + 1
     sta (pX), y
     ror midT                                ; (bit 7: no borrow)
-    lsr a
-    lsr a
-    lsr a
-    sta midT + 1
-    lda (pLo), y
-    and #$E0
-    ora midT + 1
-    sta (pLo), y
     lda midT
     eor midG + 1                            ; a borrow, or the slide to the left, not both:
     bmi same                                ; the other half
@@ -413,14 +405,6 @@ same:
     ldy #1                                  ; the sky and the far band
 :   lda midSky
     sta (pX), y
-    lsr a
-    lsr a
-    lsr a
-    sta midT
-    lda (pLo), y
-    and #$E0
-    ora midT
-    sta (pLo), y
     iny
     cpy #3
     bne :-
@@ -434,11 +418,13 @@ same:
     sta midG + 1
     ldy #REC0
     MID_LINES REC0 + QUAD_FROM, 1
+.if ::QUAD_FROM < ::LINES
     ldy #REC0 + QUAD_FROM
     lda midStep                             ; (from here two lines a record)
     asl a
     sta midStep
     rol midStep + 1
     MID_LINES REC0 + LINES, 2
+.endif
     rts
 .endproc
