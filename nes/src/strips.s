@@ -43,26 +43,25 @@ ResidualStep:
 
     ldy #off + 2
     lda (strip), y
-    cmp #128
     beq constant
     sta MMC5_MULA
     dey
     lda (strip), y
-    sta rT3
+    tax
     dey
     lda MMC5_MULB
     sec
     sbc rT1
     bcs :+
-    dec rT3
+    dex
 :   clc
     adc (strip), y
     bcc :+
-    inc rT3
+    inx
 :   clc
     adc moveX + 1
     sta lo + line
-    lda rT3
+    txa
     adc moveX + 2
     sta hi + line
     jmp done

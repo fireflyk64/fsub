@@ -12,6 +12,16 @@ mapDotX: .res NUM_RIVALS    ; the rivals' dots
 mapDotY: .res NUM_RIVALS
 mapTurn: .res 1
 
+; Per-player HUD cache. StartRace clears these along with the game.
+; Place and lap start at one. Speed and energy use value + 1.
+lastPlace: .res 1
+lastBoost: .res 1
+lastCount: .res 1
+lastLap:   .res 1
+lastState: .res 1
+lastSpeed: .res 1
+lastHealth: .res 1
+
 .segment "GAME"
 
 .macro HUDCELL col
@@ -72,6 +82,12 @@ SplitCol:                                   ; (place 2, lap 4..7, the count 8, b
     jmp @speed
 :   ; --- energy: 0..8 halves, four cells (sprites: EnergyCells), and their colour: green,
     lda wHealth                             ; amber under five halves, red under three (in grey
+    tax
+    inx
+    cpx lastHealth
+    bne :+
+    rts
+:   stx lastHealth
     clc                                     ; with COLOUR OFF)
     adc #7
     lsr a
@@ -113,6 +129,23 @@ SplitCol:                                   ; (place 2, lap 4..7, the count 8, b
     bne @cell
     rts
 @place:
+    lda wPlace
+    cmp lastPlace
+    bne @writePlace
+    lda wBoosts
+    cmp lastBoost
+    bne @writePlace
+    lda wState
+    cmp #STATE_COUNT
+    beq @writePlace
+    lda lastCount
+    bne @writePlace
+    rts
+@writePlace:
+    lda wPlace
+    sta lastPlace
+    lda wBoosts
+    sta lastBoost
     HUDCELL 1
     lda wPlace
     clc
@@ -132,6 +165,7 @@ SplitCol:                                   ; (place 2, lap 4..7, the count 8, b
     bcs @counted
     lda #HUDT_1
 @counted:
+    sta lastCount
     jsr XPut
     HUDCELL 15                              ; boosts in hand
     lda wBoosts
@@ -140,6 +174,18 @@ SplitCol:                                   ; (place 2, lap 4..7, the count 8, b
     adc #HUDT_1 - 1
 :   jmp XPut
 @lap:
+    lda wLap
+    cmp lastLap
+    bne @writeLap
+    lda wState
+    cmp lastState
+    bne @writeLap
+    rts
+@writeLap:
+    lda wLap
+    sta lastLap
+    lda wState
+    sta lastState
     HUDCELL 3
     lda wState
     cmp #STATE_OUT
@@ -174,7 +220,13 @@ SplitCol:                                   ; (place 2, lap 4..7, the count 8, b
     cmp #17
     bcc :+
     lda #16
-:   sta hudC
+:   tax
+    inx
+    cpx lastSpeed
+    bne :+
+    rts
+:   stx lastSpeed
+    sta hudC
     HUDCELL 9
     lda #4
     sta hudN

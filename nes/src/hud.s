@@ -205,7 +205,7 @@ notAhead:
     clc
     adc #R_SIZE
     tax
-    cpx #R_SIZE * NUM_RIVALS
+    cpx wFieldEnd
     bne rival
     sty wPlace
 placed:

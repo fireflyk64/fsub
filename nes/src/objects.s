@@ -104,11 +104,7 @@ FOREIGN wRivals, R_SIZE * NUM_RIVALS    ; rivals.asm: the rivals' records
 FOREIGN wOrder, NUM_RIVALS      ; ... their records' offsets in wRivals, nearest behind us first
 FOREIGN wShove, 2               ; ... the slide a bump gives the player
 FOREIGN hRlate, 1               ; ... PlaceRivals: the picture is late (things stay as they were)
-; rivals.asm's Project, ProjectLine, MoreRoad and the start of PlaceRivals are here as
-; ObjProject, ObjProjectLine, ObjMoreRoad, ObjRoadStart (below, in this screen's numbers, all
-; of them but the lean), with their variables.  If the rivals' port has its own, PlaceObjects
-; should call those after the rivals are placed, and these go: ObjRoadStart then must not be
-; called again (it starts the road's sum over, which costs the multiplies again).
+; Share the rivals' depth and heading cache for this view.
 ; (An array more than the Game Boy's NSEG: its MoreRoad writes wSegZ[5], wSegPhi[5], wSegC[5]
 ; when a rival is 1024 units or more ahead and past the end of its chunk.)
 FOREIGN wSegZ, 2 * (NSEG + 1)   ; the road ahead by chunk: depth at its start,
@@ -818,7 +814,7 @@ done:
 ; ramp are one shape (SH_BAR, SH_RAMP + 0..4, the largest from line BAR_D0), standing on the
 ; line.
 .proc PlaceObjects
-    jsr ObjRoadStart
+    ; Continue the depth calculation already started by PlaceRivals.
     lda #0
     sta shLean
     lda wAir                                ; in the air: the car's shadow stays on the road
@@ -1051,42 +1047,21 @@ ObjPal:
     jmp PutShape
 .endproc
 
-; The road ahead starts at the car: depth and heading (against the view) there.  ObjMoreRoad
-; adds the start of the next chunk when a thing is that far off.  (rivals.asm: PlaceRivals.)
-.proc ObjRoadStart
-    lda wS + 1
-    sta hRo
-    sec
-    lda #0
-    sbc wTheta + 1
-    sta hPhi
-    sta wSegPhi
-    lda #0
-    sbc wTheta + 2
-    sta hPhi + 1
-    sta wSegPhi + 1
-    lda #<CAR_Z
-    sta hZ
-    sta wSegZ
-    lda #>CAR_Z
-    sta hZ + 1
-    sta wSegZ + 1
-    lda wS + 2
-    and #63
-    tax
-    lda wCurve3, x
-    sta wSegC
-    lda #1
-    sta wNSeg
-    lda #0
-    sta wSegGone
-    rts
-.endproc
-
 ; Where a point on the road shows (rivals.asm: Project, less the lean).  oAhead = units ahead
 ; of the car along the lap, hRa = across the road -> hRd = its ground line, oX = its x + 768;
 ; carry if it is out of sight.
 .proc ObjProject
+    bit splitOn
+    bpl :+
+    clc
+    lda oAhead
+    adc #<CAR_Z
+    sta oZ
+    lda oAhead + 1
+    adc #>CAR_Z
+    sta oZ + 1
+    jmp depth
+:
     lda oAhead + 1
     beq ahead
     cmp #NSEG - 1
@@ -1123,7 +1098,7 @@ reach:                                      ; is the road summed to the end of i
     bcc reached
     lda wSegGone
     bne hidden
-    jsr ObjMoreRoad
+    jsr MoreRoad
     jmp reach
 reached:
     ldx hRk                                 ; along its chunk's chord, as far as it is into it
@@ -1144,7 +1119,7 @@ reached:
     cpx #0
     bne zDone                               ; (further off than our own chunk: near enough)
     ldy wSegIdx                             ; a thing off the centre of a road that runs across
-    lda ObjRSin, y                          ; the view is nearer or further by that much
+    lda RSin, y                          ; the view is nearer or further by that much
     sta MMC5_MULA
     lda hRa
     bpl :+
@@ -1175,6 +1150,7 @@ further:
     bcc zDone
     inc oZ + 1
 zDone:
+depth:
     lda oZ + 1
     bne farZ
     sec
@@ -1183,7 +1159,7 @@ zDone:
     bcc hidden2
     tay
 nearLine:                                   ; Y = depth - RIV_NEAR_Z, under 256
-    lda ObjDNear, y
+    lda DNear, y
     jmp haveLine
 farZ:
     cmp #8
@@ -1205,7 +1181,7 @@ farZ:
     lsr oT
     ror a
     tay
-    lda ObjDFar, y
+    lda DFar, y
 haveLine:
     cmp #RIV_D_MIN
     bcc hidden2
@@ -1298,130 +1274,6 @@ hidden:
 
 ; One more chunk of the road ahead: wSeg*[wNSeg] from the chunk before it.  Sets wSegGone
 ; when the road there has turned too far from the view for anything beyond to show.
-; (rivals.asm: MoreRoad.)
-.proc ObjMoreRoad
-    ldx wNSeg
-    dex
-    stx hSk
-    lda wSegC, x                            ; the curve of the chunk being crossed
-    sta hSc
-    cpx #0
-    bne whole
-    lda hRo
-    beq whole
-    eor #$FF
-    clc
-    adc #1
-    sta hRlen                               ; what is left of the car's own chunk
-    sta MMC5_MULA
-    lda hSc
-    bpl :+
-    eor #$FF
-    clc
-    adc #1
-:   sta MMC5_MULB
-    lda MMC5_MULA
-    sta oTurn
-    lda MMC5_MULB
-    sta oTurn + 1
-    bit hSc
-    bpl haveTurn
-    sec
-    lda #0
-    sbc oTurn
-    sta oTurn
-    lda #0
-    sbc oTurn + 1
-    sta oTurn + 1
-    jmp haveTurn
-whole:
-    lda #0
-    sta hRlen                               ; (0 = 256)
-    sta oTurn
-    lda hSc
-    sta oTurn + 1
-haveTurn:
-    lda oTurn + 1                           ; the heading half way along it
-    cmp #$80
-    ror a
-    sta oMid + 1
-    lda oTurn
-    ror a
-    clc
-    adc hPhi
-    sta oMid
-    lda oMid + 1
-    adc hPhi + 1
-    sta oMid + 1
-    clc                                     ; its index in the quarter-step tables; more
-    adc #32                                 ; than 32 steps off the view: gone
-    cmp #64
-    bcc :+
-    lda #1
-    sta wSegGone
-    rts
-:   asl a
-    asl a
-    sta oT
-    lda oMid
-    asl a
-    rol a
-    rol a
-    and #3
-    ora oT
-    tay
-    lda ObjCos, y
-    sta oCos
-    ldx hSk
-    bne :+
-    sty wSegIdx                             ; (the car's own chunk: kept for things beside us)
-    lda oMid + 1
-    sta wSegSign
-    lda oCos
-:   sta wSegCos, x                          ; the chunk's chord against the view
-    lda hRlen
-    beq fullLen
-    sta MMC5_MULA
-    lda oCos
-    sta MMC5_MULB
-    lda MMC5_MULB
-    jmp :+
-fullLen:
-    lda oCos
-:   clc
-    adc hZ
-    sta hZ
-    lda hZ + 1
-    adc #0
-    sta hZ + 1
-    txa
-    asl a
-    tax
-    lda hZ
-    sta wSegZ + 2, x
-    lda hZ + 1
-    sta wSegZ + 3, x
-    clc
-    lda hPhi
-    adc oTurn
-    sta hPhi
-    sta wSegPhi + 2, x
-    lda hPhi + 1
-    adc oTurn + 1
-    sta hPhi + 1
-    sta wSegPhi + 3, x
-    ldx wNSeg
-    txa
-    clc
-    adc wS + 2
-    and #63
-    tay
-    lda wCurve3, y
-    sta wSegC, x
-    inc wNSeg
-    rts
-.endproc
-
 ; Which ground lines the gap is on this picture: hGapD the first (its far end), hGapN how many
 ; (0: it is not in sight), in this screen's lines.  The road is straight from three chunks
 ; before the pad's (tools/gen_data.py thing_table), and the gap is drawn from there on: so a
@@ -1584,7 +1436,7 @@ line:                                       ; X:A = a depth -> A = its ground li
     sbc #0
     bcc bottom
     bne far
-    lda ObjDNear, y
+    lda DNear, y
     cmp #D_END
     bcc :+
 bottom:
@@ -1604,7 +1456,7 @@ far:
     lsr oT
     ror a
     tay
-    lda ObjDFar, y
+    lda DFar, y
     cmp #D_TOP
     bcs :+
 top:

@@ -131,11 +131,20 @@ def recolour(a, m):
     return out
 
 
+def canopy(car):
+    # Alternate the glass with the body colour. In the two-colour rival
+    # liveries the remaining shade becomes black, distinct from the outline.
+    # Do this after scaling, before cutting into tiles. Leave the engines solid.
+    y, x = np.indices(car.shape)
+    car[(car == 2) & (y < 14) & ((x + y) % 2 == 0)] = 1
+    return car
+
+
 def build():
     sh = Sheet()
     blank = sh.cell(np.zeros((16, 8), dtype=int))                # tile 0: nothing
     # the player's car, 24 x 24: its six places are the first after the blank in every page
-    cars = [x15(art(f"car_{n}.png")) for n in CARS]
+    cars = [canopy(x15(art(f"car_{n}.png"))) for n in CARS]
     hero_cells = []
     for r in range(2):
         for c in range(3):

@@ -694,7 +694,11 @@ OamPages: .byte >oamA, >oamB
     lda wTheta + 2
     sta wThetaRender + 1
 .ifndef NOROAD
+    bit roadDone
+    bmi :+
     jsr RenderRoad
+:   lda #0
+    sta roadDone
 .endif
     jsr MapGame                             ; the cars' shapes (the game's banks; Finalize
     lda tMode                               ; maps its own)
@@ -741,6 +745,8 @@ OamPages: .byte >oamA, >oamB
     beq @wait
     lda #0
     sta tReq
+    sta roadDone                            ; tests inject new camera coordinates
+    sta preDone
     lda tMode
     cmp #3
     beq @test3
@@ -880,6 +886,19 @@ OamPages: .byte >oamA, >oamB
     jsr GameSteps
     lda #0
     sta preNow
+.ifndef NOROAD
+    ; Spans are independent of both display buffers. Get a head start
+    ; while the last picture waits to flip, unless MidPost needs the CPU.
+    lda ready
+    beq :+
+    lda midNew
+    cmp #2
+    beq :+
+    jsr RenderRoad
+    lda #$80
+    sta roadDone
+:
+.endif
     lda #$80
     sta preDone                             ; (up already or not: @play's MidPost)
 @main:
@@ -1017,6 +1036,8 @@ OamPages: .byte >oamA, >oamB
     sta MMC5_SPR1
     lda #0
     sta splitOn
+    sta preDone
+    sta roadDone
     sta player
     lda wMode
     cmp #MODE_LINK

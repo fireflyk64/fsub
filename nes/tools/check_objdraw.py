@@ -118,7 +118,7 @@ def model_picture(o, s, theta, curve3, hframe, late, air, mark, left, right, sh)
                 continue
             o[i + 4], o[i + 5], o[i + 7] = d, x & 255, x >> 8
         for name, size, px, py in G.shapes(kind, d, x):
-            log.append((sh[name] + size, px, py, 1 if name == "HEAL" else 3))
+            log.append((sh[name] + size, px, py, 2 if name == "HEAL" else 3))
     if mark[0]:
         log.append((sh["MARK"], mark[1], mark[0], 0))
     return log, bytes(o)

@@ -55,7 +55,9 @@ the road the same road.
   shows every frame: the sky always, the ground and the road's sprites when the last picture
   left room (it costs some 5,400 cycles).
 * **Sprites** (`tools/gen_sprites.py`): fsub2's art at one and a half times the size, 8x16;
-  the game draws by shape (`PutShape`).
+  the game draws by shape (`PutShape`). The 24-pixel cars use a fixed checkerboard
+  on the glass. Alternating body and shade pixels gives the two-colour
+  liveries tinted windows without extra sprites, palette entries or flicker.
 
 ## The game
 
@@ -76,14 +78,19 @@ engine note on the MMC5's other pulse, so the song keeps all its voices.
 
 ## Two players: the split screen
 
-MODE SPLIT (where the Game Boy's menu has LINK) is two players on one console, the screen
-split across: 8 scanlines of far city band and 96 of ground for each, one status bar between
-them, each player's half.  Each player's game is the one-player game in a bank of its own of
-the work RAM (the MMC5's two 8 KB chips: one write switches player), and, as on the Game
-Boy's link cable, each sees the other player and the other's rival as remote rival records
-(`src/split.s` SplitSync, after LinkApply).  So four race: the two players and a rival each
-(RIVALS NONE: the two alone).  Each view uses 32 scroll records, three scanlines apiece.
-The two cameras draw fresh views on every picture.
+Select MODE SPLIT and connect a controller to each port. Port 1 drives the
+top view and starts on the left. Port 2 drives the bottom view and starts on
+the right. Each driver sees their own car in white and the other in orange.
+RIVALS NONE gives a head-to-head race. Other levels add two AI cars, one red
+and one blue. They start 128 units ahead so all four cars fit the NES limit
+of eight sprites per scanline on the grid. Cars can still overlap during play.
+
+Each player has an 8 KB MMC5 work RAM bank. After both players step, SplitSync
+maps the other bank at $8000 and reads the other driver and their AI directly.
+It converts their positions to distances relative to this driver, including
+lap differences. Both views draw every picture. Each has eight scanlines of
+sky and 96 of ground, with one status bar between them. Each view uses
+32 scroll records of three scanlines each.
 
 `tools/strips.py` projects both edges at 32-unit intervals along the course, facing
 along the track. It splits each view into four ranges of depths so different turns
@@ -95,7 +102,15 @@ It moves both edges by the same amount at each depth for the driver's steering a
 lateral position. This approximates a camera rotation. Large heading changes can
 give a different width or visibility at tight bends, particularly at the horizon.
 Edge jumps of 128 pixels or more are held until the next sample. Sprites use the
-same spans as the displayed road. The race simulation still advances every frame.
+same spans as the displayed road. Split views estimate sprite depth from distance
+along the track, so sprites may shift in depth on tight bends. They omit the
+solo rival lean calculation. The race simulation still advances every frame.
+
+In both modes the CPU can start projecting the next road while a completed
+picture waits for vblank. Only the edge arrays are written early. The visible
+scroll records and sprite buffers stay separate. A solo view shares the road
+depth calculations between cars and objects. Each player caches HUD values
+so unchanged digits and bars need no new writes.
 
 ## Stock NTSC timing experiment
 
@@ -112,6 +127,8 @@ The default build leaves this experiment off. Both builds run at stock speed.
     python3 tools/check.py build/fsub.nes 150 0     # the road: 150 car states on track 0,
                                                      # every span, record and pixel
     python3 tools/check_split.py build/fsub.nes 900 0   # a two-player race: both views
+    python3 tools/check_duel.py build/fsub.nes --first 1
+    python3 tools/check_duel.py build/fsub.nes --first 2 --level 0
     python3 tools/check_grass.py build/fsub.nes 3000    # GOLD WIND's wind
     python3 tools/check_road.py 0 400               # the road pictures against geometry
     python3 tools/prof.py build/fsub.nes 1200 0     # time to spare, pictures late
@@ -129,7 +146,14 @@ comparisons during palette changes and on moving grass.
 
     python3 tools/bench_scroll.py build/fsub.nes --track 4
     python3 tools/bench_scroll.py build/fsub.nes --track 4 --split
+    python3 tools/bench_scroll.py build/fsub.nes --track 2 --split --driver stagger
     python3 tools/bench_scroll.py build/burst/fsub.nes --track 4
+
+The benchmark counts NTSC frames per presented picture. Two frames meet the
+30 Hz target and three mean a missed deadline. Check the histogram even when
+the average rounds to 30. The default driver steers toward separate lanes.
+`--driver stagger` delays the second player and `--driver gas` holds B without
+steering. Use `--level 0` for a race without AI.
 
 ## Not done
 

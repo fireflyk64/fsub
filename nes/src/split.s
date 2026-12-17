@@ -13,8 +13,8 @@
 ; so switching players is one write (SetPlayer), and the few bytes of their car in zero page
 ; are swapped.  As on the Game Boy's cable, each player's game sees the other player as a
 ; rival record (record 2, RF_REMOTE) and the other's own rival as another (record 1): placed
-; here after every picture's steps from the other's game (SplitSync), as LinkApply places
-; them from a packet.  So there are four in the race: the two players and a rival each
+; here after every picture's steps from the other's game (SplitSync), using the other bank at $8000.
+; So there are four in the race: the two players and a rival each
 ; (RIVALS NONE: the two players alone).  Both views are drawn every picture and each
 ; game is stepped once per elapsed frame.
 
@@ -36,18 +36,6 @@ hKeys2:   .res 1            ; the second controller (PADF_*)
 hNewKeys2: .res 1
 
 .segment "BSS"              ; (not in the work RAM: read across the two banks)
-pkt:      .res 12           ; what SplitSync takes from one game to the other
-pkt2:     .res 12
-PK_N      = 11
-PK_POS    = 0               ; the car: laps x 16384 + units along the lap (Position)
-PK_X      = 2               ; across the road (wA's high byte)
-PK_STATE  = 3
-PK_PACE   = 4               ; 1/16 unit a frame
-PK_RIV    = 5               ; 0: no rival; else 1, and its record's numbers:
-PK_RAHEAD = 6               ; units ahead of its car (16 bits)
-PK_RAIM   = 8
-PK_RPACE  = 9
-PK_HOP    = 10              ; the car's height (wZ's high byte), for its shadow lift
 splitKeep: .res 2
 
 .segment "WBSS"
@@ -106,8 +94,6 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
     lda #2
     sta wLinked
     jsr RaceInit
-    lda #0
-    jsr SetPlayer
     jsr SplitSync
     jsr SplitBar
     lda #0
@@ -175,6 +161,13 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
     bcs @main                               ; (the menu: left to the picture's turn)
     lda #$80
     sta preDone
+    ; SplitSync leaves the first player selected. Compute their spans
+    ; while the previous back buffer is still waiting for vblank.
+    lda ready
+    beq @main
+    jsr SplitRoad
+    lda #$80
+    sta roadDone
 @main:
     jmp Main
 .endproc
@@ -186,10 +179,14 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
     jsr ReadKeys
     jsr MapGame
     lda hKeys                               ; Select and Start together, either player: the menu
-    ora hKeys2
+    and #PADF_SELECT | PADF_START
+    cmp #PADF_SELECT | PADF_START
+    beq @menu
+    lda hKeys2
     and #PADF_SELECT | PADF_START
     cmp #PADF_SELECT | PADF_START
     bne :+
+@menu:
     sec
     rts
 :   lda hDriven
@@ -201,17 +198,22 @@ zpSave:   .res CAR_ZP       ; this bank's player's car while the other's is in z
     jsr SetPlayer
     lda splitKeep                           ; (the same steps' count: the wind's gusts go by it)
     sta hDriven
+    lda hKeys
+    pha
     lda hKeys2
     sta hKeys
     lda hNewKeys2
     sta hNewKeys
     jsr SplitSteps
-    jsr SplitSync                           ; (from the second player's game, ends in it)
+    pla
+    sta hKeys                               ; ReadKeys compares each pad to its own history
+    jsr SplitSync                           ; (from the second player's game, ends in the first)
     clc
     rts
 .endproc
 
 .segment "BSS"
+roadDone: .res 1            ; bit 7: first view already has its projected edges
 preDone:  .res 1            ; bit 7: the next picture's steps are made
 preOff:   .res 1            ; not 0: no steps ahead (tools/check_split.py)
 .segment "CODE"
@@ -310,7 +312,11 @@ preOff:   .res 1            ; not 0: no steps ahead (tools/check_split.py)
     tax
     lda hSkyX
     sta splitSky, x
+    bit roadDone
+    bmi :+
     jsr SplitRoad
+:   lda #0
+    sta roadDone
     jsr MapGame
     jsr PlaceRivals                         ; (its shapes to their view: PutShape)
     BANKC BANK_REND
@@ -341,46 +347,60 @@ IrqNextRecS:
 
 .segment "GAME"
 
-; Each game gets the other's cars: the other player (record 2) and their rival (record 1),
-; where the other's game has them (the Game Boy's LinkApply, its packet taken straight from
-; the other game: no glide, no lateness)
+; Read the other driver's saved car directly through the second RAM window.
+; Only one bank owns each AI. Rebuild its relative distance in the other
+; view after both players have stepped. Leave player one selected for Draw.
 .proc SplitSync
-    jsr @take                               ; the second player's (theirs is in) ...
-    ldx #PK_N - 1
-:   lda pkt, x
-    sta pkt2, x
-    dex
-    bpl :-
+    ; Both callers finish in player two's bank. The shared palette follows
+    ; player one in IceStep, but this driver's grip follows their own car.
+    ldx wS + 2
+    lda wScenery, x
+    asl a
+    lda #0
+    rol a
+    sta wIce
+    lda #0
+    jsr @give
     lda #0
     jsr SetPlayer
-    jsr @take                               ; ... the first's
-    ldx #PK_N - 1                           ; (the second's into the first's game)
-:   lda pkt2, x
-    ldy pkt, x
-    sta pkt, x
-    tya
-    sta pkt2, x
-    dex
-    bpl :-
+    lda #4
     jsr @give
-    lda #1
-    jsr SetPlayer
-    ldx #PK_N - 1                           ; the first's into the second's
-:   lda pkt2, x
-    sta pkt, x
-    dex
-    bpl :-
-    jmp @give
+    BANK8 BANK_GAME
+    rts
 
-@take:                                      ; the packet of the player whose game is in
+@give:
+    .assert * >= $A000, lderror, "SplitSync must run outside the RAM window"
+    BANK8_A
     jsr Position
-    sta pkt + PK_POS + 1
-    stx pkt + PK_POS
-    lda wA + 1
-    sta pkt + PK_X
-    lda wState
-    sta pkt + PK_STATE
-    lda wSpeed + 1                          ; 8.8 units a frame -> 1/16 unit a frame
+    stx src
+    sta src + 1
+    lda wLap + $2000
+    clc
+    sbc wLapDebt + $2000
+    ror a                                   ; low two bits of lap count to bits 6..7
+    ror a
+    ror a
+    and #$C0
+    ora zpSave + $2000 + 2                  ; S wraps at 16384
+    tay
+    sec
+    lda zpSave + $2000 + 1
+    sbc src
+    sta dst
+    tya
+    sbc src + 1
+    sta dst + 1
+
+    ldx #2 * R_SIZE
+    lda wState + $2000
+    cmp #STATE_OUT
+    bne :+
+    jsr Hide
+    jmp @bots
+:   lda zpSave + $2000 + 4
+    sta wRivals + R_A, x
+    sta wRivals + R_AIM, x
+    lda wSpeed + $2000 + 1
     cmp #16
     bcc :+
     lda #255
@@ -390,77 +410,45 @@ IrqNextRecS:
     asl a
     asl a
     sta src
-    lda wSpeed
+    lda wSpeed + $2000
     lsr a
     lsr a
     lsr a
     lsr a
     ora src
-:   sta pkt + PK_PACE
-    lda wRivals + R_FLAG                    ; their own rival (none at level 0)
-    and #RF_PARKED
-    eor #RF_PARKED
-    sta pkt + PK_RIV
-    lda wRivals + R_LAPS                    ; units ahead of their car: laps x 16384 + that
-    asl a
-    asl a
-    asl a
-    asl a
-    asl a
-    asl a
-    clc
-    adc wRivals + R_HI
-    sta pkt + PK_RAHEAD + 1
-    lda wRivals + R_LO
-    sta pkt + PK_RAHEAD
-    lda wRivals + R_AIM
-    sta pkt + PK_RAIM
-    lda wRivals + R_PACE
-    cmp wRivCap
-    bcc :+
-    lda wRivCap
-:   sta pkt + PK_RPACE
+:   sta wRivals + R_PACE, x
+    jsr Put
+@bots:
+    lda wLevel
+    bne :+
     rts
-
-@give:                                      ; the packet into this game
-    jsr Position                            ; how far their car is ahead of ours
-    stx src
-    sta src + 1
-    sec
-    lda pkt + PK_POS
-    sbc src
-    sta dst
-    lda pkt + PK_POS + 1
-    sbc src + 1
-    sta dst + 1
-    lda pkt + PK_X                          ; the other player, record 2
-    sta wRivals + 2 * R_SIZE + R_A
-    sta wRivals + 2 * R_SIZE + R_AIM
-    lda pkt + PK_PACE
-    sta wRivals + 2 * R_SIZE + R_PACE
-    ldx #2 * R_SIZE
-    lda pkt + PK_STATE
-    cmp #STATE_OUT
-    bne :+
-    jsr Hide                                ; (out of the race: off the road)
-    jmp @theirRival
-:   jsr Put
-@theirRival:
-    ldx #R_SIZE                             ; their rival, record 1
-    lda pkt + PK_RIV
-    bne :+
-    jmp Hide
-:   clc                                     ; their car + how far ahead of it the rival is
-    lda dst
-    adc pkt + PK_RAHEAD
-    sta dst
-    lda dst + 1
-    adc pkt + PK_RAHEAD + 1
-    sta dst + 1
-    lda pkt + PK_RAIM
+:   lda wRivals + $2000 + R_A
+    sta wRivals + R_SIZE + R_A
+    lda wRivals + $2000 + R_AIM
     sta wRivals + R_SIZE + R_AIM
-    lda pkt + PK_RPACE
-    sta wRivals + R_SIZE + R_PACE
+    lda wRivals + $2000 + R_HOP
+    sta wRivals + R_SIZE + R_HOP
+    lda wRivals + $2000 + R_PACE
+    cmp wRivCap + $2000
+    bcc :+
+    lda wRivCap + $2000
+:   sta wRivals + R_SIZE + R_PACE
+    lda wRivals + $2000 + R_LAPS
+    ror a
+    ror a
+    ror a
+    and #$C0
+    clc
+    adc wRivals + $2000 + R_HI
+    tax
+    clc
+    lda wRivals + $2000 + R_LO
+    adc dst
+    sta dst
+    txa
+    adc dst + 1
+    sta dst + 1
+    ldx #R_SIZE
     jmp Put
 .endproc
 
@@ -493,7 +481,8 @@ IrqNextRecS:
     ldy #0
     lda dst + 1
 @up:
-    bmi @down
+    cmp #$80
+    bcs @down
     cmp #$20
     bcc @set
     sec

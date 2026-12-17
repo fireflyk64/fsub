@@ -260,8 +260,8 @@ def main():
     lines += [f"BAR_D{i} = {n}" for i, n in enumerate(BAR_D)]
     lines += [f"OBJ_STAND_DY = {STAND_DY}", f"OBJ_X_MIN = {768 + X_MIN}", f"OBJ_X_END = {768 + X_END}",
               f"CAR_BOTTOM = {CAR_BOTTOM}", f"OBJ_LINE_Y = {GROUND_Y - 2 * D_TOP}", ""]
-    lines += table("ObjDNear", DNEAR) + table("ObjDFar", DFAR) + table("ObjRFrac", RFRAC)
-    lines += table("ObjRSin", RSIN) + table("ObjCos", COS)
+    # Depth and sine tables are shared with the cars (rival_tabs.inc).
+    lines += table("ObjRFrac", RFRAC) + table("ObjCos", COS)
     # a patch's rows: the first piece of each (far, middle, near), then per piece: x from the
     # middle (signed), the size (0..2), the rows its bottom is below the line's first scanline
     starts, n, rows = [], 0, []

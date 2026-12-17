@@ -7,8 +7,8 @@
 ;   MoveRivals   once a step of the game (GameSteps): the logic, bit for bit the Game Boy's
 ;   PlaceRivals  once a picture, after RenderRoad: every car's shape (PutShape)
 ;
-; Solo play only: nothing of link play is here (RF_REMOTE, RF_PARKED's test, the glide, the
-; second RIVAL_LOOP), nor the demo; the record and its flag byte are the Game Boy's.
+; Split play keeps only records 0..2 in the active order. SplitSync refreshes
+; the two remote records from the other player after each picture's steps.
 ;
 ; Where a rival shows is the Game Boy's method with the NES picture's numbers
 ; (tools/gen_rivals.py): its ground line from its depth, its x its fraction of the way
@@ -52,6 +52,9 @@ rvShape: .res 1
 
 .segment "WBSS"
 wRivals:   .res R_SIZE * NUM_RIVALS
+wFieldN:   .res 1
+wFieldEnd: .res 1
+wPairs:    .res 1
 wSegZ:     .res 2 * (NSEG + 1)  ; the road ahead by chunk: depth at its start,
 wSegPhi:   .res 2 * (NSEG + 1)  ; heading against the view there (steps, 8.8),
 wSegC:     .res NSEG + 1        ; its curve (one more of each than the Game Boy has: a car
@@ -176,11 +179,25 @@ tRivLog:  .res 6 * 20           ; the shape, shX (2), shY, shPal, shLean
 :   sta wRivals + R_A
     sta wRivals + R_AIM
 @ownDone:
+    ldy wLinked
+    lda #NUM_RIVALS
+    cpy #0
+    beq :+
+    lda #3
+:   sta wFieldN
+    sta wPairs
+    dec wPairs
+    asl a
+    asl a
+    asl a
+    asl a
+    sta wFieldEnd
     ldx #hRchunk - wSegZ                    ; (all after the records)
     lda #0
 :   sta wSegZ, x
     dex
     bpl :-
+    sty wLinked
     ldy wLevel
     lda LevelPace, y
     sta rvT
@@ -249,7 +266,10 @@ tRivLog:  .res 6 * 20           ; the shape, shX (2), shY, shPal, shLean
 @noneOfOurs:
     lda #RF_REMOTE | RF_PARKED
     sta wRivals + R_SIZE + R_FLAG
-    lda #3 | RIVAL_OBP                      ; (the same livery as on its own screen)
+    lda wLinked                             ; red on the left, blue on the right in both views
+    ora #RIVAL_OBP
+    sta wRivals + R_PAL
+    eor #3
     sta wRivals + R_SIZE + R_PAL
     lda #6 | RIVAL_OBP                      ; the other player's livery
     sta wRivals + 2 * R_SIZE + R_PAL
@@ -273,8 +293,10 @@ tRivLog:  .res 6 * 20           ; the shape, shX (2), shY, shPal, shLean
     rts
 .endproc
 
-LinkRival:                                  ; (two players: as the grid's third, a racer)
-    .byte 0, 40, 0, 8, 0, <-33, <-33, 3 | RIVAL_OBP, 0, 0, 0, 0, 0, 0, 0, 0
+; At 128 units the two AI sprites sit above the players' 8x16 tiles.
+; Starting at 40 put ten sprites on a scanline and hid the fourth car.
+LinkRival:
+    .byte 0, 128, 0, 8, 0, <-33, <-33, 3 | RIVAL_OBP, 0, 0, 0, 0, 0, 0, 0, 0
 MODE_LINK = 2
 
 ; ----------------------------------------------------------------------------------------
@@ -304,7 +326,7 @@ MODE_LINK = 2
     ; step: the order only changes when somebody overtakes
     ldx hSortAt
     inx
-    cpx #NUM_RIVALS - 1
+    cpx wPairs
     bcc :+
     ldx #0
 :   stx hSortAt
@@ -319,6 +341,15 @@ MODE_LINK = 2
     lda wRivals + R_HI, y
     sbc wRivals + R_HI, x                   ; first - second: negative as it should be
     bmi @sorted
+    bne @swap
+    ; On the split grid the two AI cars are level. Swapping tied cars
+    ; every picture can permanently starve one of alternate projections.
+    bit splitOn
+    bpl @swap
+    lda wRivals + R_LO, y
+    cmp wRivals + R_LO, x
+    beq @sorted
+@swap:
     ldx hSortAt
     lda rvE
     sta wOrder, x
@@ -395,6 +426,8 @@ MODE_LINK = 2
     asl a
     asl a
     tax
+    lda wRivals + R_FLAG, x
+    bne @toPaceDone
     clc
     lda wS + 1
     adc wRivals + R_LO, x
@@ -574,23 +607,17 @@ MODE_LINK = 2
     bcc :+
     lda wRivCap
 :   sta MMC5_MULA                           ; for each of the picture's steps
-    lda hStepsN
+    lda hStepsN                             ; fold 1/16 -> 8.8 into the multiplier
+    asl a
+    asl a
+    asl a
+    asl a
     sta MMC5_MULB
-    lda MMC5_MULB
-    sta rvH
-    lda MMC5_MULA                           ; 1/16 unit -> 8.8 units
-    asl a
-    rol rvH
-    asl a
-    rol rvH
-    asl a
-    rol rvH
-    asl a
-    rol rvH
+    lda MMC5_MULA
     sec                                     ; its speed - ours
     sbc wDsUse
     sta rvE
-    lda rvH
+    lda MMC5_MULB
     sbc wDsUse + 1
     sta rvD
     ldy #0
@@ -713,7 +740,7 @@ MODE_LINK = 2
     lda hRiv
     adc #R_SIZE
     tax
-    cpx #R_SIZE * NUM_RIVALS
+    cpx wFieldEnd
     beq :+
     jmp @each
 :   rts
@@ -760,6 +787,8 @@ MODE_LINK = 2
 @onTime:
     ; --- the road ahead starts at the car: depth and heading (against the view) there.
     ;     MoreRoad adds the start of the next chunk when a rival is that far off.
+    bit splitOn
+    bmi @noChords
     lda wS + 1
     sta hRo
     sec
@@ -788,6 +817,8 @@ MODE_LINK = 2
     ;     close enough to touch is placed afresh every picture.  Further off, its ground
     ;     line is worked out every other picture and its x on that line every picture; a
     ;     dot in the distance, both every other picture.
+@noChords:
+    lda #0
     sta hRflag
     sta hShown
     sta hRi
@@ -796,7 +827,13 @@ MODE_LINK = 2
     lda wOrder, x
     sta hRiv
     tax
-    lda hShown                              ; no more than MAX_SHOWN drawn at once: the
+    lda wRivals + R_HI, x                   ; outside Project's depth range, including parked
+    clc
+    adc #1
+    cmp #NSEG
+    bcc :+
+    jmp @hidden
+:   lda hShown                              ; no more than MAX_SHOWN drawn at once: the
     cmp #MAX_SHOWN                          ; furthest off, were there more, are left out
     bcc :+
     jmp @hidden
@@ -945,7 +982,7 @@ MODE_LINK = 2
 @next:
     inc hRi
     lda hRi
-    cmp #NUM_RIVALS
+    cmp wFieldN
     beq :+
     jmp @each
 :   lda hRflag
@@ -1251,7 +1288,19 @@ MODE_LINK = 2
     sec
     rts
 @ahead:
+    ; SplitRoad uses a camera aligned with the track. Use distance down
+    ; that track for depth and place the sprite between its sampled edges.
+    bit splitOn
+    bpl :+
     clc
+    lda rvC
+    adc #<CAR_Z
+    sta rvC
+    lda rvB
+    adc #>CAR_Z
+    sta rvB
+    jmp @zDone
+:   clc
     lda hRo
     adc rvC
     tay

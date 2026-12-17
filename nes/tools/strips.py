@@ -25,7 +25,10 @@ def pack(rom, tracks):
         diff = np.roll(spans, -1, axis=0) - spans
         # A discontinuity at a bend is a cut. Never stretch an edge across the screen.
         delta = np.where(abs(diff) < 128, diff, 0)
-        records = np.stack((spans, spans >> 8, delta + 128), axis=-1).astype('u1')
+        # -128 is already excluded. Reserve zero for constant edges so
+        # the hot path can branch directly on the loaded byte.
+        slope = np.where(delta == 0, 0, delta + 128)
+        records = np.stack((spans, spans >> 8, slope), axis=-1).astype('u1')
         directory = []
         for first, end in zip(CUTS, CUTS[1:]):
             offsets = []
