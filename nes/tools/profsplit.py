@@ -19,15 +19,23 @@ class Banked(SIM.Mem):
         super().__init__(prg)
         self.wbanks = {0: bytearray(w[:0x2000]), 4: bytearray(w[0x8000:0xA000])}
         self.rb = 0
+        self.other = None  # $5114 can map the second RAM window during SplitSync
 
     def __getitem__(self, a):
         if 0x6000 <= a < 0x8000:
             return self.wbanks[self.rb][a - 0x6000]
+        if 0x8000 <= a < 0xA000 and self.other is not None:
+            return self.wbanks[self.other][a - 0x8000]
         return SIM.Mem.__getitem__(self, a)
 
     def __setitem__(self, a, v):
         if a == 0x5113:
             self.rb = v & 7
+        elif a == 0x5114:
+            self.other = None if v & 0x80 else v & 4
+            SIM.Mem.__setitem__(self, a, v)
+        elif 0x8000 <= a < 0xA000 and self.other is not None:
+            self.wbanks[self.other][a - 0x8000] = v
         elif 0x6000 <= a < 0x8000:
             self.wbanks[self.rb][a - 0x6000] = v
         else:
@@ -38,7 +46,7 @@ def main():
     rom = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "build", "fsub.nes")
     t = int(sys.argv[2]) if len(sys.argv) > 2 else 0
     frames = int(sys.argv[3]) if len(sys.argv) > 3 else 600
-    nes = Nes(rom)
+    nes = Nes(rom, inspect_split=True)
     sym = nes.labels(os.path.join(os.path.dirname(os.path.abspath(rom)), "fsub.lbl"))
     nes.start(wTrack=t, wLevel=2, wMode=2)
     data = open(rom, "rb").read()

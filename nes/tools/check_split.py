@@ -53,7 +53,7 @@ def main():
     spans = strips.samples(track)
     g = F.ground(F.style_of(track))
     gpx = F.gap_picture(g)
-    nes = Nes(rom)
+    nes = Nes(rom, inspect_split=True)
     nes.labels(os.path.join(os.path.dirname(os.path.abspath(rom)), "fsub.lbl"))
     nes.start(wTrack=t, wLevel=2, wMode=2, wColour=0)
     nes.poke("preOff", 1)                    # (no steps ahead: the cars as drawn when the picture is done)

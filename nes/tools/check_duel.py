@@ -14,7 +14,7 @@ def main():
     parser.add_argument("--track", type=int, choices=range(5), default=0)
     parser.add_argument("--level", type=int, choices=range(6), default=2)
     args = parser.parse_args()
-    nes = Nes(str(args.rom))
+    nes = Nes(str(args.rom), inspect_split=True)
     nes.labels(args.rom.with_suffix(".lbl"))
     nes.start(wMode=2, wTrack=args.track, wLevel=args.level)
     nes.poke("preOff", 1)  # sample both banks after sync, before the next drive step

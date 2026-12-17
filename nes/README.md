@@ -85,8 +85,15 @@ RIVALS NONE gives a head-to-head race. Other levels add two AI cars, one red
 and one blue. They start 128 units ahead so all four cars fit the NES limit
 of eight sprites per scanline on the grid. Cars can still overlap during play.
 
-Each player has an 8 KB MMC5 work RAM bank. After both players step, SplitSync
-maps the other bank at $8000 and reads the other driver and their AI directly.
+The NES 2.0 header specifies the MMC5 ETROM memory layout. Byte 10 is
+`$77`, encoding 8 KiB each of battery-backed PRG-NVRAM (player 1, bank 0)
+and volatile PRG-RAM (player 2, bank 4). Each bank holds that player's
+physics, rivals, HUD and projected road edges. The game initializes both
+at race start. The battery does not provide a race resume feature.
+
+Register `$5113` selects the active bank at `$6000–$7FFF`. After both players
+step, SplitSync uses `$5114` to map the other bank at `$8000–$9FFF`
+and reads the other driver and their AI directly.
 It converts their positions to distances relative to this driver, including
 lap differences. Both views draw every picture. Each has eight scanlines of
 sky and 96 of ground, with one status bar between them. Each view uses
@@ -148,6 +155,12 @@ comparisons during palette changes and on moving grass.
     python3 tools/bench_scroll.py build/fsub.nes --track 4 --split
     python3 tools/bench_scroll.py build/fsub.nes --track 2 --split --driver stagger
     python3 tools/bench_scroll.py build/burst/fsub.nes --track 4
+
+Mesen libretro exposes only battery-backed cartridge RAM. Split tests that
+read both banks directly (including automatic steering) use an in-memory
+legacy header to expose Mesen's 64 KiB MMC5 RAM layout. The ROM on disk
+stays unchanged. Use `--split --driver gas` to benchmark the NES 2.0
+header directly without inspecting the second player's memory.
 
 The benchmark counts NTSC frames per presented picture. Two frames meet the
 30 Hz target and three mean a missed deadline. Check the histogram even when

@@ -17,7 +17,7 @@ def main():
     parser.add_argument("--level", type=int, choices=range(6), default=2)
     parser.add_argument("--driver", choices=("steer", "gas", "stagger"), default="steer")
     args = parser.parse_args()
-    nes = Nes(str(args.rom))
+    nes = Nes(str(args.rom), inspect_split=args.split and args.driver != "gas")
     nes.labels(args.rom.with_suffix(".lbl"))
     nes.start(wTrack=args.track, wMode=2 if args.split else 0, wLevel=args.level)
     intervals = Counter()

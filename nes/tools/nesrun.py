@@ -34,7 +34,7 @@ STATE = C.CFUNCTYPE(C.c_int16, C.c_uint, C.c_uint, C.c_uint, C.c_uint)
 
 
 class Nes:
-    def __init__(self, rom, options=None):
+    def __init__(self, rom, options=None, *, inspect_split=False):
         self.options = {"mesen_ramstate": b"All 0s (Default)", "mesen_overscan_horizontal": b"None",
                         "mesen_overscan_vertical": b"None", "mesen_ntsc_filter": b"Disabled"}
         self.options.update(options or {})
@@ -54,6 +54,12 @@ class Nes:
         lib.retro_set_input_poll(self._cb[4])
         lib.retro_set_input_state(self._cb[5])
         self._data = open(rom, "rb").read()
+        # Mesen libretro only exposes battery RAM. For tests that inspect
+        # player two directly, request its legacy MMC5 64 KiB RAM superset
+        # in memory. Bank 4 is then accessible at offset $8000. Never
+        # change the file or the bytes mapped into the console.
+        if inspect_split and self._data[6:11] == bytes((0x52, 8, 0, 0, 0x77)):
+            self._data = self._data[:7] + bytes(4) + self._data[11:]
         info = GameInfo(rom.encode(), C.cast(C.c_char_p(self._data), C.c_void_p), len(self._data), None)
         lib.retro_load_game.argtypes = [C.POINTER(GameInfo)]
         lib.retro_load_game.restype = C.c_bool
@@ -68,6 +74,8 @@ class Nes:
         # the cartridge's work RAM ($6000-$7FFF; the header says it has a battery, so the core
         # hands it out)
         n = lib.retro_get_memory_size(0)
+        if inspect_split and n < 0xA000:
+            raise RuntimeError("Mesen did not expose MMC5 RAM bank 4 for inspection")
         self.wram = (C.c_uint8 * n).from_address(lib.retro_get_memory_data(0)) if n else None
 
     def _env(self, cmd, data):
