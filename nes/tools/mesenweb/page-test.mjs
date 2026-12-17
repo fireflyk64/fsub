@@ -1,8 +1,8 @@
 // Headless test of the NES page (web/index.html): both cartridges load and run at the
 // console's rate; player 1's keys and player 2's reach their own controllers, remapped as on
 // the Game Boy page (in a race the up arrow / W the gas, Enter / Tab the boost); MODE SPLIT
-// races two; Esc goes back to the menu; a second gamepad is player 2's; the TV picture; the
-// touch layout.  Run by tools/mesenweb/page-test.sh.
+// races two; Esc goes back to the menu; a second gamepad is player 2's; the TV picture; no
+// cartridge switch (the MMC3 game by ?cart=solo only); the touch layout.  Run by tools/mesenweb/page-test.sh.
 //   node page-test.mjs SITE_URL
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -25,7 +25,7 @@ await context.addInitScript(() => {
 });
 const page = await context.newPage();
 const errs = []; page.on("pageerror", (e) => errs.push(e.message)); page.on("console", (m) => { if (m.type() === "error") errs.push(m.text()); });
-await page.goto(siteUrl + "?cart=mmc5");
+await page.goto(siteUrl);
 await page.waitForFunction(() => window.fsubNes && window.fsubNes.emu, null, { timeout: 30000 });
 const frames = () => page.evaluate(() => window.fsubNes.emu.m._nes_frames());
 const rateCheck = async (what) => {
@@ -74,17 +74,16 @@ const tv = await page.evaluate(() => [window.fsubNes.emu.m._nes_fb_w(), window.f
 check("TV: Mesen's NTSC filter (wider picture)", tv[0] > 256 && tv[2], tv);
 await page.screenshot({ path: shots + "/mmc5-tv.png" });
 await page.click("#skinBtn"); await sleep(0.3);
-// the other cartridge
-await page.click('[data-cart="solo"]');
-await page.waitForFunction(() => window.fsubNes.emu && window.fsubNes.emu.name === "solo", null, { timeout: 30000 });
-await rateCheck("MMC3 menu");
-check("MMC3: in the address", page.url().includes("cart=solo"), page.url());
-await page.keyboard.press("Enter"); await sleep(1.5);
-check("MMC3: Enter starts a race", (await ph(0)) === "race", await ph(0));
-await page.keyboard.down("ArrowUp"); await sleep(2); await rateCheck("MMC3 race"); await page.keyboard.up("ArrowUp");
-await page.screenshot({ path: shots + "/solo-race.png" });
-await page.reload(); await page.waitForFunction(() => window.fsubNes.emu, null, { timeout: 30000 });
-check("MMC3 remembered on reload", await page.evaluate(() => window.fsubNes.emu.name) === "solo");
+// no cartridge switch; the MMC3 game only by its address (an old choice of it is not kept)
+check("no cartridge switch", await page.evaluate(() => !document.querySelector("[data-cart]")));
+await page.evaluate(() => localStorage.setItem("fsubnes:cart", "solo"));
+await page.goto(siteUrl);
+await page.waitForFunction(() => window.fsubNes && window.fsubNes.emu, null, { timeout: 30000 });
+check("MMC5 by default (an old MMC3 choice ignored)", await page.evaluate(() => window.fsubNes.emu.name) === "mmc5");
+await page.goto(siteUrl + "?cart=solo");
+await page.waitForFunction(() => window.fsubNes && window.fsubNes.emu && window.fsubNes.emu.name === "solo", null, { timeout: 30000 });
+await sleep(1);
+await rateCheck("MMC3 (?cart=solo) menu");
 check("no page errors", errs.length === 0, errs.slice(0, 3));
 await context.close();
 // a phone

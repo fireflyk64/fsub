@@ -5,7 +5,8 @@
 <title>FSUB Racer (NES)</title><link rel="icon" href="data:,">
 <style>
 /* The NES game in the browser: Mesen (mesen.js, mesen.wasm: tools/mesenweb) runs the cartridge,
-   the MMC5 game (one or two players) or the MMC3 one (one player), picked at the top. */
+   the MMC5 game (one or two players).  (The MMC3 one, make solo, only by ?cart=solo: its road
+   breaks up whenever the car is not along it, and its switch at the top is gone for now.) */
 *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;box-sizing:border-box}
 html,body{margin:0;height:100%;overflow:hidden;background:#111;color:#ddd;font:14px sans-serif;text-align:center;overscroll-behavior:none}
 #wrap{height:100vh;height:100dvh;display:flex;flex-direction:column;align-items:center;touch-action:none;background:#111;
@@ -17,12 +18,6 @@ button{font:bold 15px sans-serif;border-radius:14px;border:2px solid #666;backgr
 button.on{background:#555;border-color:#aaa}
 #top button{padding:8px 12px;font-size:12px;border-radius:9px}
 #top a{flex:none;font:bold 12px sans-serif;padding:9px 12px;border-radius:9px;border:2px solid #666;background:#222;color:#8af;text-decoration:none;white-space:nowrap}
-/* The cartridge: two halves of one switch, where the Game Boy page has its 2P SPLIT SCREEN. */
-#cart{display:flex;flex:none;border:2px solid #666;border-radius:9px;overflow:hidden}
-#top #cart button{border:0;border-radius:0;background:#222;color:#8af;padding:7px 11px;font-size:12px;white-space:nowrap}
-#top #cart button+button{border-left:2px solid #666}
-#top #cart button.on{background:#8af;color:#111}
-#cart small{font-weight:normal;opacity:.8}
 /* The screen: 256 x 240, square pixels (SHARP) or as a television draws them, 8:7 and
    through Mesen's NTSC filter (TV). */
 #screen{display:block;flex:none;image-rendering:pixelated;background:#000;aspect-ratio:var(--ar);
@@ -80,7 +75,7 @@ body.inmenu #stick .ud{display:block}
 p{margin:.5em 0} a{color:#8af}
 </style></head><body>
 <div id="wrap">
-  <div id="top"><button data-k="select"><span class="long">SELECT</span><span class="short">SEL</span></button><button data-k="start">START</button><span id="msg">Loading…</span><button id="helpBtn" title="How to play: the keys for one and two players, the two cartridges">HELP</button><div id="cart" role="group" aria-label="Cartridge"><button data-cart="mmc5" title="The whole game on an MMC5 cartridge: one player, or two on a split screen (MODE SPLIT in the menu, a controller each)">MMC5 <small class="long">· 1-2 players</small></button><button data-cart="solo" title="The one-player game on an MMC3 cartridge with 8 KB of plain RAM and no battery (make solo)">MMC3 <small class="long">· solo</small></button></div><button id="skinBtn" title="The picture: SHARP (square pixels) or TV (as a television draws it: wider pixels, the NTSC signal's blur). Key: L">SKIN</button><button id="fs" title="Full screen. Key: F">FULL</button><a id="rom" href="fsub.nes" download="fsub.nes" title="This cartridge's ROM, for an NES flash cart or emulator">.nes ROM</a><a id="gb" href="../" title="The game on the Game Boy Color">Game Boy</a></div>
+  <div id="top"><button data-k="select"><span class="long">SELECT</span><span class="short">SEL</span></button><button data-k="start">START</button><span id="msg">Loading…</span><button id="helpBtn" title="How to play: the keys for one and two players, controllers">HELP</button><button id="skinBtn" title="The picture: SHARP (square pixels) or TV (as a television draws it: wider pixels, the NTSC signal's blur). Key: L">SKIN</button><button id="fs" title="Full screen. Key: F">FULL</button><a id="rom" href="fsub.nes" download="fsub.nes" title="This cartridge's ROM, for an NES flash cart or emulator">.nes ROM</a><a id="gb" href="../" title="The game on the Game Boy Color">Game Boy</a></div>
   <canvas id="screen" width="256" height="240"></canvas>
   <div id="pads">
     <div id="stick"><div data-side="left">◀&#xFE0E;</div><div data-side="right">▶&#xFE0E;</div><span class="ud u">▲&#xFE0E;</span><span class="ud d">▼&#xFE0E;</span></div>
@@ -101,10 +96,8 @@ p{margin:.5em 0} a{color:#8af}
 <p>On the MMC5 cartridge, set <b>MODE</b> to <b>SPLIT</b> in the menu: player 1 races on the top half of the screen, player 2 on the bottom.</p>
 <h3>Controllers</h3>
 <p>Gamepads work: the first is player 1's, the second player 2's. They have the buttons of an NES controller: <b>B</b> the gas, <b>A</b> or <b>down</b> the brake, <b>up</b> a boost, <b>Select</b> the engine note, <b>Select</b> and <b>Start</b> together the menu. On a pad with four face buttons, the lower and left ones are the gas and the other two the brake; the shoulder buttons and triggers are gas (right) and brake (left).</p>
-<h3>The two cartridges</h3>
-<ul><li><b>MMC5</b>: the whole game: five tracks, four cars, seven rivals, the course map, the grass in the wind, and two players on one screen.</li>
-<li><b>MMC3 · solo</b>: one player on the most common kind of NES cartridge board: 8 KB of plain RAM and no battery. It has the same five courses, cars and rivals. Its road has a fixed width at each depth, and it has no grass in the wind.</li></ul>
-<p>Both run at 30 pictures a second, as on a console. The game's speed does not depend on the picture.</p>
+<h3>The cartridge</h3>
+<p>The game is on an <b>MMC5</b> cartridge: five tracks, four cars, seven rivals, the course map, the grass in the wind, and two players on one screen. It runs at 30 pictures a second, as on a console; the game's speed does not depend on the picture.</p>
 <h3>The emulator</h3>
 <p class="small">The console is <a href="https://github.com/SourMesen/Mesen" target="_blank" rel="noopener">Mesen</a> (GPL v3, <a href="MESEN-LICENSE">licence</a>), the emulator the port was made and tested on, compiled to WebAssembly. Its libretro core is unchanged; the page drives it through a small front end (nes/tools/mesenweb in the fsub repository). The picture and sound match Mesen's.</p>
 <p class="small">The game: <a href="../">on the Game Boy Color</a> · <a href="../../fsubgb/">on the original Game Boy</a> · <a href="../../makingfsub/">how it was made</a></p>
@@ -117,8 +110,8 @@ p{margin:.5em 0} a{color:#8af}
 // from ld65's labels: inMenu, wState, splitOn).
 const CARTS={mmc5:{rom:'fsub.nes',syms:'fsub.syms.json',name:'MMC5'},solo:{rom:'fsub-solo.nes',syms:'fsub-solo.syms.json',name:'MMC3 solo'}};
 const query=new URLSearchParams(location.search);
-let cartName=(/^(mmc5|solo)$/.exec(query.get('cart')||'')||[])[0];
-if(!cartName){try{cartName=localStorage.getItem('fsubnes:cart');}catch(err){} if(!CARTS[cartName]) cartName='mmc5';}
+// (the MMC3 one only by its address, ?cart=solo: not offered for now)
+const cartName=(/^(mmc5|solo)$/.exec(query.get('cart')||'')||['mmc5'])[0];
 // The NES controller's buttons, as the core's joypad bits (RETRO_DEVICE_ID_JOYPAD_*).
 const BIT={B:0,select:2,start:3,up:4,down:5,left:6,right:7,A:8}, KEYS=Object.keys(BIT);
 const FPS=39375000/655171;   // NTSC: 60.0988 frames a second
@@ -171,7 +164,6 @@ const loadCart=async name=>{
   emu=e; applySkin(); for(const s of seats){s.cur=-1; s.phaseWas='';}
   document.getElementById('rom').href=c.rom;
   document.getElementById('rom').download=name==='solo'?'fsub-solo.nes':'fsub.nes';
-  for(const b of document.querySelectorAll('[data-cart]')) b.classList.toggle('on',b.dataset.cart===name);
   document.title='FSUB Racer (NES, '+c.name+')';
 };
 // Where the game is, for a player (0, 1): the menu, a race (the grid too), or past the flag.
@@ -320,13 +312,6 @@ const tick=now=>{ requestAnimationFrame(tick); if(!emu) return;
     stats.busy+=performance.now()-t0; stats.ticks++; stats.frames+=n;
   }catch(err){ if(errors++<3) console.error(err); }
   showMsg();};
-
-// ---- The cartridge switch: the other ROM in a console of its own (remembered, and in the address).
-for(const b of document.querySelectorAll('[data-cart]')) b.addEventListener('click',async()=>{
-  const name=b.dataset.cart; if(emu&&emu.name===name) return;
-  try{localStorage.setItem('fsubnes:cart',name);}catch(err){}
-  const u=new URL(location.href); u.searchParams.set('cart',name); history.replaceState(null,'',u);
-  emu=null; try{await loadCart(name); say(CARTS[name].name+': power on',2000);}catch(err){msg.textContent='Could not load: '+err.message;} b.blur();});
 
 (async()=>{ try{ await soundReady; await loadCart(cartName); requestAnimationFrame(tick); }
   catch(err){ console.error(err); msg.textContent='Could not start: '+err.message; } })();

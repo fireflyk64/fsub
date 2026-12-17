@@ -197,9 +197,10 @@ The default build leaves this experiment off. Both builds run at stock speed.
 
 ## In the browser
 
-`web/index.html` plays both cartridges in a page (https://fireflyk64.github.io/fsub/nes/):
-the switch at the top picks the MMC5 game (one player, or two with MODE SPLIT) or the MMC3
-one. The console is Mesen's libretro core, unchanged, compiled to WebAssembly
+`web/index.html` plays the MMC5 game in a page (https://fireflyk64.github.io/fsub/nes/):
+one player, or two with MODE SPLIT. The MMC3 one plays only at `?cart=solo`: its switch at
+the top was taken off on 2026-12-17 (the user: "remove the button for now"), as its road
+breaks up whenever the car is not along it. The console is Mesen's libretro core, unchanged, compiled to WebAssembly
 (`web/mesen.js`, `web/mesen.wasm`) with a small front end, `tools/mesenweb/front.cpp`.
 Its pictures are the same bytes as the native core's (`tools/mesenweb/same.py`).
 
