@@ -51,6 +51,9 @@ rvI:     .res 1
 rvShape: .res 1
 
 .segment "WBSS"
+.ifndef SOLO
+wRivHull:  .res R_SIZE * (NUM_RIVALS - 1) + 1   ; by record (its offset): RIV_HULL x its hull
+.endif
 wRivals:   .res R_SIZE * NUM_RIVALS
 wFieldN:   .res 1
 wFieldEnd: .res 1
@@ -159,6 +162,45 @@ tRivLog:  .res 6 * 20           ; the shape, shX (2), shY, shPal, shLean
 ; RAM before a race; what is the rivals' own is cleared here.)
 ; ----------------------------------------------------------------------------------------
 .proc InitRivals
+.ifndef SOLO
+    ; Each rival's hull (the Color's wRivHull, fsub2 rivals.asm): the slowest backmarker the
+    ; player's own, the other six the other three in turn, so there are two of every hull on
+    ; the grid.  Kept as what is added to the shape (RIV_HULL x the hull), by record.
+    lda wCar
+    and #3
+    sta rvT
+    asl a
+    asl a
+    asl a
+    sta wRivHull
+    ldx #R_SIZE
+    ldy #0
+@hull:
+    tya
+    sec                                     ; (the next hull after ours, and on)
+    adc rvT
+    and #3
+    asl a
+    asl a
+    asl a
+    sta wRivHull, x
+    iny
+    cpy #3
+    bne :+
+    ldy #0
+:   txa
+    clc
+    adc #R_SIZE
+    tax
+    cpx #R_SIZE * NUM_RIVALS
+    bne @hull
+    lda wLinked                             ; two players: the other player's rival and the
+    beq :+                                  ; other player (records 1, 2) fly that player's
+    lda wRivHull                            ; hull: here the one car the menu picked
+    sta wRivHull + R_SIZE
+    sta wRivHull + 2 * R_SIZE
+:
+.endif
     ldx #R_SIZE * NUM_RIVALS - 1
 :   lda RivalStart, x
     sta wRivals, x
@@ -974,9 +1016,12 @@ MODE_LINK = 2
     tay
     lda RivPal, y
     sta shPal
-    lda rvShape                             ; (the livery's copy of the shape)
-    clc
+    lda rvShape                             ; (the livery's copy of the shape, of its own
+    clc                                     ; hull where the cartridge has every hull)
     adc RivVar, y
+.ifndef SOLO
+    adc wRivHull, x                         ; (the carry is clear)
+.endif
     sta rvShape
     lda rvX
     sta shX
@@ -1144,9 +1189,15 @@ MODE_LINK = 2
 .ifndef SOLO
     lda player                              ; a split screen's second player: red, as the other
     beq @white                              ; view shows them (LinkGrid): the near rival's car
-    lda RivPal + 1                          ; in the red livery
+    lda RivPal + 1                          ; in the red livery, their own hull
     sta shPal
-    lda #SH_RIV24 + RIV_A
+    lda wCar
+    and #3
+    asl a
+    asl a
+    asl a
+    clc
+    adc #SH_RIV24 + RIV_A
     PUT
     rts
 @white:

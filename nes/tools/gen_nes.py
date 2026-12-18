@@ -243,6 +243,8 @@ def chr_pages(rom):
     spr = open(os.path.join(OUT, "sprites.chr"), "rb").read()
     rom.const("CHR_SPRITES", len(pages))
     pages += [spr[i:i + 4096] for i in range(0, len(spr), 4096)]
+    rom.const("CHR_HULLS", len(pages))                  # ... and the rivals' hulls (at $1000)
+    pages.append(open(os.path.join(OUT, "hulls.chr"), "rb").read())
     # the course map and the sky of each track, then the status bar's page (tools/gen_screen.py)
     top, screens, mapxy, consts, pals = gen_screen.build(OUT)
     rom.const("CHR_TOP0", len(pages))

@@ -36,6 +36,7 @@ ROM file only. For separate chips use the headerless images
 Race and Practice keep the five courses, four cars and up to seven rivals.
 The road has a fixed width at each depth. The skyline stays still and all
 courses share the same roadside tiles. The grass animation is omitted.
+The rivals fly the car after the player's (the MMC5 cartridge has every hull).
 The songs use the NES APU. When the engine is audible it takes the second
 pulse channel. Select toggles the engine.
 
@@ -110,6 +111,20 @@ screen's.  `PORTING.md` is how the pieces fit.
 The songs: the Game Boy's two pulses on the NES's, its wave channel on the triangle or an
 MMC5 pulse (chosen per song by the wave's harmonics), its noise on the noise channel; the
 engine note on the MMC5's other pulse, so the song keeps all its voices.
+
+Beyond the Game Boy's four voices (`src/music.s`, the NES's arrangement): the songs' Hat,
+Snare and Kick are NES drums, the noise by a table a frame and the kick a short sweep down
+the triangle (on the Game Boy the hat and the snare were silent: the noise's first bit came
+out after the note had ended); where the bass is on the MMC5's pulse, the triangle plays it
+an octave down; where the bass is on the triangle, the MMC5's pulse echoes the lead three
+rows late at half the volume.  `make solo` has the drums.  The driver costs 50 to 120 more
+cycles a frame for it (about 650 to 800 on average).
+
+The rivals fly hulls of their own at every size (fsub2's builds W and X, on the Color): the
+slowest backmarker the player's car, the other six the other three in turn.  On the MMC5
+every hull's sprites are in a second sprite page (`build/hulls.chr`, the tiles with an odd
+number); `make solo` has room for one other hull: its rivals all fly the car after the
+player's.  Past the flag the player's car keeps its own hull at every size.
 
 ## Two players: the split screen
 

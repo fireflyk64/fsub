@@ -502,6 +502,7 @@ OamPages: .byte >oamA, >oamB
 
     lda #CHR_SPRITES
     sta MMC5_SPR0
+    lda #CHR_HULLS                          ; (the rivals' hulls: the tiles with an odd number)
     sta MMC5_SPR1
 
     lda #>oamA
@@ -1068,7 +1069,6 @@ OamPages: .byte >oamA, >oamB
     clc
     adc #CHR_SPRITES
     sta MMC5_SPR0
-    sta MMC5_SPR1
     lda #0
     sta splitOn
     sta preDone

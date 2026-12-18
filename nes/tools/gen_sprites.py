@@ -3,7 +3,8 @@
 size, cut into 8 x 16 pieces; the shapes the game draws by (PutShape in src/sprites.s).
 
     -> build/sprites.chr   4 KB pages: one for each of the four cars the player can have
-                           (the 24-pixel car is in the same places in each), all else the same
+                           (the car is in the same places in each), all else the same
+       build/hulls.chr     the MMC5's second page: every hull in the rivals' liveries
        build/shapes.inc    the shapes: SH_* numbers and each one's list of pieces
 usage: gen_sprites.py [OUTDIR] [PREVIEW.png]
 """
@@ -76,8 +77,10 @@ class Sheet:
     """The sprite tiles (8 x 16 each, numbered in twos) and the shapes."""
 
     def __init__(self):
-        self.cells = []                 # 16 x 8 arrays
+        self.cells = []                 # 16 x 8 arrays (or, a page's own: car -> the array)
         self.index = {}
+        self.cells2 = []                # the second page's (the MMC5's: the rivals' hulls);
+        self.index2 = {}                # a piece's cell there is 128 + its number
         self.shapes = []                # (name, [(dx, rows up, cell, flips, half)])
         self.names = {}
 
@@ -88,9 +91,23 @@ class Sheet:
             self.cells.append(px.copy())
         return self.index[key]
 
-    def cut(self, pic, mirror=False, lean=True):
+    def cell2(self, px):
+        key = px.tobytes()
+        if key not in self.index2:
+            self.index2[key] = len(self.cells2)
+            self.cells2.append(px.copy())
+        return 128 + self.index2[key]
+
+    def own(self, fn):
+        """A cell that is each page's own: fn(the page's car) -> its 16 x 8 pixels."""
+        self.cells.append(fn)
+        return len(self.cells) - 1
+
+    def cut(self, pic, mirror=False, lean=True, cell=None):
         """A picture -> pieces: its bottom row is the shape's bottom row, its middle column the
-        shape's middle.  mirror: the right half is the left one flipped."""
+        shape's middle.  mirror: the right half is the left one flipped.  cell(px, r, c): the
+        cell for a piece (self.cell(px) if not given)."""
+        cell = cell or (lambda px, r, c: self.cell(px))
         h, w = pic.shape
         rows = -(-h // 16)
         canvas = np.zeros((rows * 16, -(-w // 8) * 8), dtype=int)
@@ -108,9 +125,9 @@ class Sheet:
                     side = 1 if dx + 8 <= 0 else (2 if dx >= 0 else 0)
                 if mirror and w % 8 == 0 and x0 >= (w + 1) // 2:
                     continue                                    # (the left one's twin)
-                pieces.append((dx, (rows - r) * 16 - 1, self.cell(px), 0, side))
+                pieces.append((dx, (rows - r) * 16 - 1, cell(px, r, c), 0, side))
                 if mirror and w % 8 == 0 and x0 + 8 <= w // 2:
-                    pieces.append((w - x0 - 8 - w // 2, (rows - r) * 16 - 1, self.cell(px), 0x40,
+                    pieces.append((w - x0 - 8 - w // 2, (rows - r) * 16 - 1, cell(px, r, c), 0x40,
                                    2 if side == 1 else side))
         return pieces
 
@@ -143,44 +160,79 @@ def canopy(car):
     return car
 
 
-def build():
+def piece_px(pic, r, c):
+    """The 16 x 8 pixels of cut()'s piece (r, c) of a picture."""
+    h, w = pic.shape
+    rows = -(-h // 16)
+    canvas = np.zeros((rows * 16, -(-w // 8) * 8), dtype=int)
+    canvas[rows * 16 - h:, :w] = pic
+    return canvas[r * 16:r * 16 + 16, c * 8:c * 8 + 8]
+
+
+def far_pics(n):
+    """A hull's three far sizes: fsub2's 12, 8 and 4 pixel cars at 16, 12 and 6 (the ARROW's
+    are the files with no name on them)."""
+    sfx = "" if n == "arrow" else "_" + n
+    r12 = art(f"rival_12px{sfx}.png")
+    full12 = np.concatenate([r12[4:, 2:], r12[4:, 2:][:, ::-1]], axis=1)      # 12 x 12
+    idx = (np.arange(16) * 12) // 16
+    return [full12[idx][:, idx], x15(art(f"rival_8px{sfx}.png")[8:, :]),
+            x15(art(f"rival_4px{sfx}.png")[12:, 2:6])]
+
+
+FAR = (("SH_RIV18", True), ("SH_RIV12", True), ("SH_RIV6", False))
+
+
+def build(solo=False):
     sh = Sheet()
     blank = sh.cell(np.zeros((16, 8), dtype=int))                # tile 0: nothing
     # the player's car, 24 x 24: its six places are the first after the blank in every page
     cars = [canopy(x15(art(f"car_{n}.png"))) for n in CARS]
-    hero_cells = []
-    for r in range(2):
-        for c in range(3):
-            hero_cells.append(len(sh.cells))
-            sh.cells.append(None)                                  # (a page's own)
+    fars = [far_pics(n) for n in CARS]
+    for k in range(3):                                          # (every hull's pieces in the same places)
+        assert len({tuple((p[0], p[1], p[3], p[4]) for p in Sheet().cut(f[k], lean=FAR[k][1])) for f in fars}) == 1
+
+    def car24(ci, k):
+        canvas = np.zeros((32, 24), dtype=int)
+        car = cars[ci]
+        canvas[32 - car.shape[0]:, :car.shape[1]] = car
+        return canvas[(k // 3) * 16:(k // 3) * 16 + 16, (k % 3) * 8:(k % 3) * 8 + 8]
+    hero_cells = [sh.own(lambda ci, k=k: car24(ci, k)) for k in range(6)]
     hero = []
     for i, (r, c) in enumerate((r, c) for r in range(2) for c in range(3)):
         hero.append((c * 8 - 12, (2 - r) * 16 - 1, hero_cells[i], 0, (1, 0, 2)[c]))
     for k in range(4):
         sh.shape("SH_HERO" if k == 0 else None, hero)
     sh.shape("SH_RIV24", hero)
-    # rivals further off: the 12-pixel car at 16, the 8 at 12, the 4 at 6
-    r12 = art("rival_12px.png")
-    full12 = np.concatenate([r12[4:, 2:], r12[4:, 2:][:, ::-1]], axis=1)      # 12 x 12
-    idx = (np.arange(16) * 12) // 16
-    far = [(full12[idx][:, idx], True), (x15(art("rival_8px.png")[8:, :]), True),
-           (x15(art("rival_4px.png")[12:, 2:6]), False)]
-    for name, (pic, lean) in zip(("SH_RIV18", "SH_RIV12", "SH_RIV6"), far):
-        sh.shape(name, sh.cut(pic, lean=lean))
-    # ... and the rivals' own: a body and black (the Color's shade black), the body in the
+    # the player's own car further off (past the flag): its hull's 12-pixel car at 16, the 8
+    # at 12, the 4 at 6, in its own colours: each page's own
+    for k, (name, lean) in enumerate(FAR):
+        sh.shape(name, sh.cut(fars[0][k], lean=lean, cell=lambda px, r, c, k=k: sh.own(
+            lambda ci: piece_px(fars[ci][k], r, c))))
+    # ... and the rivals': a body and black (the Color's shade black), the body in the
     # palette's colour 1 (A) or 2 (B), so that a palette has two liveries: the four sizes
-    # again for each, in the same order (SH_RIV24 + RIV_A, + RIV_B)
-    for v, (var, m) in enumerate((("A", LIVERY_A), ("B", LIVERY_B))):
-        cells = []
-        for k in range(6):
-            cells.append(len(sh.cells))
-            sh.cells.append(("hero", m, k))                     # (a page's own)
-        sh.shape(f"SH_RIV24{var}", [(dx, up, cells[hero_cells.index(c)], fl, sd)
-                                    for dx, up, c, fl, sd in hero])
-        for name, (pic, lean) in zip(("SH_RIV18", "SH_RIV12", "SH_RIV6"), far):
-            sh.shape(name + var, sh.cut(recolour(pic, m), lean=lean))
+    # for each, in the same order (SH_RIV24 + RIV_A, + RIV_B).  On the MMC5 every hull has its
+    # set (+ RIV_HULL x the hull), in the second page, the same whatever the player's car;
+    # the MMC3 has the one page, with room for one set: the hull after the player's own, so
+    # that no rival is the player's car
+    for h in range(1 if solo else 4):
+        for var, m in (("A", LIVERY_A), ("B", LIVERY_B)):
+            if solo:
+                cells = [sh.own(lambda ci, k=k, m=m: recolour(car24((ci + 1) & 3, k), m)) for k in range(6)]
+            else:
+                cells = [sh.cell2(recolour(car24(h, k), m)) for k in range(6)]
+            sh.shape(f"SH_RIV24{var}" if h == 0 else None,
+                     [(dx, up, cells[hero_cells.index(c)], fl, sd) for dx, up, c, fl, sd in hero])
+            for k, (name, lean) in enumerate(FAR):
+                if solo:
+                    cell = lambda px, r, c, k=k, m=m: sh.own(
+                        lambda ci: recolour(piece_px(fars[(ci + 1) & 3][k], r, c), m))
+                else:
+                    cell = lambda px, r, c: sh.cell2(px)
+                sh.shape(name + var if h == 0 else None, sh.cut(recolour(fars[h][k], m), lean=lean, cell=cell))
     riv = {"RIV_A": sh.names["SH_RIV24A"] - sh.names["SH_RIV24"],
-           "RIV_B": sh.names["SH_RIV24B"] - sh.names["SH_RIV24"]}
+           "RIV_B": sh.names["SH_RIV24B"] - sh.names["SH_RIV24"],
+           "RIV_HULL": 8}
     # the car's shadow in the air: a blob 21 x 6
     blob = np.zeros((4, 14), dtype=int)
     for y, x0 in ((0, 4), (1, 1), (2, 1), (3, 4)):
@@ -281,25 +333,21 @@ def main():
     # MMC3 clocks its counter from sprite fetches at $1000. The low
     # tile bit selects that pattern table for every 8x16 sprite.
     solo = "--solo" in sys.argv
-    sh, cars = build()
-    assert len(sh.cells) <= 128, len(sh.cells)
+    sh, cars = build(solo)
+    assert len(sh.cells) <= 128 and len(sh.cells2) <= 128, (len(sh.cells), len(sh.cells2))
     pages = []
-    for car in cars:
+    for ci in range(len(cars)):
         page = bytearray()
-        canvas = np.zeros((32, 24), dtype=int)
-        canvas[32 - car.shape[0]:, :car.shape[1]] = car
-        hero = [canvas[r * 16:r * 16 + 16, c * 8:c * 8 + 8] for r in range(2) for c in range(3)]
-        k = 0
         for px in sh.cells:
-            if px is None:
-                px = hero[k]
-                k += 1
-            elif isinstance(px, tuple):
-                px = recolour(hero[px[2]], px[1])
+            if callable(px):
+                px = px(ci)
             page += F.tile_bytes(px[:8]) + F.tile_bytes(px[8:])
         pages.append(bytes(page).ljust(4096, b"\0"))
     with open(os.path.join(out, "sprites.chr"), "wb") as f:
         f.write(b"".join(pages))
+    if not solo:                                        # the MMC5's second page: the hulls
+        with open(os.path.join(out, "hulls.chr"), "wb") as f:
+            f.write(b"".join(F.tile_bytes(px[:8]) + F.tile_bytes(px[8:]) for px in sh.cells2).ljust(4096, b"\0"))
     lines = ["; generated by tools/gen_sprites.py"]
     for i, (name, _p) in enumerate(sh.shapes):
         if name:
@@ -320,14 +368,13 @@ def main():
     for i, (_n, pieces) in enumerate(sh.shapes):
         lines.append(f"Shape{i}:\n    .byte {len(pieces)}")
         for dx, up, cell, flips, side in pieces:
-            lines.append(f"    .byte <({dx}), {up}, {2 * cell + int(solo)}, ${flips:02X}, {side}")
+            lines.append(f"    .byte <({dx}), {up}, {2 * (cell & 127) + (1 if solo else cell >> 7)}, ${flips:02X}, {side}")
     with open(os.path.join(out, "shapes.inc"), "w") as f:
         f.write("\n".join(lines) + "\n")
-    print(f"gen_sprites: {len(sh.cells)} sprite tiles of 128, {len(sh.shapes)} shapes")
+    print(f"gen_sprites: {len(sh.cells)} sprite tiles of 128, {len(sh.cells2)} in the hulls' page, {len(sh.shapes)} shapes")
     if len(args) > 1:                               # a sheet of every shape, to look at
         grey = np.array([40, 255, 150, 0], dtype=np.uint8)
         sheet = np.full((70, 60 * len(sh.shapes) + 300), 90, dtype=np.uint8)
-        hero = None
         x0 = 4
         for i, (_n, pieces) in enumerate(sh.shapes):
             if not pieces:
@@ -335,19 +382,9 @@ def main():
             lo = min(p[0] for p in pieces)
             hi = max(p[0] for p in pieces) + 8
             for dx, up, cell, flips, side in pieces:
-                px = sh.cells[cell]
-                if isinstance(px, tuple):
-                    car = cars[0]
-                    canvas = np.zeros((32, 24), dtype=int)
-                    canvas[32 - car.shape[0]:, :car.shape[1]] = car
-                    k = px[2]
-                    px = recolour(canvas[(k // 3) * 16:(k // 3) * 16 + 16, (k % 3) * 8:(k % 3) * 8 + 8], px[1])
-                elif px is None:
-                    car = cars[min(i, 3)]
-                    canvas = np.zeros((32, 24), dtype=int)
-                    canvas[32 - car.shape[0]:, :car.shape[1]] = car
-                    k = [c for c, v in enumerate(sh.cells) if v is None].index(cell)
-                    px = canvas[(k // 3) * 16:(k // 3) * 16 + 16, (k % 3) * 8:(k % 3) * 8 + 8]
+                px = sh.cells2[cell - 128] if cell >= 128 else sh.cells[cell]
+                if callable(px):
+                    px = px(0)
                 if flips & 0x40:
                     px = px[:, ::-1]
                 y = 60 - up
