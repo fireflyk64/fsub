@@ -6,7 +6,20 @@ stripStep = rT
 moveX = rP
 strip = picP
 stripPos = rSi
-dirP = fwdYL
+; The four strips' directory entries for this place on the lap (bank, address low, high), read
+; once a view (StripDir): RenderRoad's chain's zero page, not used in a split screen.
+sDir0 = cN
+sDir1 = cY
+sDir2 = cY + 1
+sDir3 = cX
+sDir4 = cX + 1
+sDir5 = cMode
+sDir6 = vB0
+sDir7 = vB1
+sDir8 = vY
+sDir9 = vY + 1
+sDir10 = vX
+sDir11 = vX + 1
 
 ; With the camera 208 units behind the car, a yaw of T steps and
 ; offset A translate line d by (T * 8.375 * (d - 64) - 2*A*d)/64.
@@ -91,36 +104,29 @@ translate:
     sta moveX + 2
 .endmacro
 
-.proc StripBank
-    ldy stripPos
-    lda (dirP), y
+; Y = the place on the lap in 32 units, low byte: the four directory entries from TrkStrips (four
+; ranges of lines, each three tables of 512: bank, low, high), page 0 or 1 of each table
+.macro STRIP_DIR page
+    .repeat 12, j
+        lda TrkStrips + (j / 3) * $600 + (j .mod 3) * $200 + page * $100, y
+        sta .ident(.sprintf("sDir%d", j))
+    .endrepeat
+.endmacro
+; strip k's bank in, its address in `strip`
+.macro STRIP_BANK k
+    lda .ident(.sprintf("sDir%d", 3 * k))
     BANK8_A
-    inc dirP + 1
-    inc dirP + 1
-    lda (dirP), y
+    lda .ident(.sprintf("sDir%d", 3 * k + 1))
     sta strip
-    inc dirP + 1
-    inc dirP + 1
-    lda (dirP), y
+    lda .ident(.sprintf("sDir%d", 3 * k + 2))
     sta strip + 1
-    inc dirP + 1
-    inc dirP + 1
-    rts
-.endproc
+.endmacro
+.assert <TrkStrips = 0, error, "TrkStrips: page-aligned (no page crossed by STRIP_DIR)"
 
 .proc SplitRoad
     lda trkBank
     ora #$80
     sta MMC5_PRGA
-    lda wS + 2
-    and #$20
-    beq :+
-    lda #1
-:   clc
-    adc #>TrkStrips
-    sta dirP + 1
-    lda #0
-    sta dirP
     lda wS + 2
     sta rT0
     lda wS + 1
@@ -128,7 +134,15 @@ translate:
         lsr rT0
         ror
     .endrepeat
-    sta stripPos
+    tay
+    lda wS + 2
+    and #$20
+    bne @page1
+    STRIP_DIR 0
+    jmp @dirDone
+@page1:
+    STRIP_DIR 1
+@dirDone:
     lda wS
     sta rT0
     lda wS + 1
@@ -220,19 +234,19 @@ translate:
     adc rI
     sta moveX + 2
     jsr SignStep
-    jsr StripBank
+    STRIP_BANK 0
     .repeat 3, k
         STRIP_LINE 2*k, 6*k
     .endrepeat
-    jsr StripBank
+    STRIP_BANK 1
     .repeat 4, k
         STRIP_LINE 6+2*k, 6*k
     .endrepeat
-    jsr StripBank
+    STRIP_BANK 2
     .repeat 5, k
         STRIP_LINE 14+2*k, 6*k
     .endrepeat
-    jsr StripBank
+    STRIP_BANK 3
     ; Like the MMC3 road, a straight needs just the camera accumulator
     ; and fixed offsets. Use it only for exact matches tagged by strips.py.
     lda strip + 1

@@ -44,6 +44,17 @@ BANK_MUSIC = BANK_GAME - 2
 BANK_MUSIC = BANK_GAME + 4
 .endif
 
+; The NES's arrangement (beyond the Game Boy's four voices):
+;   drums      the songs' Hat, Snare and Kick (gen_music.py marks their instruments by name)
+;              are played as NES drums: the noise by a table a frame (DrumVol, DrumPer); the
+;              kick also sweeps the triangle down for a few frames (KickTriLo/Hi), over the
+;              bass it may have.  (On the Game Boy the hat and the snare are silent: the
+;              noise's first bit comes out after the note has ended.)
+;   sub-bass   (MMC5) when the bass is on the MMC5's pulse, the triangle plays it too, an
+;              octave down: the same timer is an octave lower on the triangle.
+;   echo       (MMC5) when the bass is on the triangle, the MMC5's pulse is free: it plays
+;              the lead ECHO_N - ... frames late (3 rows), at half the volume.
+ECHO_N = 32                                 ; (the ring: 32 frames)
 MMC5_SND = $5000                            ; the MMC5's two pulses: $5000-$5003, $5004-$5007
 MMC5_SNDON = $5015
 
@@ -83,8 +94,8 @@ vLast:   .res 2                             ; ... its high byte as last written 
 eVol:    .res 4                             ; the envelopes (channels 1, 2 and 4): the volume now
 ePace:   .res 4                             ; ... 64ths of a second a step (0: steady)
 eUp:     .res 4                             ; ... not 0: rising
-eAccLo:  .res 4                             ; ... 64ths gone, 8.8
-eAccHi:  .res 4
+eRemLo:  .res 4                             ; ... 64ths to the next step, 8.8 (a step at 0 or
+eRemHi:  .res 4                             ;     under: the pace added back)
 eLen:    .res 4                             ; ... frames until the length counter cuts (0: none)
 bOn:     .res 1                             ; the wave channel: a note is playing
 bMute:   .res 1                             ; ... its instrument is silent
@@ -99,8 +110,20 @@ gVol:    .res 1                             ; the engine: volume, timer
 gLo:     .res 1
 gHi:     .res 1
 gLast:   .res 1
+gFreq:   .res 2                             ; ... the pitch gLo, gHi were worked out for
 dNoiTrig: .res 1                            ; DriveSound's requests as last seen
 dNoiPit: .res 1
+mEcho:   .res 1                             ; the song has the echo (SongEcho)
+dDrum:   .res 1                             ; the NES's drums: the noise's place in DrumVol (0: none)
+dTri:    .res 1                             ; ... the kick's in KickTriLo (0: none): it has the triangle
+.ifndef SOLO
+xPos:    .res 1                             ; the echo: where the lead's frame goes in the ring
+xLast:   .res 1                             ; ... the timer's high byte last written
+xDel:    .res 1                             ; ... 3 x the tempo, less 1 (MusTempo)
+xVol:    .res ECHO_N                        ; the lead's frames: $4000's byte, the timer
+xLo:     .res ECHO_N
+xHi:     .res ECHO_N
+.endif
 musVarsEnd:
 
 ; ----------------------------------------------------------------------------------------
@@ -144,6 +167,57 @@ musVarsEnd:
 .endmacro
 .endif
 
+; Channel k (0, 1, 3): its length counter and its envelope, a frame on (in MusFrame, inline).
+; The Game Boy steps an envelope every `pace` 64ths of a second; a frame is 1.065 of them
+; ($111 in 8.8): the time left to the next step counts down by that, and at 0 or under a step
+; is made and the pace added back (more than once, if the pace is 1).
+.macro MUS_ENV k
+    .local env, step, up, again, out
+    lda eLen + k
+    beq env
+    dec eLen + k
+    bne env
+    lda #0                                  ; cut
+    sta eVol + k
+    sta ePace + k
+env:
+    lda ePace + k
+    beq out
+    sec
+    lda eRemLo + k
+    sbc #$11
+    sta eRemLo + k
+    lda eRemHi + k
+    sbc #1
+    sta eRemHi + k
+    bmi step
+    bne out
+    lda eRemLo + k
+    bne out
+step:
+    lda eUp + k
+    bne up
+    lda eVol + k
+    beq again
+    dec eVol + k
+    jmp again
+up:
+    lda eVol + k
+    cmp #15
+    bcs again
+    inc eVol + k
+again:
+    clc
+    lda eRemHi + k
+    adc ePace + k
+    sta eRemHi + k
+    bmi step
+    bne out
+    lda eRemLo + k
+    beq step
+out:
+.endmacro
+
 .proc MusFrame
     lda mNew
     beq :+
@@ -153,12 +227,9 @@ musVarsEnd:
     rts
 :
     ; --- the envelopes and the length counters
-    ldx #3
-    jsr MusEnv
-    ldx #1
-    jsr MusEnv
-    dex
-    jsr MusEnv
+    MUS_ENV 3
+    MUS_ENV 1
+    MUS_ENV 0
     ldx nWait
     beq :+
     inx                                     ; (255: for ever)
@@ -212,8 +283,9 @@ musVarsEnd:
 
     ; --- the car's sounds, as DriveSound (sound.s) asks
     lda sndBusy
-    bne @car
-    lda sNoiTrig
+    beq :+
+    jmp @car
+:   lda sNoiTrig
     cmp dNoiTrig
     beq @pitch
     sta dNoiTrig                            ; a new noise: the Game Boy's NR42 and NR43 bytes
@@ -242,6 +314,16 @@ musVarsEnd:
     lda sEngVol
     sta gVol
     beq @car
+    lda sEngFreq                            ; (the timer as last worked out, while the pitch
+    cmp gFreq                               ; is the same)
+    bne :+
+    lda sEngFreq + 1
+    cmp gFreq + 1
+    beq @car
+:   lda sEngFreq
+    sta gFreq
+    lda sEngFreq + 1
+    sta gFreq + 1
     sec                                     ; the Game Boy's period register x -> the timer:
     lda #0                                  ; (2048 - x) * 0.8534 - 1, by the tables
     sbc sEngFreq
@@ -322,12 +404,13 @@ musVarsEnd:
     sta MMC5_SND + 6
     lda bHi
     cmp bLast
-    beq @bass
+    beq :+
     sta bLast
     ora #$08
     sta MMC5_SND + 7
-    bne @bass
-@tri:
+:   sty MMC5_SND + 4
+    ldy #$30
+@tri:                                       ; (the MMC5's pulse too: the sub-bass, an octave down)
     .endif
     ldx #$FF
     lda bLo
@@ -336,11 +419,53 @@ musVarsEnd:
     ora #$08
     sta $400B
 @bass:
+    lda dTri                                ; the kick has the triangle
+    beq @noKick
+    tay
+    lda KickTriLo - 1, y
+    sta $400A
+    lda KickTriHi - 1, y
+    ora #$08
+    sta $400B
+    ldx #$FF
+    inc dTri
+    lda KickTriLo, y                        ; (0 after the last)
+    bne :+
+    lda #0
+    sta dTri
+:   ldy #$30
+@noKick:
     stx $4008
     .ifndef SOLO
-    sty MMC5_SND + 4
+    lda mEcho                               ; a song with its bass on the triangle: the MMC5's
+    beq :+                                  ; pulse is the echo's
+    jsr MusEcho
+    jmp @echoDone
+:   lda bCtl                                ; ... else the bass's (written above), or silent
+    beq :+
+    lda bOn
+    beq :+
+    lda bMute
+    beq @echoDone
+:   lda #$30
+    sta MMC5_SND + 4
+@echoDone:
     .endif
 
+    ldx dDrum                               ; an NES drum: its frame (and not while the car's
+    beq @gbNoise                            ; effect has the noise)
+    lda wSfxMuted
+    bne @gbNoise
+    lda DrumPer, x
+    sta $400E
+    lda DrumVol, x
+    beq :+
+    inc dDrum
+:   ora #$30
+    DBGMUTE 8, $30
+    sta $400C
+    jmp @noiseDone
+@gbNoise:
     lda nWait
     beq :+
     lda #0
@@ -352,6 +477,7 @@ musVarsEnd:
     sta $400C
     lda nPer
     sta $400E
+@noiseDone:
 
     .ifndef SOLO
     lda gVol
@@ -370,45 +496,55 @@ musVarsEnd:
     rts
 .endproc
 
-; X = the channel (0, 1, 3): its length counter and its envelope, a frame on.  Keeps X.
-.proc MusEnv
-    lda eLen, x
-    beq @env
-    dec eLen, x
-    bne @env
-    lda #0                                  ; cut
-    sta eVol, x
-    sta ePace, x
-@env:
-    lda ePace, x
-    beq @out
-    clc                                     ; a frame is 1.065 64ths of a second
-    lda eAccLo, x
-    adc #$11
-    sta eAccLo, x
-    lda eAccHi, x
-    adc #1
-@again:
-    cmp ePace, x
-    bcc @keep
-    sbc ePace, x
-    ldy eUp, x
-    bne @up
-    ldy eVol, x
-    beq @again
-    dec eVol, x
-    jmp @again
-@up:
-    ldy eVol, x
-    cpy #15
-    bcs @again
-    inc eVol, x
-    jmp @again
-@keep:
-    sta eAccHi, x
-@out:
+; A = the tempo (just set): the echo's delay with it.  Keeps X, Y.
+.proc MusTempo
+.ifndef SOLO
+    sta xDel
+    asl a
+    adc xDel
+    sbc #0                                  ; (the carry clear: less 1)
+    sta xDel
+.endif
     rts
 .endproc
+
+.ifndef SOLO
+; The echo: the lead's frame into the ring, the one 3 rows back out on the MMC5's pulse at half
+; the volume.  Y = $30 (silent) on the way in.
+.proc MusEcho
+    ldx xPos
+    lda eVol
+    lsr a
+    ora vCtl
+    sta xVol, x
+    lda vLo
+    sta xLo, x
+    lda vHi
+    sta xHi, x
+    txa                                     ; the frame 3 rows back: X + 1 - 3 x the tempo
+    sec
+    sbc xDel
+    and #ECHO_N - 1
+    tay
+    inx
+    txa
+    and #ECHO_N - 1
+    sta xPos
+    lda xVol, y
+    DBGMUTE 16, $30
+    sta MMC5_SND + 4
+    lda xLo, y
+    sta MMC5_SND + 6
+    lda xHi, y
+    cmp xLast
+    beq :+
+    sta xLast
+    ora #$08
+    sta MMC5_SND + 7
+:   rts
+.endproc
+.endif
+
 
 ; A = the Game Boy's envelope byte (volume << 4 | 8 if rising | pace), X = the channel:
 ; the envelope starts.  Keeps X, Y.
@@ -426,10 +562,12 @@ musVarsEnd:
     pla
     and #8
     sta eUp, x
-    lda #$80                                ; (the Game Boy's first step comes anywhere in the
-    sta eAccLo, x                           ; first 64th: half of one, on average)
-    lda #0
-    sta eAccHi, x
+    lda ePace, x                            ; the first step: the pace less half a 64th (the
+    sec                                     ; Game Boy's comes anywhere in the first 64th:
+    sbc #1                                  ; half of one, on average)
+    sta eRemHi, x
+    lda #$80
+    sta eRemLo, x
     rts
 .endproc
 
@@ -453,6 +591,7 @@ musVarsEnd:
     bne @jump
     lda (mP), y
     sta mTempo
+    jsr MusTempo
     bne @fxDone
 @jump:
     lda (mP), y
@@ -514,6 +653,23 @@ musVarsEnd:
 @noise:
     lda wSfxMuted                           ; (the car's effect has the channel)
     bne @none
+    ldy mIns                                ; an NES drum: its tables from the top
+    beq :+
+    lda (mQ), y
+    bpl :+
+    and #$7F
+    tay
+    lda DrumStart, y
+    sta dDrum
+    lda #0
+    sta nWait
+    lda KickTri, y
+    beq @drumDone
+    sta dTri
+@drumDone:
+    rts
+:   lda #0
+    sta dDrum
     ldy mNote
     lda NoisePer, y
     sta nPer
@@ -536,7 +692,9 @@ musVarsEnd:
     sta bTab + 1
 @tab:
     lda bTab + 1
-    beq @none
+    bne :+
+    rts
+:
     sta mP + 1
     lda bTab
     sta mP
@@ -645,6 +803,15 @@ musVarsEnd:
     sta vLast + 1
     sta bLast
     sta gLast
+    sta gFreq + 1                           ; (no pitch yet: over 7)
+    .ifndef SOLO
+    sta xLast
+    lda #$30                                ; (the echo's ring: silent)
+    ldx #ECHO_N - 1
+:   sta xVol, x
+    dex
+    bpl :-
+    .endif
     lda #$30
     sta vCtl
     sta vCtl + 1
@@ -666,9 +833,12 @@ musVarsEnd:
     lda SongHi - 1, x
     sta mSong + 1
     sta mQ + 1
+    lda SongEcho - 1, x
+    sta mEcho
     ldy #0
     lda (mQ), y
     sta mTempo
+    jsr MusTempo
     iny
     lda (mQ), y
     sta mOrders
@@ -694,5 +864,25 @@ musVarsEnd:
     sta musOn
     rts
 .endproc
+
+; The NES's drums, by gen_music.py's number (1 hat, 2 snare, 3 kick): where each starts in
+; DrumVol/DrumPer (a frame a byte, to a volume of 0), and the kick's triangle sweep (KickTri:
+; its start in KickTriLo/Hi + 1, 0 none; the sweep ends at a 0)
+DrumStart: .byte 0, 1, 6, 17
+KickTri:   .byte 0, 0, 0, 1
+DrumVol:
+    .byte 0
+    .byte 6, 4, 2, 1, 0                                 ; hat
+    .byte 12, 10, 8, 7, 6, 5, 4, 3, 2, 1, 0             ; snare
+    .byte 9, 5, 3, 1, 0                                 ; kick
+DrumPer:
+    .byte 0
+    .byte 0, 0, 1, 1, 1
+    .byte 4, 5, 6, 6, 7, 7, 7, 8, 8, 8, 8
+    .byte 12, 13, 13, 14, 14
+KickTriLo:                                  ; 160, 120, 90, 68, 52 Hz
+    .byte <348, <465, <620, <822, <1075, 0
+KickTriHi:
+    .byte >348, >465, >620, >822, >1075
 
 .assert MusFrame = $8000, error, "MusFrame is the music bank's entry"

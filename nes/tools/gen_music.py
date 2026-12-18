@@ -59,6 +59,7 @@ NES_FPS = CPU * 3 / (341 * 262 - 0.5)                   # 60.0988
 GB_FPS = 4194304 / 70224                                # 59.7275
 NES_NOISE = [4, 8, 16, 32, 64, 96, 128, 160, 202, 254, 380, 508, 762, 1016, 2034, 4068]
 ENGINE_K = CPU / 16 / 131072                            # Game Boy pulse period -> NES timer + 1
+DRUMS = {"Hat": 1, "Snare": 2, "Kick": 3}                # noise instruments the NES plays as its drums
 EFFECTS = {0xB: "position jump", 0xF: "set speed"}      # what the driver has
 NAMES = ["arpeggio", "portamento up", "portamento down", "tone portamento", "vibrato",
          "master volume", "call routine", "note delay", "pan", "set duty", "volume slide",
@@ -313,7 +314,8 @@ class Song:
             if i in self.used[3]:
                 self.unsupported(ins, f"noise instrument {i}")
             env = ins["volume"] << 4 | (8 if ins["vol_dir"] == 0 else 0) | ins["vol_change"]
-            noise += bytes((8 if ins["noise_7bit"] else 0, env,
+            drum = DRUMS.get(ins["name"].strip())       # (the NES's drums: src/music.s)
+            noise += bytes((0x80 | drum if drum else 8 if ins["noise_7bit"] else 0, env,
                             length_frames(ins["length"] & 63, 64) if ins["length_enabled"] else 0))
         return bytes(duty), bytes(wave), bytes(noise)
 
@@ -378,6 +380,7 @@ def tables(songs):
     put("SongBank", bytes(len(SONGS)))
     put("SongLo", bytes(len(SONGS)))
     put("SongHi", bytes(len(SONGS)))
+    put("SongEcho", bytes(len(SONGS)))                  # (1: its bass on the triangle: link)
     timers = [pulse_timer(gb_pulse_hz(x)) for x in GB_NOTE]
     put("NoteLo", bytes(t & 255 for t in timers))
     put("NoteHi", bytes(t >> 8 for t in timers))
@@ -416,6 +419,7 @@ def link():
             banks[b][names["SongBank"] - BASE + i] = bank
             banks[b][names["SongLo"] - BASE + i] = at & 255
             banks[b][names["SongHi"] - BASE + i] = at >> 8
+            banks[b][names["SongEcho"] - BASE + i] = int(any(v["family"] == "tri" for v in s.bass.values()))
     for s in sorted(songs, key=lambda s: where[s.name]):
         bank, at = where[s.name]
         assert len(banks[bank]) == at - BASE
