@@ -112,14 +112,6 @@ The songs: the Game Boy's two pulses on the NES's, its wave channel on the trian
 MMC5 pulse (chosen per song by the wave's harmonics), its noise on the noise channel; the
 engine note on the MMC5's other pulse, so the song keeps all its voices.
 
-Beyond the Game Boy's four voices (`src/music.s`, the NES's arrangement): the songs' Hat,
-Snare and Kick are NES drums, the noise by a table a frame and the kick a short sweep down
-the triangle (on the Game Boy the hat and the snare were silent: the noise's first bit came
-out after the note had ended); where the bass is on the MMC5's pulse, the triangle plays it
-an octave down; where the bass is on the triangle, the MMC5's pulse echoes the lead three
-rows late at half the volume.  `make solo` has the drums.  The driver costs 50 to 120 more
-cycles a frame for it (about 650 to 800 on average).
-
 The rivals fly hulls of their own at every size (fsub2's builds W and X, on the Color): the
 slowest backmarker the player's car, the other six the other three in turn.  On the MMC5
 every hull's sprites are in a second sprite page (`build/hulls.chr`, the tiles with an odd

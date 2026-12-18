@@ -44,17 +44,6 @@ BANK_MUSIC = BANK_GAME - 2
 BANK_MUSIC = BANK_GAME + 4
 .endif
 
-; The NES's arrangement (beyond the Game Boy's four voices):
-;   drums      the songs' Hat, Snare and Kick (gen_music.py marks their instruments by name)
-;              are played as NES drums: the noise by a table a frame (DrumVol, DrumPer); the
-;              kick also sweeps the triangle down for a few frames (KickTriLo/Hi), over the
-;              bass it may have.  (On the Game Boy the hat and the snare are silent: the
-;              noise's first bit comes out after the note has ended.)
-;   sub-bass   (MMC5) when the bass is on the MMC5's pulse, the triangle plays it too, an
-;              octave down: the same timer is an octave lower on the triangle.
-;   echo       (MMC5) when the bass is on the triangle, the MMC5's pulse is free: it plays
-;              the lead ECHO_N - ... frames late (3 rows), at half the volume.
-ECHO_N = 32                                 ; (the ring: 32 frames)
 MMC5_SND = $5000                            ; the MMC5's two pulses: $5000-$5003, $5004-$5007
 MMC5_SNDON = $5015
 
@@ -112,16 +101,6 @@ gHi:     .res 1
 gLast:   .res 1
 dNoiTrig: .res 1                            ; DriveSound's requests as last seen
 dNoiPit: .res 1
-mEcho:   .res 1                             ; the song has the echo (SongEcho)
-dDrum:   .res 1                             ; the NES's drums: the noise's place in DrumVol (0: none)
-dTri:    .res 1                             ; ... the kick's in KickTriLo (0: none): it has the triangle
-.ifndef SOLO
-xPos:    .res 1                             ; the echo: where the lead's frame goes in the ring
-xLast:   .res 1                             ; ... the timer's high byte last written
-xVol:    .res ECHO_N                        ; the lead's frames: $4000's byte, the timer
-xLo:     .res ECHO_N
-xHi:     .res ECHO_N
-.endif
 musVarsEnd:
 
 ; ----------------------------------------------------------------------------------------
@@ -343,13 +322,12 @@ musVarsEnd:
     sta MMC5_SND + 6
     lda bHi
     cmp bLast
-    beq :+
+    beq @bass
     sta bLast
     ora #$08
     sta MMC5_SND + 7
-:   sty MMC5_SND + 4
-    ldy #$30
-@tri:                                       ; (the MMC5's pulse too: the sub-bass, an octave down)
+    bne @bass
+@tri:
     .endif
     ldx #$FF
     lda bLo
@@ -358,53 +336,11 @@ musVarsEnd:
     ora #$08
     sta $400B
 @bass:
-    lda dTri                                ; the kick has the triangle
-    beq @noKick
-    tay
-    lda KickTriLo - 1, y
-    sta $400A
-    lda KickTriHi - 1, y
-    ora #$08
-    sta $400B
-    ldx #$FF
-    inc dTri
-    lda KickTriLo, y                        ; (0 after the last)
-    bne :+
-    lda #0
-    sta dTri
-:   ldy #$30
-@noKick:
     stx $4008
     .ifndef SOLO
-    lda mEcho                               ; a song with its bass on the triangle: the MMC5's
-    beq :+                                  ; pulse is the echo's
-    jsr MusEcho
-    jmp @echoDone
-:   lda bCtl                                ; ... else the bass's (written above), or silent
-    beq :+
-    lda bOn
-    beq :+
-    lda bMute
-    beq @echoDone
-:   lda #$30
-    sta MMC5_SND + 4
-@echoDone:
+    sty MMC5_SND + 4
     .endif
 
-    ldx dDrum                               ; an NES drum: its frame (and not while the car's
-    beq @gbNoise                            ; effect has the noise)
-    lda wSfxMuted
-    bne @gbNoise
-    lda DrumPer, x
-    sta $400E
-    lda DrumVol, x
-    beq :+
-    inc dDrum
-:   ora #$30
-    DBGMUTE 8, $30
-    sta $400C
-    jmp @noiseDone
-@gbNoise:
     lda nWait
     beq :+
     lda #0
@@ -416,7 +352,6 @@ musVarsEnd:
     sta $400C
     lda nPer
     sta $400E
-@noiseDone:
 
     .ifndef SOLO
     lda gVol
@@ -434,47 +369,6 @@ musVarsEnd:
 :   .endif
     rts
 .endproc
-
-.ifndef SOLO
-; The echo: the lead's frame into the ring, the one 3 rows back out on the MMC5's pulse at half
-; the volume.  Y = $30 (silent) on the way in.
-.proc MusEcho
-    ldx xPos
-    lda eVol
-    lsr a
-    ora vCtl
-    sta xVol, x
-    lda vLo
-    sta xLo, x
-    lda vHi
-    sta xHi, x
-    inx
-    txa
-    and #ECHO_N - 1
-    sta xPos
-    lda mTempo                              ; 3 rows back: 3 x the tempo frames (under 32)
-    asl a
-    adc mTempo
-    sta mP
-    txa                                     ; (X: where this frame went)
-    sec
-    sbc mP
-    and #ECHO_N - 1
-    tax
-    lda xVol, x
-    DBGMUTE 16, $30
-    sta MMC5_SND + 4
-    lda xLo, x
-    sta MMC5_SND + 6
-    lda xHi, x
-    cmp xLast
-    beq :+
-    sta xLast
-    ora #$08
-    sta MMC5_SND + 7
-:   rts
-.endproc
-.endif
 
 ; X = the channel (0, 1, 3): its length counter and its envelope, a frame on.  Keeps X.
 .proc MusEnv
@@ -620,23 +514,6 @@ musVarsEnd:
 @noise:
     lda wSfxMuted                           ; (the car's effect has the channel)
     bne @none
-    ldy mIns                                ; an NES drum: its tables from the top
-    beq :+
-    lda (mQ), y
-    bpl :+
-    and #$7F
-    tay
-    lda DrumStart, y
-    sta dDrum
-    lda #0
-    sta nWait
-    lda KickTri, y
-    beq @drumDone
-    sta dTri
-@drumDone:
-    rts
-:   lda #0
-    sta dDrum
     ldy mNote
     lda NoisePer, y
     sta nPer
@@ -659,9 +536,7 @@ musVarsEnd:
     sta bTab + 1
 @tab:
     lda bTab + 1
-    bne :+
-    rts
-:
+    beq @none
     sta mP + 1
     lda bTab
     sta mP
@@ -770,14 +645,6 @@ musVarsEnd:
     sta vLast + 1
     sta bLast
     sta gLast
-    .ifndef SOLO
-    sta xLast
-    lda #$30                                ; (the echo's ring: silent)
-    ldx #ECHO_N - 1
-:   sta xVol, x
-    dex
-    bpl :-
-    .endif
     lda #$30
     sta vCtl
     sta vCtl + 1
@@ -799,8 +666,6 @@ musVarsEnd:
     lda SongHi - 1, x
     sta mSong + 1
     sta mQ + 1
-    lda SongEcho - 1, x
-    sta mEcho
     ldy #0
     lda (mQ), y
     sta mTempo
@@ -829,25 +694,5 @@ musVarsEnd:
     sta musOn
     rts
 .endproc
-
-; The NES's drums, by gen_music.py's number (1 hat, 2 snare, 3 kick): where each starts in
-; DrumVol/DrumPer (a frame a byte, to a volume of 0), and the kick's triangle sweep (KickTri:
-; its start in KickTriLo/Hi + 1, 0 none; the sweep ends at a 0)
-DrumStart: .byte 0, 1, 6, 17
-KickTri:   .byte 0, 0, 0, 1
-DrumVol:
-    .byte 0
-    .byte 6, 4, 2, 1, 0                                 ; hat
-    .byte 12, 10, 8, 7, 6, 5, 4, 3, 2, 1, 0             ; snare
-    .byte 9, 5, 3, 1, 0                                 ; kick
-DrumPer:
-    .byte 0
-    .byte 0, 0, 1, 1, 1
-    .byte 4, 5, 6, 6, 7, 7, 7, 8, 8, 8, 8
-    .byte 12, 13, 13, 14, 14
-KickTriLo:                                  ; 160, 120, 90, 68, 52 Hz
-    .byte <348, <465, <620, <822, <1075, 0
-KickTriHi:
-    .byte >348, >465, >620, >822, >1075
 
 .assert MusFrame = $8000, error, "MusFrame is the music bank's entry"
