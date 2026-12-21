@@ -109,6 +109,13 @@ GRID_SHAKE = 2                  ; ... and up and down on the grid
 WRECK_HALF = 6                  ; the wreck's two halves: their middles from the car's
 SHADOW_Y   = HERO_Y + 1
 
+.if !(.defined(SOLO) .or .defined(OBJTEST))
+HullGrid:                       ; a rival's hull by the player's car (a row) and its record
+    .byte 2, 1, 3, 2, 1, 3, 0
+    .byte 2, 3, 0, 2, 1, 3, 0
+    .byte 1, 3, 0, 2, 1, 3, 0
+    .byte 2, 1, 0, 2, 1, 3, 0
+.endif
 RivPal:                         ; a livery (R_PAL's low bits: 1..6: the Color's red, blue,
     .byte 1, 1, 1, 3, 2, 2, 3, 1  ; yellow (white here), green, purple, orange) -> the palette
 RivVar:                         ; ... and the shapes' copy: the body in its colour 1 or 2
@@ -165,40 +172,43 @@ tRivLog:  .res 6 * 20           ; the shape, shX (2), shY, shPal, shLean
 ; ----------------------------------------------------------------------------------------
 .proc InitRivals
 .ifndef SOLO
-    ; Each rival's hull (the Color's wRivHull, fsub2 rivals.asm): the slowest backmarker the
-    ; player's own, the other six the other three in turn, so there are two of every hull on
-    ; the grid.  Kept as what is added to the shape (RIV_HULL x the hull), by record.
+.ifndef OBJTEST                             ; (the objects' test build has no room for it, nor a use)
+    ; Each rival's hull, by the player's car (HullGrid, as fsub2 rivals.asm's: the fastest
+    ; rival an ARROW, the next a COMET, then a HORNET, then a BISON; the other three the
+    ; hulls that are not the player's; two of every hull on the grid).  Kept as what is
+    ; added to the shape (RIV_HULL x the hull), by record.
     lda wCar
     and #3
     sta rvT
     asl a
     asl a
     asl a
-    sta wRivHull
-    ldx #R_SIZE
-    ldy #0
+    sec
+    sbc rvT                                 ; x 7
+    tay
+    ldx #0
 @hull:
-    tya
-    sec                                     ; (the next hull after ours, and on)
-    adc rvT
-    and #3
+    lda HullGrid, y
     asl a
     asl a
     asl a
     sta wRivHull, x
     iny
-    cpy #3
-    bne :+
-    ldy #0
-:   txa
+    txa
     clc
     adc #R_SIZE
     tax
     cpx #R_SIZE * NUM_RIVALS
     bne @hull
+.endif
     lda wLinked                             ; two players: the other player's rival and the
     beq :+                                  ; other player (records 1, 2) fly that player's
-    lda wRivHull                            ; hull: here the one car the menu picked
+    lda wCar                                ; hull, and this player's rival this player's:
+    and #3                                  ; here the one car the menu picked
+    asl a
+    asl a
+    asl a
+    sta wRivHull
     sta wRivHull + R_SIZE
     sta wRivHull + 2 * R_SIZE
 :

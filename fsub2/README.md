@@ -352,6 +352,21 @@ white one.  With the player in the red ARROW the two red rivals are white
 white if the player chose red"); with the green COMET the green rival stays green ("I like
 the green").
 
+## Which rival flies which hull (build AD)
+
+Not drawn by lot: a rival's speed is its record's skill (`RivalStart`: two backmarkers and
+five who race, the last the fastest) and the level's pace, and its hull is set by its
+record and the player's car (`HullGrid`, `src/rivals.asm`).  The owner, 2026-12-21: "I'd
+prefer the other Arrow and Comets to be the faster cars and have the other car shapes be 3
+and 4 respectively ... the wasp/hornet should be third and finally the bison should
+generally be fourth...though we can repeat the next set for the last 3 rivals".  So the
+fastest rival is an ARROW (red), the next a COMET (green), then a HORNET (purple), then a
+BISON (orange); the fifth racer and the two backmarkers are the three hulls that are not
+the player's, in that order again.  Two of every hull on the grid, the player's included, as
+since build W.  (Before, the slowest backmarker had the player's hull and the others went
+round in turn from it.)  Linked, each player's own rival still has that player's hull.  The
+original Game Boy's rivals all have the one shape, as before.
+
 ## The engine's note (build AC: build Z's again; the NES keeps build AB's)
 
 The owner, having heard the notes side by side (F-Zero's alone, build Z's, build AA's, build

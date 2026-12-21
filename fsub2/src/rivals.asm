@@ -141,29 +141,28 @@ ENDC
 
 InitRivals:
 IF !DEF(DMG)
-    ld a, [wCar]                            ; each rival's hull: the slowest backmarker the
-    ld c, a                                 ; player's own, the other six the other three in
-    add a                                   ; turn (two of every hull on the grid, the
-    add a                                   ; player's included)
-    ld hl, wRivHull
-    ld [hl+], a
-    ld b, 0
-    ld e, NUM_RIVALS - 1
-.hull
-    ld a, c
-    add b
-    inc a
+    ; each rival's hull, by the player's car (HullGrid): its 16 px tile (bank 1)
+    ld a, [wCar]
     and 3
+    ld c, a
     add a
-    add a                                   ; its 16 px tile (bank 1)
+    add a
+    add a
+    sub c                                   ; x 7
+    add LOW(HullGrid)
+    ld e, a
+    adc HIGH(HullGrid)
+    sub e
+    ld d, a
+    ld hl, wRivHull
+    ld b, NUM_RIVALS
+.hull
+    ld a, [de]
+    inc de
+    add a
+    add a
     ld [hl+], a
-    inc b
-    ld a, b
-    cp 3
-    jr nz, .hullNext
-    ld b, 0
-.hullNext
-    dec e
+    dec b
     jr nz, .hull
 ENDC
     ld de, RivalStart
@@ -310,6 +309,11 @@ IF !DEF(DMG)
     ld a, [wTheirHull]                      ; the other player and their rival in their hull
     ld [wRivHull + 1], a                    ; (LinkApply keeps it up to date)
     ld [wRivHull + 2], a
+    ld a, [wCar]                            ; ... and our own rival in ours
+    and 3
+    add a
+    add a
+    ld [wRivHull], a
 ENDC
     ld hl, wRivals + 2 * R_SIZE             ; the other player, on the grid beside us
     xor a
@@ -334,6 +338,24 @@ ENDC
     ld [wA + 1], a
     ret
 
+IF !DEF(DMG)
+; Which hull each rival flies, by the player's car (a row each: ARROW, HORNET, BISON, COMET)
+; and the rival's record, slowest first.  It is set, not drawn by lot: a rival's speed is its
+; record's skill (RivalStart) and the level's pace.  The owner, 2026-12-21: "I'd prefer the
+; other Arrow and Comets to be the faster cars and have the other car shapes be 3 and 4
+; respectively": the fastest rival an ARROW, the next a COMET, then a HORNET, then a BISON;
+; the fifth racer and the two backmarkers the three hulls that are not the player's, in that
+; order.  Two of every hull on the grid, the player's included, as before.
+DEF H_ARROW  EQU 0
+DEF H_HORNET EQU 1
+DEF H_BISON  EQU 2
+DEF H_COMET  EQU 3
+HullGrid:
+    db H_BISON, H_HORNET, H_COMET, H_BISON, H_HORNET, H_COMET, H_ARROW
+    db H_BISON, H_COMET, H_ARROW, H_BISON, H_HORNET, H_COMET, H_ARROW
+    db H_HORNET, H_COMET, H_ARROW, H_BISON, H_HORNET, H_COMET, H_ARROW
+    db H_BISON, H_HORNET, H_ARROW, H_BISON, H_HORNET, H_COMET, H_ARROW
+ENDC
 HopArc:                                     ; a flight's height by frames left, for a car at the
     db 0, 5, 9, 14, 17, 21, 26, 29, 31, 34, 38, 39, 43, 45, 46, 48, 50, 50, 51, 51, 53, 53, 53, 53, 53, 51, 51, 50, 50, 48, 46, 45, 43, 39, 38, 34, 31, 29, 26, 21, 17, 14, 9, 5, 0         ; bottom of the screen (x 128 / line)
 LevelPace:                                  ; added to every rival's pace (1/16 unit a frame)
@@ -353,9 +375,9 @@ RivalStart:
     RIVAL 40, -44, -11, 1, 1
     RIVAL 80, -30, 11, 2, 1
     RIVAL 120, 8, -33, 3, 0
-    RIVAL 160, 12, 33, 4, 0
+    RIVAL 160, 12, 33, 6, 0
     RIVAL 200, 17, -11, 5, 0
-    RIVAL 240, 22, 11, 6, 0
+    RIVAL 240, 22, 11, 4, 0                 ; (the second fastest, a COMET on the Color: the green)
     RIVAL 280, 26, -33, 1, 0
 LinkRival:                                  ; (two players: as the grid's third, a racer)
     RIVAL 40, 8, -33, 3, 0

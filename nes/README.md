@@ -123,7 +123,8 @@ only when its pitch changes, the echo's delay only when the tempo does (register
 same as before, frame for frame: checked on all five songs with the engine's pitch moving).
 
 The rivals fly hulls of their own at every size (fsub2's builds W and X, on the Color): the
-slowest backmarker the player's car, the other six the other three in turn.  On the MMC5
+fastest an ARROW, the next a COMET, then a HORNET, then a BISON, the other three the hulls
+that are not the player's (`HullGrid`, as fsub2's build AD).  On the MMC5
 every hull's sprites are in a second sprite page (`build/hulls.chr`, the tiles with an odd
 number); `make solo` has room for one other hull: its rivals all fly the car after the
 player's.  Past the flag the player's car keeps its own hull at every size.
