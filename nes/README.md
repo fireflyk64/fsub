@@ -147,7 +147,10 @@ colour (`tools/gen_sprites.py`; the user: "needs to be lightened a bit on NES").
 is the palette's that the energy cells and the recharge patch share, so it is not the
 olive asked for.
 
-The engine's note is fsub2's build AB's, after SNES F-Zero's (`fsub2/README.md` "The engine's
+The engine's note is not the Game Boys' (the user, 2026-12-21, of the two heard side by
+side: the old note "into the gameboys" and this one "into the NES"; `tools/check_game.py`
+leaves `wRev` out, and `tools/check_music.py car`'s comparison of the note no longer
+holds).  It is fsub2's build AB's, after SNES F-Zero's (`fsub2/README.md` "The engine's
 note"): a note in units of 10.8 Hz that is the speed in a straight line, a rev on the gas, a
 low loud kick as the gas goes on (`DriveSound`), and a roughness put on every frame by the
 music driver, which looks the timer up in a table (`EngTL`, `EngTH`, `EngRough`:

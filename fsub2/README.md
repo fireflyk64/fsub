@@ -352,7 +352,16 @@ white one.  With the player in the red ARROW the two red rivals are white
 white if the player chose red"); with the green COMET the green rival stays green ("I like
 the green").
 
-## The engine's note (build AB)
+## The engine's note (build AC: build Z's again; the NES keeps build AB's)
+
+The owner, having heard the notes side by side (F-Zero's alone, build Z's, build AA's, build
+AB's alone and in each game): "put 2 into the gameboys and 6 into the NES".  So from build
+AC both Game Boy builds have build Z's note again (`DriveSound`, `src/sound.asm`: the
+register is $2C0 + speed / 4 + the rev, 97 Hz standing and about 150 at 7.5), and the NES
+keeps the note after F-Zero's that is described below (`nes/src/sound.s`, `music.s`).  What
+follows is build AB, as the Game Boys had it for a day and the NES has it; its Game Boy
+code is `git show 57e1cbf:fsub2/src/sound.asm`.
+
 
 The owner, of build Z: "the whine of the engines was more high pitched in the original
 f-zero giving the sense of increased speed, could we try that?"; of build AA, which doubled

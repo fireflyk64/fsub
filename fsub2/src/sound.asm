@@ -2,10 +2,11 @@
 ; The car's sounds, as in fsub2: the engine note on channel 2 (taken from the music), short
 ; effects and the brakes' scrub on the noise channel (borrowed from the drums while one plays).
 
-DEF ENGINE_IDLE EQU 25                      ; the engine's note standing, in units of 10.8 Hz: 271 Hz
-DEF ENGINE_MAX  EQU 230                     ; ... the highest it goes: 2,490 Hz
-DEF ENGINE_LOW  EQU 14                      ; ... and the kick's: 152 Hz
-DEF ENGINE_KICK EQU 12                      ; frames the kick lasts
+DEF ENGINE_BASE EQU $02C0                   ; engine note at rest (a frequency register value, ~97 Hz)
+DEF REV_GAS     EQU 64                      ; how far the note rides above the speed on the gas
+DEF REV_TOP     EQU 16                      ; ... on the gas at top speed
+DEF REV_LIFT    EQU -40                     ; ... and below it off the gas
+DEF RASP        EQU 6                       ; the engine's flutter, every other pair of frames
 DEF SFX_SKID    EQU 0
 DEF SFX_HIT     EQU 2
 DEF SFX_BOOST   EQU 4
@@ -33,28 +34,9 @@ EngineOn:
     ldh [rAUD2LEN], a
     ld a, $40
     ldh [rAUD2ENV], a
-    ld a, $80 | HIGH(2048 - 1310720 / (108 * ENGINE_IDLE))
+    ld a, $80 | HIGH(ENGINE_BASE)
     ldh [rAUD2HIGH], a
     ret
-
-; The engine's voices (channel 2's envelope: a volume, held): coasting, on the gas, the kick.
-; (F-Zero's are 25, 27 and 87 of 127.)
-EngVoices:
-    db $30, $40, $B0
-; The roughness: what is added to the note each frame, in thirty-seconds of it.  (The even
-; places and the odd each add up to nothing: the original Game Boy's two steps a picture
-; play every other one.)
-EngRough:
-    db 0, 2, -1, -3, 3, 1, -3, -2, 0, 3, -2, -1, 2, 1, 1, -1
-; The frequency register of the note u (10.8 Hz each): 2048 - 131072 / (10.8 u)
-EngTab:
-FOR U, 256
-    IF U < 7
-        dw 0
-    ELSE
-        dw 2048 - 1310720 / (108 * U)
-    ENDC
-ENDR
 
 ; a = which effect (SFX_*): it plays unless one that matters more is playing.  Keeps all but a.
 Sfx:
@@ -220,153 +202,88 @@ DriveSound:
     set 7, a
 .keysSet
     ld b, a
-    ; The engine's note, after SNES F-Zero's (README "The engine's note"): its pitch in units
-    ; of 10.8 Hz, u.  Off the gas u = ENGINE_IDLE + 15 x speed (271 Hz standing, 1,490 at
-    ; 7.5).  On it the rev is added: it climbs a unit a frame toward 3/8 of that (so it
-    ; lags a car that is gathering speed and catches up as the speed settles: 2,040 Hz at
-    ; 7.5), is dropped the moment the gas is let go, and is kept, falling slowly, for when
-    ; it is pressed again.
     ld a, [wSpeed]
-    swap a
-    and $0F
-    ld e, a
-    ld a, [wSpeed + 1]
-    ld d, a
-    swap a
-    and $F0
-    or e                                    ; speed x 16 / 256 ...
-    sub d                                   ; ... x 15 / 256, but for a unit
-    add ENGINE_IDLE
-    ld c, a                                 ; c = the note off the gas
-    srl a
-    srl a
-    ld d, a
-    srl a
-    add d
-    ld d, a                                 ; d = where the rev is going
-    ld hl, wRev
-    bit 1, b                                ; PADF_B
-    jr z, .lift
-    ld a, [wGasWas]                         ; the gas just pressed: the kick
-    or a
-    jr nz, .held
-    ld a, ENGINE_KICK
-    ld [wKick], a
-.held
-    ld a, [hl]
-    inc a
-    cp d
-    jr c, .revUp
-    ld a, d
-.revUp
-    ld [hl], a
-    add c
-    jr nc, .top
-    ld a, ENGINE_MAX
-    jr .top
-.lift
-    ldh a, [hGameFrame]
-    and 3
-    ld a, [hl]
-    jr nz, .revKept
-    or a
-    jr z, .revKept
-    dec a
-.revKept
-    cp d
-    jr c, .revDown
-    ld a, d
-.revDown
-    ld [hl], a
-    ld a, c
-.top
-    cp ENGINE_MAX + 1
-    jr c, .inRange
-    ld a, ENGINE_MAX
-.inRange
-    ld c, a                                 ; c = the note
-    ld a, b
-    and 2
-    ld [wGasWas], a
-    ld e, 1                                 ; the voice: 1 coasting, 2 on the gas, 3 the kick
-    jr z, .voiced
-    inc e
-.voiced
-    ; the kick: as the gas goes on, ENGINE_KICK frames of a low loud note
-    ld hl, wKick
-    ld a, [hl]
-    or a
-    jr z, .noKick
-    dec [hl]
-    ld c, ENGINE_LOW
-    ld e, 3
-.noKick
-    ; the roughness: F-Zero's engine is a sample of 31 uneven cycles, a buzz and not a
-    ; tone.  Here the note is moved every frame, by EngRough's -3..3 thirty-seconds of itself
-    push de
-    ldh a, [hGameFrame]
-    and 15
-    add LOW(EngRough)
     ld l, a
-    adc HIGH(EngRough)
-    sub l
+    ld a, [wSpeed + 1]
     ld h, a
-    ld d, [hl]
-    ld a, c
-    REPT 5
-        srl a
-    ENDR
+    ld c, REV_LIFT
+    bit 1, b                                ; PADF_B
+    jr z, .revAim
+    ld c, REV_GAS
+    ld a, h
+    cp HIGH(SPEED_MAX) - 1                  ; (the speed only creeps up to the top)
+    jr c, .revAim
+    ld c, REV_TOP
+.revAim
+    ld a, [wRev]                            ; (eased there, 3 a frame)
+    cp c
+    jr z, .revHeld
+    ld e, a
+    sub c
+    bit 7, a
+    ld a, e
+    jr nz, .revUp
+    sub 3
+    jr .revSet
+.revUp
+    add 3
+.revSet
+    ld [wRev], a
+.revHeld
+    ld d, h                                 ; frequency: base + speed / 4 + the rev (+ the rasp)
+    ld e, l
+    srl d
+    rr e
+    srl d
+    rr e
+    ld a, [wRev]
+    add e
     ld e, a
     ld a, d
-    or a
-    jr z, .rough
+    adc 0
+    ld d, a
+    ld a, [wRev]
     bit 7, a
-    jr nz, .roughDown
-.roughUp
-    ld a, c
-    add e
-    ld c, a
+    jr z, .revPositive
     dec d
-    jr nz, .roughUp
-    jr .rough
-.roughDown
-    ld a, c
-    sub e
-    ld c, a
+.revPositive
+    ldh a, [hGameFrame]
+    and 2
+    jr z, .smooth
+    ld a, e
+    add RASP
+    ld e, a
+    jr nc, .smooth
     inc d
-    jr nz, .roughDown
-.rough
-    pop de
+.smooth
     ld a, [wEngine]
     or a
     jr nz, .noNote
-    ld l, c                                 ; the note's frequency register
-    ld h, 0
-    add hl, hl
-    ld a, l
-    add LOW(EngTab)
-    ld l, a
-    ld a, h
-    adc HIGH(EngTab)
-    ld h, a
-    ld a, [hl+]
-    ldh [rAUD2LOW], a
-    ld d, [hl]
-    ld a, d
-    ldh [rAUD2HIGH], a
-    ldh a, [hEngineMode]
-    cp e
-    jr z, .noNote
     ld a, e
+    add LOW(ENGINE_BASE)
+    ldh [rAUD2LOW], a
+    ld a, d
+    adc HIGH(ENGINE_BASE)
+    ld d, a
+    ldh [rAUD2HIGH], a
+    ld c, 1                                 ; the voice: 1 coasting, 2 on the gas
+    bit 1, b
+    jr z, .voiceSet
+    inc c
+.voiceSet
+    ldh a, [hEngineMode]
+    cp c
+    jr z, .noNote
+    ld a, c
     ldh [hEngineMode], a
-    add LOW(EngVoices - 1)
-    ld l, a
-    adc HIGH(EngVoices - 1)
-    sub l
-    ld h, a
+    dec a
+    ld e, $40                               ; coasting: thin and quiet
+    jr z, .voice
+    ld e, $60                               ; on the gas: louder
+.voice
     ld a, %01000000
     ldh [rAUD2LEN], a
-    ld a, [hl]
+    ld a, e
     ldh [rAUD2ENV], a
     ld a, d
     or $80                                  ; (a new envelope takes effect on a restart)
@@ -374,8 +291,7 @@ DriveSound:
 .noNote
     bit 7, b                                ; the brakes
     ret z
-    ld a, [wSpeed + 1]
-    ld h, a
+    ld a, h
     cp 2
     ret c
     ldh a, [hGameFrame]
