@@ -88,6 +88,7 @@ DEF GRAVITY      EQU 31                     ; the fall, in pixels of height (8.8
 DEF GRAVITY_UP   EQU 24                     ; Down held: nose up, floating on
 DEF GRAVITY_DOWN EQU 39                     ; Up held: nose down, diving
 DEF JUMP_VZ_MAX  EQU 857                    ; (the take-off at a speed of about 9)
+DEF LIFT_TIME    EQU 16                     ; a jump pad's surge: steps it lasts (LIFT_STEP each)
 DEF LAND_COST    EQU $00A0                  ; speed lost landing flat or nose first
 DEF BOUNCE_MIN   EQU 49                     ; a bounce slower than this is no bounce
 
@@ -365,7 +366,9 @@ UpdateObjects:
     jp nz, .pad
     ; the gap's pad: the same throw whatever the speed or the car, and a slow fall
     ld de, GAP_VZ
-    ld a, 1
+    xor a
+    ld [wLift], a
+    inc a
     ld [wFloat], a
     jr .vzSet
 .jump
@@ -377,6 +380,8 @@ UpdateObjects:
     ld h, a
     cp 2
     ret c                                   ; (too slow to leave the ground)
+    ld a, LIFT_TIME                         ; (the surge: Handle)
+    ld [wLift], a
     REPT 2
         srl h
         rr l

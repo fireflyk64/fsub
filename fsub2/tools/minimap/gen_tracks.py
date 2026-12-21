@@ -154,8 +154,8 @@ TRACKS = [
                 54: JUMP_L, 56: PAD_L, 59: PAD_L},                    #  a ramp onto one of them)
         bands=START_LINE),
     dict(  # 4  RING ROAD (the 60 Hz game's own): a moon's crust under a ringed giant.  The
-           # Serpent: twenty chunks of esses, a boost pad inside every other bend and dirt
-           # outside the ones between.  The hairpin, then the Leap: a hop, a chasm of lava
+           # Serpent: twenty chunks of esses, a boost pad inside five of the bends and dirt
+           # outside the other five.  The hairpin, then the Leap: a hop, a chasm of lava
            # and a hop, one after another down one straight.  The Steps: three square corners
            # with a barrier between each.  A second hairpin and a second chasm on the way home.
         name="RING ROAD", skyline=RINGS, palset=SET_MOON, exit=0, skip=0,
@@ -169,8 +169,10 @@ TRACKS = [
         scenes=[(28, 0), (16, 2), (6, 0), (11, 2), (3, 0)],   # lava under the Leap and the last chasm
         wind=[(64, 0)],
         things={4: PAD_R,
-                10: PAD_L, 12: DIRT_L, 14: PAD_L, 16: DIRT_L,     # the Serpent
-                18: PAD_R, 20: DIRT_R, 22: PAD_R, 24: DIRT_R, 26: PAD_R, 28: DIRT_R,
+                # The Serpent: every bend's inside is the way, a pad there or dirt across from
+                # it.  Along one side: two or three pads and as many patches of dirt.
+                10: PAD_L, 12: PAD_R, 14: DIRT_R, 16: DIRT_L, 18: PAD_R,
+                20: PAD_L, 22: DIRT_L, 24: DIRT_R, 26: PAD_R, 28: DIRT_R,
                 35: JUMP_M, 38: GAP_PAD, 41: JUMP_M,              # the Leap
                 45: B0, 47: B3,                                   # the Steps
                 50: PAD_L,

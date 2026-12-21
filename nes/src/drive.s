@@ -44,7 +44,8 @@ WALL_SLOW_ABOVE  = 930
 WALL_NO_CONTROL  = 5
 WALL_HARD        = 4
 WALL_HURT_EVERY  = 30
-AIR_TOP          = 2092
+AIR_TOP          = 2092          ; (off a gap's pad)
+LIFT_STEP        = 16            ; a jump pad's surge: 1/16 a step
 BOOST_MAX        = $0B
 BRAKE_FLOOR      = 2
 RAIL_EASE        = $0200    ; steps a frame the car comes round off the rail
@@ -626,6 +627,23 @@ CarStats:
     ldy #0
     lda wAir
     beq @topSet
+    lda wFloat
+    bne @gapTop
+    inx                                     ; off a jump pad: 1 more all the flight, and with the
+    lda wLift                               ; gas held the car surges to it (fsub2's drive.asm)
+    beq @topSet
+    dec wLift
+    lda dKeys
+    and #PADF_B
+    beq @topSet
+    clc
+    lda dL
+    adc #LIFT_STEP
+    sta dL
+    bcc @topSet
+    inc dH
+    bne @topSet                             ; (always)
+@gapTop:
     cpx #>AIR_TOP
     bcc @topSet
     ldx #>AIR_TOP

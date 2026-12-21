@@ -41,7 +41,8 @@ DEF WALL_SLOW_ABOVE  EQU 930
 DEF WALL_NO_CONTROL  EQU 5
 DEF WALL_HARD        EQU 4
 DEF WALL_HURT_EVERY  EQU 30
-DEF AIR_TOP          EQU 2092
+DEF AIR_TOP          EQU 2092                   ; (off a gap's pad)
+DEF LIFT_STEP        EQU 16                     ; a jump pad's surge: 1/16 a step ...
 DEF BOOST_MAX        EQU $0B
 DEF BRAKE_FLOOR      EQU 2
 DEF RAIL_EASE        EQU $0200                  ; steps a frame the car comes round off the rail
@@ -387,6 +388,26 @@ Handle:
     ld a, [wAir]
     or a
     jr z, .topSet
+    ld a, [wFloat]
+    or a
+    jr nz, .gapTop
+    ; off a jump pad: the top is 1 more all the flight, and with the gas held the car surges to
+    ; it over LIFT_TIME steps (SNES F-Zero's plate; README "The jump's surge")
+    inc d
+    ld a, [wLift]
+    or a
+    jr z, .topSet
+    dec a
+    ld [wLift], a
+    bit PADB_B, b
+    jr z, .topSet
+    ld a, l
+    add LIFT_STEP
+    ld l, a
+    jr nc, .topSet
+    inc h
+    jr .topSet
+.gapTop
     ld a, d
     cp HIGH(AIR_TOP)
     jr c, .topSet

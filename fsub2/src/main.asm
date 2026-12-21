@@ -3541,6 +3541,7 @@ wIceShown: ds 1                             ; the road is drawn as ice (or is tu
 wIceLeft:  ds 1                             ; ... palettes still to turn
 wAir:      ds 1                             ; off a jump pad, in the air
 wFloat:    ds 1                             ; ... the gap's pad: the fall is slow
+wLift:     ds 1                             ; ... a jump pad's: steps of its surge left
 wGapChunk: ds 1                             ; the chunk the gap in the road is in ($FF: none):
 wPalF:     ds 1                             ; banks of the ground's palette flags (BuildPal)
 wPalN:     ds 1

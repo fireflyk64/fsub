@@ -364,6 +364,24 @@ the seven chunks of straight from 27 (three before it to see it coming, three af
 down on); the sign that stood at 31 is at 41, on the left; and the dirt of 41 is at 43 (the
 dirt at 45 stays).  The NES has the same table.
 
+## The jump's surge (build AF)
+
+(The owner, 2026-12-21: "strategically it doesn't seem to make much sense to take the jump pads
+if they slow you down... how did f-zero make it beneficial".)
+
+SNES F-Zero, Mute City I's plate at 8.0 with the gas held, against the same stretch driven
+past the plate's side (the bot's saved state; the speed read every frame): the plate takes 0.5
+off, then puts 1/16 a frame on for 16 frames, only with the gas held.  So 8.5 in the air, where
+the car beside the plate has 8.05.  Landing nose up keeps it; flat costs 1.0.  This game had
+the landing's cost and not the surge, so a pad only ever lost time.
+
+Now a jump pad (not a chasm's: `wFloat`; the gaps are as hard as they were) sets `wLift`, and
+`Handle` puts on 1/16 a step for 16 steps in the air with the gas held; the top is 1 higher
+for the flight.  After a clean landing the speed bleeds down as after a boost.  No 0.5 off,
+and the flat landing's cost is as it was (0.625).  NEO CITY's middle pad, frames over the
+four chunks from it (ARROW / COMET): beside no pad 139 / 146; flat 133 / 137 (was 145 / 153);
+nose up 129 / 130 (was 139 / 146); a boost pad there would be 106.  `LIFT_TIME`, `LIFT_STEP`.
+
 ## Which rival flies which hull (build AD)
 
 Not drawn by lot: a rival's speed is its record's skill (`RivalStart`: two backmarkers and
@@ -528,7 +546,7 @@ multiple jumps in a row").  A moon's crust under a ringed giant.
 
 - **The course** (`tools/minimap/gen_tracks.py`, the last of `TRACKS`; 64 chunks as every
   lap is).  The Serpent, chunks 10-29: ten bends of 45 degrees one after another, left and
-  right, a boost pad inside every other one and dirt outside the ones between.  The hairpin.
+  right, a boost pad inside five of them and dirt outside the other five (build AF, below).  The hairpin.
   The Leap, 35-41: a boost pad (a jump pad until build AE), a chasm (a gap in the road with
   its pad, as OLD PORT's) and a jump pad down one straight.  The Steps, 44-48: three square corners, a barrier between
   each.  A second hairpin, and a second chasm (its pad at 58) on the way home.
@@ -546,6 +564,20 @@ multiple jumps in a row").  A moon's crust under a ringed giant.
   7.0).  With the first pad a boost pad in the middle of the road (`thing_table`) every car
   leaves the chasm's pad at 9.0.  The last chasm is as it was: the COMET leaves its pad at
   6.95 to 7.2, the others at 7.3 to 7.5.
+- **The Serpent's things** (build AF; the owner, 2026-12-21: "it's a bit weird to have the
+  boost on every corner cus I can effectively just go to a straight line to get the best
+  speed... I'd rather have to twist and turn").  The pads were left, left, right, right,
+  right, each with dirt after it on its own side, so a line along the pads' inner edge took
+  every pad and missed the dirt.  Now, by chunk from 10: pad L, pad R, dirt R, dirt L, pad R,
+  pad L, dirt L, dirt R, pad R, dirt R: the inside of every bend is the way.  Frames from
+  chunk 9 to 30, the mean of the four cars: down the middle 728 (touching nothing);
+  along one side 758 to 880 (before: 724 to 815, the best car 659); weaving 608 to 643 (before 646).  With
+  nothing on the road every line takes the same time (a bend does not slow a car here), and
+  with a pad inside every bend one side still gets half of them (590 to 655).
+- **The Leap without its boost pad**, tried again with the jump's surge (build AF), the COMET,
+  135 runs of a driver with 0 to 6 frames' lag and sloppy lines through the hairpin: across
+  in 123 with the boost pad, 91 with nothing there, 103 with the old jump pad, and all 135
+  with the jump pad and the nose held up over both.  The owner: "keep the boost pad for now".
 - **The look**: its scenery set is the crust, the underpass and lava (`tools/gen_data.py`
   `SCENERY_SETS` 2): lava is the city's shades the other way up, so what was street and wall
   glows and what was lit roof is dark crust; it is under the Leap and the last chasm, and in

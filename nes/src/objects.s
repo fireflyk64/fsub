@@ -61,6 +61,7 @@ GRAVITY      = 31               ; the fall, in pixels of height (8.8) a frame
 GRAVITY_UP   = 24               ; Down held: nose up, floating on
 GRAVITY_DOWN = 39               ; Up held: nose down, diving
 JUMP_VZ_MAX  = 857              ; (the take-off at a speed of about 9)
+LIFT_TIME    = 16               ; a jump pad's surge: steps it lasts (LIFT_STEP each)
 LAND_COST    = $00A0            ; speed lost landing flat or nose first
 BOUNCE_MIN   = 49               ; a bounce slower than this is no bounce
 PAL_PATCH   = 3                 ; PutShape's palette of the patches, barriers, ramps, the shadow
@@ -139,6 +140,7 @@ FOREIGN hZ, 2
 objVars:                        ; (FindGap clears from here to objVarsEnd: a race's start)
 wObjs:      .res O_SIZE * OBJ_SLOTS
 wFloat:     .res 1              ; ... the gap's pad: the fall is slow
+wLift:      .res 1              ; ... a jump pad's: steps of its surge left
 wGaps:      .res 2              ; track's two (FindGap), the one near the car
 wVZ:        .res 2              ; ... and rising how fast
 wBarrierHit: .res 1             ; the chunk + 1 of the barrier last hit
@@ -575,6 +577,8 @@ found:
     ; the gap's pad: the same throw whatever the speed or the car, and a slow fall
     lda #1
     sta wFloat
+    lda #0
+    sta wLift
     lda #<GAP_VZ
     ldy #>GAP_VZ
     bne vzSet
@@ -610,6 +614,8 @@ jump:
     lda wSpeed + 1
     cmp #2
     bcc done                                ; (too slow to leave the ground)
+    ldx #LIFT_TIME                          ; (the surge: Handle)
+    stx wLift
     lsr a
     sta oT + 1
     lda wSpeed
