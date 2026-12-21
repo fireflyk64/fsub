@@ -352,6 +352,18 @@ white one.  With the player in the red ARROW the two red rivals are white
 white if the player chose red"); with the green COMET the green rival stays green ("I like
 the green").
 
+## NEO CITY's second jump pad (build AE)
+
+The owner, 2026-12-21: "for the Neo City first track it would be nice to move the jump pad
+from just behind the rough road/bush to on the long straightaway that just has a sign.  In
+fact we could move the sign to where the bush was and the bush to where the jump pad was
+...then the player has a nice long straightaway to jump on in the first level".  So
+(`thing_table`, `tools/gen_data.py`) the pad that was on the left at chunk 43 is at chunk 30,
+in the middle of the road ("can we move it to the center of the track too?"), in
+the seven chunks of straight from 27 (three before it to see it coming, three after to come
+down on); the sign that stood at 31 is at 41, on the left; and the dirt of 41 is at 43 (the
+dirt at 45 stays).  The NES has the same table.
+
 ## Which rival flies which hull (build AD)
 
 Not drawn by lot: a rival's speed is its record's skill (`RivalStart`: two backmarkers and
@@ -517,14 +529,23 @@ multiple jumps in a row").  A moon's crust under a ringed giant.
 - **The course** (`tools/minimap/gen_tracks.py`, the last of `TRACKS`; 64 chunks as every
   lap is).  The Serpent, chunks 10-29: ten bends of 45 degrees one after another, left and
   right, a boost pad inside every other one and dirt outside the ones between.  The hairpin.
-  The Leap, 35-41: a jump pad, a chasm (a gap in the road with its pad, as OLD PORT's) and a
-  jump pad down one straight.  The Steps, 44-48: three square corners, a barrier between
+  The Leap, 35-41: a boost pad (a jump pad until build AE), a chasm (a gap in the road with
+  its pad, as OLD PORT's) and a jump pad down one straight.  The Steps, 44-48: three square corners, a barrier between
   each.  A second hairpin, and a second chasm (its pad at 58) on the way home.
 - **Two gaps**: a track has two at most, eight chunks apart or more, so that one is in sight
   at a time; each frame goes by the one near the car (`PickGap`, `wGaps`).  All four cars,
   flat out down the middle, clear the Leap and the last chasm (the slowest leaves the
   Leap's chasm pad at 6.75 units a frame and the last one's at 6.80; on OLD PORT's gap, the
   same length, the ARROW crossed at 6.54 and not at 6.33).
+- **The Leap's boost pad** (build AE; the owner, 2026-12-21, in the COMET: "I keep getting
+  wrecked when I have just too little velocity on the long jump and fall short.  Maybe
+  instead of the double jump pads we should have a boost earlier on in that section of
+  road?").  Measured: out of the hairpin the COMET, the slowest to gather speed, left the
+  chasm's pad at 6.65 on a clean line, where it wants 6.75 (the jump pad three chunks before
+  cost it its landing, and more since build AA's bounce; the other three cars got across at
+  7.0).  With the first pad a boost pad in the middle of the road (`thing_table`) every car
+  leaves the chasm's pad at 9.0.  The last chasm is as it was: the COMET leaves its pad at
+  6.95 to 7.2, the others at 7.3 to 7.5.
 - **The look**: its scenery set is the crust, the underpass and lava (`tools/gen_data.py`
   `SCENERY_SETS` 2): lava is the city's shades the other way up, so what was street and wall
   glows and what was lit roof is dark crust; it is under the Leap and the last chasm, and in

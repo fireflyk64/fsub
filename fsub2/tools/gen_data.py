@@ -876,6 +876,15 @@ def thing_table(track):
             if code in (14, 15):                      # a pad's flight, a gap: on a straight (the
                 lead = 3 if code == 15 else 1         # gap's from three chunks before: GapLines)
                 assert all(bends[(chunk + i) % 64] == 0 for i in range(-lead, 3)), chunk
+        # The Leap's first pad (chunk 35, three chunks before the chasm's) is a boost pad, in
+        # the middle of the road.  The owner, 2026-12-21, in the COMET: "I keep getting wrecked
+        # when I have just too little velocity on the long jump and fall short.  Maybe instead
+        # of the double jump pads we should have a boost earlier on in that section of road?"
+        # (Out of the hairpin before it the COMET, slow to gather speed, left the chasm's pad
+        # at 6.65 with a clean line, and across wants 6.75: the jump before it cost it its
+        # landing, more since build AA's bounce.)
+        assert out[35] == 3 | 64 and out[38] & 7 == 6
+        out[35] = 4 | 64
         return out
     barriers = sorted(k for k, v in things.items() if 2 <= v <= 5)
     for k in ([] if track["name"] == "OLD PORT" else barriers[1::2]):
@@ -898,6 +907,19 @@ def thing_table(track):
     for n, k in enumerate(jumps):
         things.pop((k + 1) % 64, None)
         things[k] = 14 if n == 0 else 12
+    # NEO CITY (the owner, 2026-12-21: "it would be nice to move the jump pad from just behind
+    # the rough road/bush to on the long straightaway that just has a sign.  In fact we could
+    # move the sign to where the bush was and the bush to where the jump pad was...then the
+    # player has a nice long straightaway to jump on in the first level"): its second pad
+    # goes from chunk 43, on the left, to 30, in the middle of the road, on the seven chunks of straight from 27 (three before it and
+    # three after), the sign that stood at 31 to 41 and the dirt of 41 to 43.
+    if track["name"] == "NEO CITY":
+        assert jumps[1:] == [43] and things.get(31) == 2 and things.get(41) == 6, (jumps, things)
+        assert all(bends[i] == 0 for i in range(27, 34))
+        del things[43]
+        things[30] = 14                               # ("can we move it to the center of the track too?")
+        things[41] = things.pop(31)
+        things[43] = 6
     # OLD PORT's middle pad is the one before the gap in the road (6, src/objects.asm "The
     # gap"): the road is not there from GAP_FROM to GAP_FROM + GAP_LEN units into the pad's
     # chunk.  The barrier a chunk before it, in line with the pad, goes.
