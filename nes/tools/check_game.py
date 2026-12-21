@@ -79,6 +79,7 @@ EXCLUDE = {
     # compare: "put 2 into the gameboys and 6 into the NES": the Game Boys have build Z's note,
     # the NES the one after F-Zero's)
     "wRev": "the engine note's rev: the two machines' notes are not the same one",
+    "hEngineMode": "the engine's voice: the NES's has a third, the kick",
     # the screen's own
     "hSkyX": "the sky's scroll: the NES's is 1 5/8 of the Game Boy's pixels",
     "wMapX": "the course map's places: this screen's pixels",
