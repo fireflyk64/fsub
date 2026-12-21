@@ -387,16 +387,12 @@ def tables(songs):
     conv = [nes_noise(p) for p in range(256)]
     put("NoisePer", bytes(c[0] for c in conv))
     put("NoiseWait", bytes(c[1] for c in conv))
-    # the engine's note: a Game Boy period register x -> the timer of the same pitch:
-    # (2048 - x) * ENGINE_K - 1, as EngF/EngI[low byte] + EngAF/EngAL/EngAH[high byte]
-    # (8 fraction bits; the - 1 and the rounding's half are in the second)
-    one = [round(i * ENGINE_K * 256) for i in range(256)]
-    put("EngF", bytes(v & 255 for v in one))
-    put("EngI", bytes(v >> 8 for v in one))
-    two = [max(0, round((i * 256 * ENGINE_K - 1 + 0.5) * 256)) for i in range(9)]
-    put("EngAF", bytes(v & 255 for v in two))
-    put("EngAL", bytes(v >> 8 & 255 for v in two))
-    put("EngAH", bytes(v >> 16 for v in two))
+    # the engine's note u (10.8 Hz each: src/sound.s) -> the pulse's timer, and its roughness:
+    # what is added to the note each frame, in thirty-seconds of it (fsub2/src/sound.asm)
+    eng = [min(2047, round(CPU / 16 / (10.8 * max(u, 7))) - 1) for u in range(256)]
+    put("EngTL", bytes(t & 255 for t in eng))
+    put("EngTH", bytes(t >> 8 for t in eng))
+    put("EngRough", bytes(v & 255 for v in (0, 2, -1, -3, 3, 1, -3, -2, 0, 3, -2, -1, 2, 1, 1, -1)))
     return out, names
 
 

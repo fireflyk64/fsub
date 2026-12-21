@@ -26,12 +26,10 @@
 ; sNoi*, and the vertical blank's MusFrame (music.s) writes the registers from them; while
 ; DriveSound is changing them sndBusy is set, and MusFrame waits a frame.
 
-ENGINE_BASE = $02C0                         ; engine note at rest (a Game Boy frequency register value, ~97 Hz)
-ENGINE_TOP  = $0750                         ; ... and the highest it goes (~745 Hz)
-REV_GAS     = 64                            ; how far the note rides above the speed on the gas
-REV_TOP     = 16                            ; ... on the gas at top speed
-REV_LIFT    = <-40                          ; ... and below it off the gas
-RASP        = 6                             ; the engine's flutter, every other pair of frames
+ENGINE_IDLE = 25                            ; the engine's note standing, in units of 10.8 Hz: 271 Hz
+ENGINE_MAX  = 230                           ; ... the highest it goes: 2,490 Hz
+ENGINE_LOW  = 14                            ; ... and the kick's: 152 Hz
+ENGINE_KICK = 12                            ; steps the kick lasts
 SFX_SKID    = 0
 SFX_HIT     = 2
 SFX_BOOST   = 4
@@ -56,14 +54,16 @@ wSpeed:    .res 2                           ; (drive.s's, when it is ported: the
 dbgSfx:    .res 1                           ; (tools/check_music.py)
 .endif
 sndVars:                                    ; (MusicStart clears these)
-wRev:      .res 1                           ; the engine note's rev above (or below) the speed's
+wRev:      .res 1                           ; the engine note's rev on the gas, above the speed's note
+wKick:     .res 1                           ; ... steps of its kick left
+wGasWas:   .res 1                           ; ... the gas was held last step
 wSfxPtr:   .res 2                           ; the effect playing: where in SfxData; + 1: not 0 while it plays
 wSfxWait:  .res 1
 wSfxPri:   .res 1
 wSfxMuted: .res 1                           ; the effect has the noise channel, not the song's drums
 hEngineMode: .res 1                         ; the engine's voice: 1 coasting, 2 on the gas
 sndBusy:   .res 1                           ; DriveSound is changing what follows
-sEngFreq:  .res 2                           ; the engine's note: the Game Boy's frequency register (11 bits)
+sEngFreq:  .res 2                           ; the engine's note, in units of 10.8 Hz (the second byte not used)
 sEngVol:   .res 1                           ; ... its volume (0: none)
 sNoiEnv:   .res 1                           ; noise: the Game Boy's NR42 (envelope) and NR43 bytes
 sNoiPoly:  .res 1
@@ -90,11 +90,9 @@ sndVarsEnd:
     sta sndBusy
     lda #0
     sta hEngineMode
-    lda #<ENGINE_BASE
+    lda #ENGINE_IDLE
     sta sEngFreq
-    lda #>ENGINE_BASE
-    sta sEngFreq + 1
-    lda #4
+    lda #3
     sta sEngVol
     lda #0
     sta sndBusy
@@ -244,88 +242,93 @@ SfxRock:                                    ; rattling along the rail: four knoc
     bcc :+
     ora #$80
 :   sta sndKeys
-    ldx #REV_LIFT
-    and #PADF_B
-    beq @aim
-    ldx #REV_GAS
-    lda wSpeed + 1
-    cmp #>SPEED_MAX - 1                     ; (the speed only creeps up to the top)
-    bcc @aim
-    ldx #REV_TOP
-@aim:
-    stx sndAim
-    lda wRev                                ; (eased there, 3 a frame)
-    cmp sndAim
-    beq @held
-    sec
-    sbc sndAim
-    bmi @up
-    lda wRev
-    sec
-    sbc #3
-    jmp @set
-@up:
-    lda wRev
-    clc
-    adc #3
-@set:
-    sta wRev
-@held:
-    ; frequency: base + speed / 2 + the rev (+ the rasp).  (It was speed / 4.  2026-12-20,
-    ; as fsub2's: "the whine of the engines was more high pitched in the original f-zero
-    ; giving the sense of increased speed": 340 Hz at 7.5 for 150, and no higher than
-    ; ENGINE_TOP.)
-    lda wSpeed + 1
-    sta sndD
+    ; The engine's note, after SNES F-Zero's (fsub2/README.md "The engine's note"): its pitch
+    ; in units of 10.8 Hz.  Off the gas ENGINE_IDLE + 15 x speed; on it the rev is added,
+    ; which climbs a unit a step toward 3/8 of that, is dropped when the gas is let go and
+    ; kept, falling slowly, for when it is pressed again.  As the gas goes on, the kick:
+    ; ENGINE_KICK steps of a low loud note.  (The roughness is put on in music.s, a frame
+    ; at a time.)
     lda wSpeed
-    lsr sndD
-    ror a
-    clc
-    adc wRev
+    lsr a
+    lsr a
+    lsr a
+    lsr a
     sta sndE
+    lda wSpeed + 1
+    asl a
+    asl a
+    asl a
+    asl a
+    ora sndE                                ; speed x 16 / 256 ...
+    sec
+    sbc wSpeed + 1                          ; ... x 15 / 256, but for a unit
+    clc
+    adc #ENGINE_IDLE
+    sta sndD                                ; the note off the gas
+    lsr a
+    lsr a
+    sta sndE
+    lsr a
+    clc
+    adc sndE
+    sta sndAim                              ; where the rev is going
+    lda sndKeys
+    and #PADF_B
+    beq @lift
+    lda wGasWas                             ; the gas just pressed: the kick
+    bne :+
+    lda #ENGINE_KICK
+    sta wKick
+:   ldx wRev
+    inx
+    cpx sndAim
     bcc :+
-    inc sndD
-:   lda wRev
-    bpl :+
-    dec sndD
-:   lda hDriven
-    and #2
-    beq @smooth
-    lda sndE
+    ldx sndAim
+:   stx wRev
+    txa
     clc
-    adc #RASP
-    sta sndE
-    bcc @smooth
-    inc sndD
-@smooth:
+    adc sndD
+    bcc @top
+    lda #ENGINE_MAX
+    bne @top
+@lift:
+    lda hDriven
+    and #3
+    bne :+
+    lda wRev
+    beq :+
+    dec wRev
+:   lda wRev
+    cmp sndAim
+    bcc :+
+    lda sndAim
+    sta wRev
+:   lda sndD
+@top:
+    cmp #ENGINE_MAX + 1
+    bcc :+
+    lda #ENGINE_MAX
+:   sta sndD                                ; the note
+    ldx #1                                  ; the voice: 1 coasting, 2 on the gas, 3 the kick
+    lda sndKeys
+    and #PADF_B
+    sta wGasWas
+    beq :+
+    inx
+:   lda wKick
+    beq :+
+    dec wKick
+    lda #ENGINE_LOW
+    sta sndD
+    ldx #3
+:   stx hEngineMode
     lda wEngine
     beq :+
     lda #0
     sta sEngVol
     beq @brakes
-:   clc
-    lda sndE
-    adc #<ENGINE_BASE
+:   lda sndD
     sta sEngFreq
-    tax
-    lda sndD
-    adc #>ENGINE_BASE
-    and #7
-    sta sEngFreq + 1
-    cpx #<ENGINE_TOP
-    sbc #>ENGINE_TOP
-    bcc :+
-    lda #<ENGINE_TOP
-    sta sEngFreq
-    lda #>ENGINE_TOP
-    sta sEngFreq + 1
-:
-    ldx #1                                  ; the voice: 1 coasting, 2 on the gas
-    lda sndKeys
-    and #PADF_B
-    beq :+
-    inx
-:   stx hEngineMode
     lda EngineVol - 1, x
     sta sEngVol
 @brakes:
@@ -358,5 +361,5 @@ SfxRock:                                    ; rattling along the rail: four knoc
     rts
 .endproc
 
-EngineVol:                                  ; coasting: thin and quiet; on the gas: louder
-    .byte 4, 6                              ; (the Game Boy's envelopes $40 and $60)
+EngineVol:                                  ; coasting, on the gas, the kick (the Game Boy's
+    .byte 3, 4, 11                          ; envelopes $30, $40 and $B0)

@@ -110,7 +110,7 @@ gVol:    .res 1                             ; the engine: volume, timer
 gLo:     .res 1
 gHi:     .res 1
 gLast:   .res 1
-gFreq:   .res 2                             ; ... the pitch gLo, gHi were worked out for
+gFreq:   .res 2                             ; ... the roughness's step, and its count of frames
 dNoiTrig: .res 1                            ; DriveSound's requests as last seen
 dNoiPit: .res 1
 mEcho:   .res 1                             ; the song has the echo (SongEcho)
@@ -314,31 +314,40 @@ out:
     lda sEngVol
     sta gVol
     beq @car
-    lda sEngFreq                            ; (the timer as last worked out, while the pitch
-    cmp gFreq                               ; is the same)
-    bne :+
-    lda sEngFreq + 1
-    cmp gFreq + 1
-    beq @car
-:   lda sEngFreq
-    sta gFreq
-    lda sEngFreq + 1
-    sta gFreq + 1
-    sec                                     ; the Game Boy's period register x -> the timer:
-    lda #0                                  ; (2048 - x) * 0.8534 - 1, by the tables
-    sbc sEngFreq
+    ; the note's roughness (F-Zero's engine is a sample of 31 uneven cycles, a buzz and not
+    ; a tone): every frame the note is moved by EngRough's -3..3 thirty-seconds of itself;
+    ; then its timer, by the table
+    inc gFreq + 1
+    lda gFreq + 1
+    and #15
     tay
-    lda #8
-    sbc sEngFreq + 1
-    tax
-    clc
-    lda EngF, y
-    adc EngAF, x
-    lda EngI, y
-    adc EngAL, x
+    lda sEngFreq
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    sta gFreq
+    ldx EngRough, y
+    lda sEngFreq
+    cpx #0
+    beq @note
+    bmi @down
+:   clc
+    adc gFreq
+    dex
+    bne :-
+    beq @note
+@down:
+    sec
+    sbc gFreq
+    inx
+    bne @down
+@note:
+    tay
+    lda EngTL, y
     sta gLo
-    lda EngAH, x
-    adc #0
+    lda EngTH, y
     sta gHi
 @car:
 
@@ -792,12 +801,10 @@ out:
     bne :-
     lda wEngine
     bne :+
-    lda #4                                  ; (EngineApply)
+    lda #3                                  ; (EngineApply)
     sta sEngVol
-    lda #<ENGINE_BASE
+    lda #ENGINE_IDLE
     sta sEngFreq
-    lda #>ENGINE_BASE
-    sta sEngFreq + 1
 :   lda #$FF
     sta vLast
     sta vLast + 1

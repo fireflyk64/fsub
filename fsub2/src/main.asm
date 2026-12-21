@@ -3526,7 +3526,9 @@ wSegGone:  ds 1
 wOrder:    ds NUM_RIVALS                    ; the rivals' records, nearest behind us first
 wRivCap:   ds 1
 wShove:    ds 2
-wRev:      ds 1                             ; the engine note's rev above (or below) the speed's
+wRev:      ds 1                             ; the engine note's rev on the gas, above the speed's note
+wKick:     ds 1                             ; ... frames of its kick left
+wGasWas:   ds 1                             ; ... the gas was held last step
 wSfxPtr:   ds 2
 wSfxWait:  ds 1
 wSfxPri:   ds 1

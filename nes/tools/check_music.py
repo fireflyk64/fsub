@@ -458,7 +458,7 @@ def check_car(frames):
         pb.hook_register(bank, a, lambda reg: cur.append((reg, pb.register_file.A)), reg)
 
     def state():
-        return dict(rev=m("wRev"), playing=int(m("wSfxPtr", 1) != 0), wait=m("wSfxWait"), pri=m("wSfxPri"),
+        return dict(rev=m("wRev"), kick=m("wKick"), gas=m("wGasWas"), playing=int(m("wSfxPtr", 1) != 0), wait=m("wSfxWait"), pri=m("wSfxPri"),
                     new=m("wSfxNew"), newpri=m("wSfxNewPri"), muted=m("wSfxMuted"), mode=m("hEngineMode"))
 
     def enter(_):
@@ -546,6 +546,8 @@ def check_car(frames):
         nes.poke("tKeys", c["keys"])
         nes.poke("wEngine", c["engine"])
         nes.poke("wRev", b["rev"])
+        nes.poke("wKick", b["kick"])
+        nes.poke("wGasWas", b["gas"])
         nes.poke("wSfxWait", b["wait"])
         nes.poke("wSfxPri", b["pri"])
         nes.poke("wSfxNew", b["new"])
@@ -560,7 +562,7 @@ def check_car(frames):
         trig, pit = nes.peek("sNoiTrig"), nes.peek("sNoiPit")
         step()
         a = c["after"]
-        got = dict(rev=nes.peek("wRev"), playing=int(nes.peek("wSfxPtr", off=1) != 0), wait=nes.peek("wSfxWait"),
+        got = dict(rev=nes.peek("wRev"), kick=nes.peek("wKick"), gas=nes.peek("wGasWas"), playing=int(nes.peek("wSfxPtr", off=1) != 0), wait=nes.peek("wSfxWait"),
                    pri=nes.peek("wSfxPri"), new=nes.peek("wSfxNew"), newpri=nes.peek("wSfxNewPri"),
                    muted=nes.peek("wSfxMuted"), mode=nes.peek("hEngineMode") if not c["engine"] else a["mode"])
         w = dict(c["writes"])
@@ -568,7 +570,11 @@ def check_car(frames):
         kinds = []
         if 0x18 in w:                                   # the engine's note
             x = w[0x18] | (w[0x19] & 7) << 8
-            nx = nes.peek("sEngFreq") | nes.peek("sEngFreq", off=1) << 8
+            # (ours is the note, in units of 10.8 Hz; the Game Boy's register is that note with
+            # the frame's roughness on it, by its table: fsub2/src/sound.asm EngRough, EngTab)
+            u = nes.peek("sEngFreq")
+            u += (0, 2, -1, -3, 3, 1, -3, -2, 0, 3, -2, -1, 2, 1, 1, -1)[c["driven"] & 15] * (u >> 5)
+            nx = 2048 - 1310720 // (108 * u)
             if nx != x:
                 errs.append(f"engine {nx} for {x}")
             kinds.append("engine")
@@ -661,7 +667,7 @@ def check_cost():
         def busy(f):                                    # the engine's note and a noise started every frame
             nes.poke("wEngine", 0)
             nes.poke("sEngVol", 6)
-            nes.poke("sEngFreq", f & 255, 3)
+            nes.poke("sEngFreq", 14 + f % 217)
             nes.poke("sndBusy", 0)
             nes.poke("sNoiTrig", f & 255)
         nes = nes_start(rom, lbl, track)

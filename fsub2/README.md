@@ -352,14 +352,54 @@ white one.  With the player in the red ARROW the two red rivals are white
 white if the player chose red"); with the green COMET the green rival stays green ("I like
 the green").
 
-## The engine's note (build AA)
+## The engine's note (build AB)
 
-The owner: "the whine of the engines was more high pitched in the original f-zero giving the
-sense of increased speed, could we try that?"  The note's frequency register was the base
-plus a quarter of the speed: 97 Hz standing, 150 Hz at 7.5, 170 at 9.  Now plus half the
-speed (`DriveSound`, `src/sound.asm`): 340 Hz at 7.5 and 680 at 9, and because the register
-is not a pitch but a period the note climbs faster the faster the car goes; no higher than
-`ENGINE_TOP` (745 Hz; a boost reaches it).
+The owner, of build Z: "the whine of the engines was more high pitched in the original
+f-zero giving the sense of increased speed, could we try that?"; of build AA, which doubled
+the note's climb: "the whine of the engine doesn't sound quite right.... can you examine the
+tones that somehow F-Zero uses and see what is different about the engine hum and how we can
+give a similar feel on the limited NES and Gameboy hardware".
+
+**What F-Zero does** (read out of the SNES's sound chip a frame at a time while the bot drove
+Mute City I: the emulator's saved state has the DSP's registers and the sound memory):
+
+- The player's engine is one voice (the last of the eight) playing one looped sample, number
+  $28: 448 samples of eight levels, some 31 uneven cycles (14.5 samples each on average,
+  with strong second, third, fifth and sixth harmonics).  So it is a buzz, not a tone: a
+  band of pitches about an eighth either side of its middle, and under it the loop itself
+  coming round (9 times a second standing, 70 at speed).  The other cars' engines are the
+  same sample on the voice before it.
+- Its pitch is the speed, in a straight line: off the gas the voice's pitch register is
+  about 500 + 300 x the speed (the same 8.8 speed as here), which is 271 Hz standing, 890 Hz
+  at 4, 1,490 at 7.5.  On the gas it is about 1.4 times that (2,150 Hz at 7.5 to 8), but it
+  gets there slowly: off the line the note is the coasting one and catches up over the next
+  second.  Let go of the gas and it is the coasting note at once.  2,490 Hz is its ceiling.
+- Every time the gas goes on there is a kick: 12 frames at 152 Hz, three times as loud
+  (87 of 127 for the usual 27), and then the note.
+
+**What was different here.**  Build Z's note went from 97 Hz to 150 at 7.5; build AA's to
+340, and along a curve (the register is a period: it crawled at low speeds and shot up near
+the top).  Both were a clean pulse, a beep, with nothing happening as the gas went on or
+off but a small step.
+
+**Now** (`DriveSound`, `src/sound.asm`; the NES: `src/sound.s` and, for the roughness,
+`src/music.s`), still the one pulse channel:
+
+- The note is in units of 10.8 Hz and goes through a table to the register (`EngTab`), so
+  it is F-Zero's straight line: 25 + 15 x the speed off the gas (271 Hz, 1,490 at 7.5).
+- On the gas the rev is added: it climbs a unit a frame toward 3/8 of the note, is dropped
+  when the gas is let go, and is kept (falling a unit every four frames) for when it is
+  pressed again: about 2,000 Hz at 7.5.  `ENGINE_MAX`: 2,490 Hz.
+- The kick: 12 frames at 152 Hz at volume 11 as the gas goes on; the note is at 4 on the gas
+  and 3 off it (`EngVoices`).
+- The roughness: every frame the note is moved by -3..3 thirty-seconds of itself, 16 values
+  in turn (`EngRough`), which smears the pulse into a band as wide as the sample's.  (The
+  original Game Boy and the NES's game step twice a picture: the table's even and odd places
+  each add up to nothing; the NES puts the roughness on in its music driver, every frame.)
+
+Not F-Zero's: the buzz within a cycle (a pulse channel has one shape), and the hum of the
+loop coming round.  The old notes: build Z's is `git show 3a3fc47^:fsub2/src/sound.asm`,
+build AA's `git show 3a3fc47:fsub2/src/sound.asm`.
 
 ## The gap (OLD PORT)
 

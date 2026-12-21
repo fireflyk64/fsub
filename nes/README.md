@@ -147,6 +147,13 @@ colour (`tools/gen_sprites.py`; the user: "needs to be lightened a bit on NES").
 is the palette's that the energy cells and the recharge patch share, so it is not the
 olive asked for.
 
+The engine's note is fsub2's build AB's, after SNES F-Zero's (`fsub2/README.md` "The engine's
+note"): a note in units of 10.8 Hz that is the speed in a straight line, a rev on the gas, a
+low loud kick as the gas goes on (`DriveSound`), and a roughness put on every frame by the
+music driver, which looks the timer up in a table (`EngTL`, `EngTH`, `EngRough`:
+`tools/gen_music.py`).  `tools/check_music.py car` has the new note's comparison, but its
+test step did not run when tried ("the NES did not make the step"): not looked into.
+
 ## Two players: the split screen
 
 Select MODE SPLIT and connect a controller to each port. Port 1 drives the
