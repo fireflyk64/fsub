@@ -3719,6 +3719,7 @@ hRiv:      ds 1
 hRo:       ds 1
 hRk:       ds 1
 hRc:       ds 1
+hHeroPal:  ds 1                             ; the player's car's palette this picture (the rail's flash)
 hRlen:     ds 1
 hRt:       ds 1
 hRa:       ds 1

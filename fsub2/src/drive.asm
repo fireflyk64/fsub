@@ -106,8 +106,9 @@ SpeedQ:
 
 ; In the air the wheel brings the car's path round itself, a little, to the side it is held to
 ; (the owner: "steer ever slightly in air to correct an overcorrection"), wherever the nose is.
-; c = the lock in whole steps, signed -> hl = what it turns the path a frame (8.8 steps): 3/2 of
-; the lock, so 21/256 of a step with the wheel right over.  Keeps bc, de.
+; c = the lock in whole steps, signed -> hl = what it turns the path a frame (8.8 steps): three
+; times the lock, so 42/256 of a step with the wheel right over (the owner, 2026-12-20: "we
+; need to be able to steer a bit better mid-jump"; it was half that).  Keeps bc, de.
 AirPath:
     ld a, c
     bit 7, a
@@ -116,7 +117,7 @@ AirPath:
     inc a
 .right
     ld l, a
-    srl a
+    add a
     add l
     ld l, a
     ld h, 0

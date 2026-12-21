@@ -128,6 +128,25 @@ every hull's sprites are in a second sprite page (`build/hulls.chr`, the tiles w
 number); `make solo` has room for one other hull: its rivals all fly the car after the
 player's.  Past the flag the player's car keeps its own hull at every size.
 
+fsub2's build AA (2026-12-20) is here too, number for number: the jump drawn 12/7 as high
+with a bounce of 3/8 of the speed down, the wheel in the air turning the path twice as fast
+(`AirPath`), the engine's note climbing with half the speed and not a quarter (`ENGINE_TOP`
+its ceiling), and OLD PORT's gap taken from anywhere across the road (`GAP_WIDE`).  That
+pad is three ramps: the middle one no wider than 32 px and a 12 px one either side (`GAP_SIDE`
+across; `ObjSidePut`, in the fixed bank, as the game's is full), which is the eight sprites
+a scanline has.  On the rail, and for a moment after a knock that hurt, the player's car is
+drawn every other picture in another palette (`rvFlash`: the red livery's; the patches' with
+COLOUR OFF; the white one for a split screen's second player, who is red).
+
+The player's car has its hull's livery here too (`HeroLivery`, `src/rivals.s`: the ARROW
+red, the COMET green, drawn with the rival's shapes of that hull; not with COLOUR OFF, on a
+split screen or in `make solo`), and the COMET is the owner's hover car
+(`fsub2/tools/hover_car.py`).  That car is mostly shade, which a rival's livery has as
+black: here all of its shade alternates with the body, and its far sizes are the body's
+colour (`tools/gen_sprites.py`; the user: "needs to be lightened a bit on NES").  The green
+is the palette's that the energy cells and the recharge patch share, so it is not the
+olive asked for.
+
 ## Two players: the split screen
 
 Select MODE SPLIT and connect a controller to each port. Port 1 drives the

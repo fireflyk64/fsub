@@ -40,6 +40,9 @@ DEF LEVELS       EQU 6                      ; the menu's RIVALS: NONE .. EXPERT
 DEF LEAN_AT      EQU 4                      ; steps off the view's heading at which a car leans
 DEF LEAN_LY      EQU 76                     ; PlaceRivals starting this late leaves the leans as they were
 DEF LEAN_SHOWN   EQU 2                      ; only the nearest cars' turning is worked out
+DEF PAL_RED      EQU 1                      ; the red livery's sprite palette, and the green's
+DEF PAL_GREEN    EQU 4
+DEF RAIL_FLASH   EQU 10                     ; frames the player's car flashes after a knock from the rail
 DEF HERO_LEAN    EQU 7                      ; the wheel's lock at which the player's car leans
 DEF HOP_TIME     EQU 44
 ; A rival is in the air from GAP_UP units into the gap's chunk (before it, on the original
@@ -105,6 +108,37 @@ MulU8:
     ld l, c
     ret
 
+IF !DEF(DMG)
+; a = the player's car's sprite palette: on the Color its hull's livery, as the rival that
+; flies that hull has it (the owner, 2026-12-20: "ideally when the player plays this car it
+; is also green on the color", "same when player chooses the arrow--it should be red like
+; the red car"): the ARROW red, the COMET green, the other two white.  Not with COLOUR OFF,
+; nor linked, where white and red are the two players.  Keeps all but a.
+HeroLivery:
+    ld a, [wMode]
+    cp MODE_LINK
+    jr z, .white
+    ld a, [wColour]
+    or a
+    ret z
+    push hl
+    ld a, [wCar]
+    and 3
+    add LOW(.liveries)
+    ld l, a
+    adc HIGH(.liveries)
+    sub l
+    ld h, a
+    ld a, [hl]
+    pop hl
+    ret
+.white
+    xor a
+    ret
+.liveries
+    db PAL_RED, 0, 0, PAL_GREEN
+ENDC
+
 InitRivals:
 IF !DEF(DMG)
     ld a, [wCar]                            ; each rival's hull: the slowest backmarker the
@@ -152,6 +186,29 @@ ENDC
     ld [wRivals + R_A], a
     ld [wRivals + R_AIM], a
 .ownDone
+IF !DEF(DMG)
+    ; a red rival is white when the player's car is the red one (the owner, 2026-12-20: "it's weird to have
+    ; 2 red cars.... maybe the rival one should be white if the player chose red"): the
+    ; white the player's car was.  Red only: with the COMET the green rival stays ("green
+    ; can stay green for COMET... I like the green")
+    call HeroLivery
+    cp PAL_RED
+    jr nz, .liveried
+    ld c, a
+    ld hl, wRivals + R_PAL
+    ld de, R_SIZE
+    ld b, NUM_RIVALS
+.livery
+    ld a, [hl]
+    cp c
+    jr nz, .liveryNext
+    ld [hl], 0
+.liveryNext
+    add hl, de
+    dec b
+    jr nz, .livery
+.liveried
+ENDC
     ; the level: its pace on every rival's skill; with NONE they sit out of the way
     ld a, [wLevel]
     add LOW(LevelPace)
@@ -278,7 +335,7 @@ ENDC
     ret
 
 HopArc:                                     ; a flight's height by frames left, for a car at the
-    db 0, 3, 5, 8, 10, 12, 15, 17, 18, 20, 22, 23, 25, 26, 27, 28, 29, 29, 30, 30, 31, 31, 31, 31, 31, 30, 30, 29, 29, 28, 27, 26, 25, 23, 22, 20, 18, 17, 15, 12, 10, 8, 5, 3, 0         ; bottom of the screen (x 128 / line)
+    db 0, 5, 9, 14, 17, 21, 26, 29, 31, 34, 38, 39, 43, 45, 46, 48, 50, 50, 51, 51, 53, 53, 53, 53, 53, 51, 51, 50, 50, 48, 46, 45, 43, 39, 38, 34, 31, 29, 26, 21, 17, 14, 9, 5, 0         ; bottom of the screen (x 128 / line)
 LevelPace:                                  ; added to every rival's pace (1/16 unit a frame)
     db 0, -16, -3, 0, 4, 8
 
@@ -1320,7 +1377,7 @@ ENDC
     ret nz
     ld a, [wBoom]
     or a
-    jr nz, .wrecked
+    jp nz, .wrecked
     ldh [hHeroTile], a
     ld a, [wWall]                           ; scraping the rail: the car rattles, a pixel
     or a                                    ; side to side
@@ -1334,6 +1391,44 @@ ENDC
     or 1                                    ; -1 or 1, two frames each
 .steady
     ldh [hShake], a
+    ; ... and flashes, on the rail and for a moment after a knock that hurt (the owner,
+    ; 2026-12-20: "some indication that you were hitting the edge, maybe a flash"): every
+    ; other pair of frames in another palette (in colour the red livery's (a red car: the white one), with COLOUR OFF
+    ; the patches' dark body and light shade; on the original Game Boy the rivals' grey)
+    ld a, [wWall]
+    or a
+    jr nz, .onRail
+    ld a, [wWallTick]
+    cp WALL_HURT_EVERY - RAIL_FLASH + 1
+    jr c, .noFlash
+.onRail
+    ldh a, [hFrame]
+IF !DEF(DMG)
+    rra
+ENDC
+    rra
+    jr nc, .noFlash
+IF DEF(DMG)
+    ld a, OAMF_PAL1
+ELSE
+    ld a, [wColour]                         ; (a red car's flash is the white one)
+    or a
+    ld a, 7
+    jr z, .flash
+    call HeroLivery
+    dec a
+    jr z, .flash
+    ld a, PAL_RED
+ENDC
+    jr .flash
+.noFlash
+IF DEF(DMG)
+    xor a
+ELSE
+    call HeroLivery
+ENDC
+.flash
+    ldh [hHeroPal], a
     ld a, [wZ + 1]                          ; (in the air: up the screen by its height)
     cpl
     add HORIZON_Y + CAR_LINE - 8 + 16 + 1
@@ -1381,7 +1476,7 @@ ENDC
     ldh a, [hHeroTile]
     ld [de], a
     inc e
-    xor a
+    ldh a, [hHeroPal]
     ld [de], a
     inc e
     ld a, c
@@ -1400,7 +1495,7 @@ ENDC
     add 2
     ld [de], a
     inc e
-    xor a
+    ldh a, [hHeroPal]
     ld [de], a
     inc e
     ret
@@ -1913,9 +2008,13 @@ ENDC
     ld b, a
     ld a, [wA + 1]
     ldh [hRa], a
+IF DEF(DMG)
     xor a
+ELSE
+    call HeroLivery
+ENDC
     ldh [hRpal], a
-    dec a
+    ld a, $FF
     ldh [hRturn], a
     ldh a, [hShown]
     push af
@@ -1967,7 +2066,8 @@ ENDC
 IF DEF(DMG)
     xor a
 ELSE
-    ld a, OAMF_BANK1
+    call HeroLivery
+    or OAMF_BANK1
 ENDC
     ld [de], a
     inc e

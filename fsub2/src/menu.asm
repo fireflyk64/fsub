@@ -44,7 +44,7 @@ MenuBuild:                                  ; which build this is: the next lett
 IF DEF(DEMO)
     db "DEMO  V", 0                         ; handed over (so a stale copy can be told)
 ELSE
-    db "BUILD Z", 0                         ; handed over (so a stale copy can be told)
+    db "BUILD AA", 0                        ; handed over (so a stale copy can be told)
 ENDC
 
 Menu:
@@ -118,7 +118,7 @@ ENDC
     ld hl, $9C00 + 2 * 32 + 6
     ld de, MenuTitle
     call .print
-    ld hl, $9C00 + 1 * 32 + 13
+    ld hl, $9C00 + 1 * 32 + 12
     ld de, MenuBuild
     call .print
     ld hl, $9C00 + 17 * 32 + 4

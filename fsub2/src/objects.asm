@@ -28,6 +28,10 @@ DEF KIND_PAD    EQU 4
 DEF POUNCE_BEHIND EQU 48                    ; units behind the player a pouncing rival turns up
 DEF KIND_BARRIER EQU 5                      ; (its lane in bits 3 and 4)
 DEF KIND_GAP    EQU 6                       ; the jump pad before a gap in the road
+DEF GAP_WIDE    EQU 8                       ; ... its bit 3: ramps right across the road (OLD PORT's:
+                                            ; the owner, 2026-12-20: "only in the old town ... you
+                                            ; could jump anywhere in the wide gap, not just in the
+                                            ; middle area"), drawn as three
 ; The gap (OLD PORT): a stretch with no road, the city under it, from GAP_FROM units into its
 ; pad's chunk (wGapChunk; the pad is in the middle of the road, OBJ_OFS in) for GAP_LEN units
 ; (tools/gen_data.py; most of the next chunk), on a straight.  The pad throws every car
@@ -36,9 +40,9 @@ DEF KIND_GAP    EQU 6                       ; the jump pad before a gap in the r
 ; (the owner: "the slowest car has to get up to maybe 90% of its usual speed and the faster
 ; ones can still sail a bit lower by").  On the ground in the gap, or coming down in it, the
 ; car is gone.  Rivals all fly it (MoveRivals).
-DEF GAP_G       EQU 10                      ; the fall off its pad (GRAVITY's three, 5/9 of them)
-DEF GAP_G_UP    EQU 8
-DEF GAP_G_DOWN  EQU 13
+DEF GAP_G       EQU 17                      ; the fall off its pad (GRAVITY's three, 5/9 of them)
+DEF GAP_G_UP    EQU 14
+DEF GAP_G_DOWN  EQU 22
 ; From the pad's near end to the gap's far one is GAP_REACH units.  A flight of T frames wants
 ; a take-off of T * GAP_G / 2, and T = GAP_REACH / the speed that just clears it.
 DEF GAP_REACH   EQU OBJ_LEN + GAP_FROM - OBJ_OFS + GAP_LEN
@@ -76,12 +80,16 @@ DEF HEALTH_MAX  EQU 64
 ; fixed share of the speed, a plain fall, and the nose in the player's hands.  Its gravities
 ; are 25 : 33 : 41 nose up : level : nose down, and a flight at full speed is about two road
 ; widths; the same proportions here.
-DEF GRAVITY      EQU 18                     ; the fall, in pixels of height (8.8) a frame
-DEF GRAVITY_UP   EQU 14                     ; Down held: nose up, floating on
-DEF GRAVITY_DOWN EQU 23                     ; Up held: nose down, diving
-DEF JUMP_VZ_MAX  EQU 500                    ; (the take-off at a speed of about 9)
+; (The owner, 2026-12-20: "I think the jump was a bit higher in the original measurement of
+; f-zero and had a bounce on land": the same flights, as long and as far, drawn 12/7 as high,
+; 31 px for 18, which is F-Zero's 65 lines of 224 on this screen but for a quarter; and the
+; bounce at 3/8 of the speed down, not a quarter, so that it shows: 4 px.)
+DEF GRAVITY      EQU 31                     ; the fall, in pixels of height (8.8) a frame
+DEF GRAVITY_UP   EQU 24                     ; Down held: nose up, floating on
+DEF GRAVITY_DOWN EQU 39                     ; Up held: nose down, diving
+DEF JUMP_VZ_MAX  EQU 857                    ; (the take-off at a speed of about 9)
 DEF LAND_COST    EQU $00A0                  ; speed lost landing flat or nose first
-DEF BOUNCE_MIN   EQU 24                     ; a bounce slower than this is no bounce
+DEF BOUNCE_MIN   EQU 49                     ; a bounce slower than this is no bounce
 
 ; Every frame, after the driving: the car in the air, the dirt's drag, which things are
 ; coming, and what the one under the car does.
@@ -133,7 +141,7 @@ UpdateObjects:
     ld [wFloat], a                          ; (a bounce falls as any other)
     call InGap                              ; in the gap: no bounce, it is gone (.onGround)
     jr c, .landed
-    ; nose up it lands clean.  Flat or nose first it bounces once, a quarter as fast as it
+    ; nose up it lands clean.  Flat or nose first it bounces once, 3/8 as fast as it
     ; came down, and loses speed (not when it is out over the rail: that landing is its last)
     ldh a, [hKeys]
     bit PADB_DOWN, a
@@ -157,7 +165,16 @@ UpdateObjects:
     rr e
     srl d
     rr e
+    ld b, d                                 ; (a quarter, and half of that)
+    ld c, e
+    srl b
+    rr c
+    ld a, e
+    add c
+    ld e, a
     ld a, d
+    adc b
+    ld d, a
     or a
     jr nz, .bounce
     ld a, e
@@ -326,11 +343,16 @@ UpdateObjects:
     and 7
     cp KIND_BARRIER
     jp z, .barrier
+    ld a, d                                 ; (OLD PORT's gap: its pad is the road's whole width)
+    and 15
+    cp KIND_GAP | GAP_WIDE
+    jr z, .onIt
     ld a, [wA + 1]
     sub [hl]
     add OBJ_W
     cp 2 * OBJ_W + 1
     ret nc
+.onIt
     ld a, d
     and 7
     dec a
@@ -347,7 +369,7 @@ UpdateObjects:
     ld [wFloat], a
     jr .vzSet
 .jump
-    ; a jump pad: up at 7/32 of the speed (F-Zero: half its speed in its own height units,
+    ; a jump pad: up at 3/8 of the speed (F-Zero: half its speed in its own height units,
     ; no faster than at its top speed); the faster in, the higher and the further
     ld a, [wSpeed]
     ld l, a
@@ -361,16 +383,12 @@ UpdateObjects:
     ENDR
     ld d, h
     ld e, l
-    REPT 3
-        srl h
-        rr l
-    ENDR
-    ld a, e
-    sub l
-    ld e, a
+    srl h
+    rr l
+    add hl, de
+    ld d, h
+    ld e, l
     ld a, d
-    sbc h
-    ld d, a
     cp HIGH(JUMP_VZ_MAX)
     jr c, .vzSet
     jr nz, .vzCap
@@ -1024,6 +1042,70 @@ PlaceObjects:
     jr nz, .piece
     ld a, e
     ldh [hOamLo], a
+    ; the pad of a gap that is the road's whole width: a smaller ramp either side of the
+    ; middle one, 5/8 of the way to the road's edge on that line (from the left edge, or the
+    ; right one if that is off the screen); eight sprites at the most for the three
+    ldh a, [hRpal]
+    and 15
+    cp KIND_GAP | GAP_WIDE
+    jr nz, .next
+    ldh a, [hRd]
+    ld l, a
+IF DEF(HALF)
+    res 0, l                                ; (the even lines have the edges)
+ENDC
+    ld h, HIGH(wSpanL)
+    ld a, [hl]
+    or a
+    jr z, .byRight
+    sub 48
+    ld c, a
+    ld a, b
+    sub c
+    jr .halfWidth
+.byRight
+    inc h
+    ld a, [hl]
+    inc a
+    jr z, .next                             ; (neither edge in sight)
+    sub 49
+    sub b
+.halfWidth
+    srl a
+    ld c, a
+    srl a
+    srl a
+    add c
+    cp 5
+    jr c, .next                             ; (too far off to tell three from one)
+    ld c, a
+    ldh a, [hRd]
+    ld hl, BarrierSize16
+    cp 46
+    jr nc, .sideSized
+    ld hl, BarrierSize8
+    cp 31
+    jr nc, .sideSized
+    ld hl, BarrierSize4
+.sideSized
+    ld a, b
+    sub c
+    jr c, .rightSide
+    push bc
+    push hl
+    ld b, a
+    call .sidePieces
+    pop hl
+    pop bc
+.rightSide
+    ld a, b
+    add c
+    jr c, .sidesDone
+    ld b, a
+    call .sidePieces
+.sidesDone
+    ld a, e
+    ldh [hOamLo], a
 .next
     ldh a, [hRi]
     add O_SIZE
@@ -1048,6 +1130,37 @@ PlaceObjects:
     push de
     call GapLines
     pop de
+    ret
+
+; hl = a ramp's size (BarrierSize16 ...), b = its x, hRd its line: its pieces at de
+.sidePieces
+    ldh a, [hRd]
+    add HORIZON_Y
+    add [hl]
+    inc hl
+    ld c, a
+    ld a, [hl+]
+    ldh [hRt], a
+.sidePiece
+    ld a, c
+    ld [de], a
+    inc e
+    ld a, [hl+]
+    add b
+    ld [de], a
+    inc e
+    ld a, [hl+]
+    add RAMP_TILE
+    ld [de], a
+    inc e
+    ld a, [hl+]
+    or PATCH_PAL
+    ld [de], a
+    inc e
+    ldh a, [hRt]
+    dec a
+    ldh [hRt], a
+    jr nz, .sidePiece
     ret
 
 ; y to add to the ground line, pieces, then per piece: x, tile within the kind, flags

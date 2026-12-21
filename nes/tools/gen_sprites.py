@@ -148,7 +148,7 @@ def recolour(a, m):
     return out
 
 
-def canopy(car):
+def canopy(car, top=14):
     # The shade at the back (the engines and pods, row 14 down) alternates with
     # the body colour; the glass in front stays solid (the user, 2026-12-17: the
     # checker on the cockpit "doesn't look good--maybe it belongs at the back of
@@ -156,7 +156,7 @@ def canopy(car):
     # shade is black: the back a body-and-black checker, the glass black.
     # Do this after scaling, before cutting into tiles.
     y, x = np.indices(car.shape)
-    car[(car == 2) & (y >= 14) & ((x + y) % 2 == 0)] = 1
+    car[(car == 2) & (y >= top) & ((x + y) % 2 == 0)] = 1
     return car
 
 
@@ -187,8 +187,11 @@ def build(solo=False):
     sh = Sheet()
     blank = sh.cell(np.zeros((16, 8), dtype=int))                # tile 0: nothing
     # the player's car, 24 x 24: its six places are the first after the blank in every page
-    cars = [canopy(x15(art(f"car_{n}.png"))) for n in CARS]
-    fars = [far_pics(n) for n in CARS]
+    # (The COMET, the hover car seen from behind, is mostly shade: all of it alternates with
+    # the body, and up the road it is the body's colour, or a rival's, whose shade is black,
+    # is a black lump: the user, 2026-12-20, "needs to be lightened a bit on NES".)
+    cars = [canopy(x15(art(f"car_{n}.png")), 0 if n == "comet" else 14) for n in CARS]
+    fars = [[np.where(f == 2, 1, f) for f in far_pics(n)] if n == "comet" else far_pics(n) for n in CARS]
     for k in range(3):                                          # (every hull's pieces in the same places)
         assert len({tuple((p[0], p[1], p[3], p[4]) for p in Sheet().cut(f[k], lean=FAR[k][1])) for f in fars}) == 1
 

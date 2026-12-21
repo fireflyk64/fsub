@@ -859,10 +859,11 @@ def patch_tiles():
 
 def thing_table(track):
     """Per chunk: 0 nothing, 1 dirt, 2 recharge, 3 jump pad, 4 boost pad, 6 the pad before a
-    gap in the road (+ 128 on the right side, + 64 in the middle); 5 + 8 * lane a barrier.  Every track has the pit: two recharge patches on the left
+    gap in the road (+ 128 on the right side, + 64 in the middle; a gap's pad + 8: the road's
+    whole width, OLD PORT's); 5 + 8 * lane a barrier.  Every track has the pit: two recharge patches on the left
     after the line (gen_tracks.py RECHARGE).  (Not yet: 1, the tunnel's mouth.)"""
     kinds = {2: 5, 3: 5 | 8, 4: 5 | 16, 5: 5 | 24, 6: 1, 7: 1 | 128, 8: 4, 9: 4 | 128,
-             10: 2, 11: 2 | 128, 12: 3, 13: 3 | 128, 14: 3 | 64, 15: 6 | 64}
+             10: 2, 11: 2 | 128, 12: 3, 13: 3 | 128, 14: 3 | 64, 15: 6 | 64, 16: 6 | 64 | 8}
     # The owner found the race too hard on energy (2026-12-03: "fewer signs"): every other
     # barrier of the design is left out, but OLD PORT keeps all of its ("since it's old and all").
     bends = chunk_levels(track)
@@ -901,7 +902,7 @@ def thing_table(track):
     # gap"): the road is not there from GAP_FROM to GAP_FROM + GAP_LEN units into the pad's
     # chunk.  The barrier a chunk before it, in line with the pad, goes.
     if track["name"] == "OLD PORT" and jumps:
-        things[jumps[0]] = 15
+        things[jumps[0]] = 16                         # (+ 8: ramps right across the road)
         things.pop((jumps[0] - 1) % 64, None)
     out = [0] * 64
     out[1] = out[2] = 2

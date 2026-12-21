@@ -32,15 +32,19 @@ KIND_JUMP   = 3
 KIND_PAD    = 4
 KIND_BARRIER = 5                ; (its lane in bits 3 and 4)
 KIND_GAP    = 6                 ; the jump pad before a gap in the road
+GAP_WIDE    = 8                 ; ... its bit 3: ramps right across the road (OLD PORT's: "only in
+                                ; the old town ... you could jump anywhere in the wide gap, not just
+                                ; in the middle area"), drawn as three
+GAP_SIDE    = 26                ; ... the side ones this far across (5/8 of the way to the rail)
 POUNCE_BEHIND = 48              ; units behind the player a pouncing rival turns up
 ; The gap: a stretch with no road from GAP_FROM units into its pad's chunk (wGapChunk) for
 ; GAP_LEN units (fsub2/tools/gen_data.py).  The pad throws every car the same (GAP_VZ) and the
 ; fall is slow, so a flight is as long at any speed and as far as the speed takes it.
 GAP_FROM    = 96
 GAP_LEN     = 374
-GAP_G       = 10                ; the fall off its pad (GRAVITY's three, 5/9 of them)
-GAP_G_UP    = 8
-GAP_G_DOWN  = 13
+GAP_G       = 17                ; the fall off its pad (GRAVITY's three, 5/9 of them)
+GAP_G_UP    = 14
+GAP_G_DOWN  = 22
 GAP_REACH   = OBJ_LEN + GAP_FROM - OBJ_OFS + GAP_LEN
 GAP_NEED    = 27                ; quarters of a unit a frame: 6.75
 GAP_VZ      = (GAP_REACH * GAP_G * 2) / GAP_NEED
@@ -51,12 +55,14 @@ DIRT_TIME   = 30                ; frames a patch drags for once driven into
 DIRT_DRAG   = $30               ; speed lost a frame, down to DIRT_SPEED
 DIRT_SPEED  = 3
 HEALTH_MAX  = 64
-GRAVITY      = 18               ; the fall, in pixels of height (8.8) a frame
-GRAVITY_UP   = 14               ; Down held: nose up, floating on
-GRAVITY_DOWN = 23               ; Up held: nose down, diving
-JUMP_VZ_MAX  = 500              ; (the take-off at a speed of about 9)
+; (2026-12-20, as fsub2's: the same flights drawn 12/7 as high, and the bounce at 3/8 of the
+; speed down, not a quarter, so that it shows.)
+GRAVITY      = 31               ; the fall, in pixels of height (8.8) a frame
+GRAVITY_UP   = 24               ; Down held: nose up, floating on
+GRAVITY_DOWN = 39               ; Up held: nose down, diving
+JUMP_VZ_MAX  = 857              ; (the take-off at a speed of about 9)
 LAND_COST    = $00A0            ; speed lost landing flat or nose first
-BOUNCE_MIN   = 24               ; a bounce slower than this is no bounce
+BOUNCE_MIN   = 49               ; a bounce slower than this is no bounce
 PAL_PATCH   = 3                 ; PutShape's palette of the patches, barriers, ramps, the shadow
 PAL_HEAL    = 2                 ; a recharge patch borrows a rival's: the green (the Color's)
 
@@ -365,7 +371,7 @@ fall:
     sta wFloat                              ; (a bounce falls as any other)
     jsr InGap                               ; in the gap: no bounce, it is gone (onGround)
     bcs landed
-    ; nose up it lands clean.  Flat or nose first it bounces once, a quarter as fast as it
+    ; nose up it lands clean.  Flat or nose first it bounces once, 3/8 as fast as it
     ; came down, and loses speed (not when it is out over the rail: that landing is its last)
     lda hKeys
     and #PADF_DOWN
@@ -388,6 +394,16 @@ fall:
     ror oT
     lsr a
     ror oT
+    sta oT + 1
+    lsr a                                   ; (a quarter, and half of that)
+    sta oTurn + 1
+    lda oT
+    ror a
+    clc
+    adc oT
+    sta oT
+    lda oT + 1
+    adc oTurn + 1
     sta oT + 1
     bne bounce
     lda oT
@@ -536,6 +552,10 @@ found:
     bne :+
     jmp barrier
 :   tay                                     ; Y = the kind
+    lda wObjs + O_KIND                      ; (OLD PORT's gap: its pad is the road's whole width)
+    and #15
+    cmp #KIND_GAP | GAP_WIDE
+    beq :+
     sec
     lda wA + 1
     sbc wObjs + O_A
@@ -543,6 +563,7 @@ found:
     adc #OBJ_W
     cmp #2 * OBJ_W + 1
     bcs done
+:
     dey
     beq dirt
     dey
@@ -584,7 +605,7 @@ heal:                                       ; energy back, two points a frame
     inc wHealth
     rts
 jump:
-    ; a jump pad: up at 7/32 of the speed (F-Zero: half its speed in its own height units,
+    ; a jump pad: up at 3/8 of the speed (F-Zero: half its speed in its own height units,
     ; no faster than at its top speed); the faster in, the higher and the further
     lda wSpeed + 1
     cmp #2
@@ -600,17 +621,13 @@ jump:
     sty oTurn + 1
     lsr oTurn + 1
     ror a
-    lsr oTurn + 1
-    ror a
-    lsr oTurn + 1
-    ror a
-    sta oTurn                               ; oTurn = speed / 32
-    sec
+    sta oTurn                               ; oTurn = speed / 8
+    clc
     lda oT
-    sbc oTurn
+    adc oTurn
     tax
     lda oT + 1
-    sbc oTurn + 1
+    adc oTurn + 1
     tay                                     ; Y:X = the take-off
     cpy #>JUMP_VZ_MAX
     bcc :+
@@ -926,22 +943,26 @@ draw:                                       ; hRd = its line, oX = x + 768, hRpa
     bcs sized
     inx
 sized:
-    lda oX
-    sta shX
-    sec
-    lda oX + 1
-    sbc #3
-    sta shX + 1
-    clc
-    lda oY0
-    adc #OBJ_STAND_DY
-    sta shY
-    lda #PAL_PATCH
-    sta shPal
+.ifndef SOLO                                ; (make solo: one ramp, as it has no room for these)
+    lda hRpal                               ; the pad of a gap that is the road's whole width:
+    and #15                                 ; three ramps, the middle one no wider than 32 and
+    cmp #KIND_GAP | GAP_WIDE                ; a smaller one either side (eight sprites a line
+    bne one                                 ; at the most: 4 + 2 + 2)
     txa
-    clc
-    adc oShape
-    jsr ObjPut
+    bne :+
+    inx
+:   stx oI
+    stx oEnd
+    jsr ObjStandPut
+    lda #<-GAP_SIDE
+    jsr ObjSidePut
+    lda #GAP_SIDE
+    jsr ObjSidePut
+    jmp next
+one:
+.endif
+    stx oI
+    jsr ObjStandPut
     jmp next
 aPatch:
     lda ObjPatch, y
@@ -1013,6 +1034,48 @@ next:
 :   jmp GapLines
 .endproc
 
+; (In the fixed bank: the game's is full.  Called with the game's bank in, as all of this is.)
+.segment "CODE"
+.ifndef SOLO
+ObjSideNone:
+    rts
+; A = across the road: a smaller ramp there, on the line hRd (oEnd = the middle one's size)
+.proc ObjSidePut
+    sta hRa
+    lda hRd
+    jsr ObjProjectLine
+    bcs ObjSideNone
+    ldx oEnd
+    lda SideSize, x
+    sta oI
+    ; fall through
+.endproc
+.endif
+; oI = the size, oX = where, oY0 = its line's scanline, oShape: the standing shape
+.proc ObjStandPut
+    lda oX
+    sta shX
+    sec
+    lda oX + 1
+    sbc #3
+    sta shX + 1
+    clc
+    lda oY0
+    adc #OBJ_STAND_DY
+    sta shY
+    lda #PAL_PATCH
+    sta shPal
+    lda oI
+    clc
+    adc oShape
+    jmp ObjPut
+.endproc
+.ifndef SOLO
+; the side ramps' size by the middle one's (32 and 24: 12 px; smaller: 6)
+SideSize:
+    .byte 3, 3, 3, 4, 4
+.endif
+.segment "GAME"
 ; by kind: the standing shape (0: it is a patch), a patch's shape and palette
 ObjStand:
     .byte 0, 0, 0, SH_RAMP, 0, SH_BAR, SH_RAMP, 0

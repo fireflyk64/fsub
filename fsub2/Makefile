@@ -73,11 +73,11 @@ $(DESIGN)/art/ground_grass.png: tools/gen_ground_grass.py $(DESIGN)/art/ground.p
 build/minimap.bin: tools/minimap/gen_minimap.py tools/minimap/gen_gfx.py tools/minimap/gen_tracks.py tools/minimap/gen_physics.py
 	BORDER=2 $(PY) tools/minimap/gen_minimap.py $@
 
-build/data.inc: tools/gen_data.py tools/road.py tools/common.py build/minimap.bin $(DESIGN)/data/tracks.json $(DESIGN)/art/sky_rings.png $(DESIGN)/art/ground_moon.png $(DESIGN)/art/ground_grass.png
+build/data.inc: tools/gen_data.py tools/road.py tools/common.py build/minimap.bin $(wildcard $(DESIGN)/art/car_*.png $(DESIGN)/art/rival_*.png) $(DESIGN)/data/tracks.json $(DESIGN)/art/sky_rings.png $(DESIGN)/art/ground_moon.png $(DESIGN)/art/ground_grass.png
 	$(PY) tools/gen_data.py
 
 # the original Game Boy's data: its own tiles, maps and palette tables (the roads are shared)
-build/dmg/data.inc: tools/gen_data.py tools/road.py tools/common.py build/minimap.bin build/dmg/options $(DESIGN)/data/tracks.json $(DESIGN)/art/sky_rings.png $(DESIGN)/art/ground_moon.png $(DESIGN)/art/ground_grass.png
+build/dmg/data.inc: tools/gen_data.py tools/road.py tools/common.py build/minimap.bin build/dmg/options $(wildcard $(DESIGN)/art/car_*.png $(DESIGN)/art/rival_*.png) $(DESIGN)/data/tracks.json $(DESIGN)/art/sky_rings.png $(DESIGN)/art/ground_moon.png $(DESIGN)/art/ground_grass.png
 	@mkdir -p build/dmg
 	DMG=1 $(PY) tools/gen_data.py
 

@@ -3,6 +3,7 @@
 ; effects and the brakes' scrub on the noise channel (borrowed from the drums while one plays).
 
 DEF ENGINE_BASE EQU $02C0                   ; engine note at rest (a frequency register value, ~97 Hz)
+DEF ENGINE_TOP  EQU $0750                   ; ... and the highest it goes (~745 Hz)
 DEF REV_GAS     EQU 64                      ; how far the note rides above the speed on the gas
 DEF REV_TOP     EQU 16                      ; ... on the gas at top speed
 DEF REV_LIFT    EQU -40                     ; ... and below it off the gas
@@ -230,10 +231,12 @@ DriveSound:
 .revSet
     ld [wRev], a
 .revHeld
-    ld d, h                                 ; frequency: base + speed / 4 + the rev (+ the rasp)
+    ; frequency: base + speed / 2 + the rev (+ the rasp).  (It was speed / 4: 150 Hz at 7.5
+    ; and 170 at 9.  The owner, 2026-12-20: "the whine of the engines was more high pitched in
+    ; the original f-zero giving the sense of increased speed": now 340 Hz at 7.5 and 680 at
+    ; 9, and the register's own curve steepens it toward the top.)
+    ld d, h
     ld e, l
-    srl d
-    rr e
     srl d
     rr e
     ld a, [wRev]
@@ -261,10 +264,22 @@ DriveSound:
     jr nz, .noNote
     ld a, e
     add LOW(ENGINE_BASE)
-    ldh [rAUD2LOW], a
+    ld e, a
     ld a, d
     adc HIGH(ENGINE_BASE)
     ld d, a
+    cp HIGH(ENGINE_TOP)
+    jr c, .inRange
+    jr nz, .tooHigh
+    ld a, e
+    cp LOW(ENGINE_TOP)
+    jr c, .inRange
+.tooHigh
+    ld de, ENGINE_TOP
+.inRange
+    ld a, e
+    ldh [rAUD2LOW], a
+    ld a, d
     ldh [rAUD2HIGH], a
     ld c, 1                                 ; the voice: 1 coasting, 2 on the gas
     bit 1, b

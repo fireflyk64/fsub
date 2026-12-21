@@ -340,7 +340,8 @@ CarStats:
 ; In the air the wheel brings the car's path round itself, a little, to the side it is held to
 ; ("steer ever slightly in air to correct an overcorrection"), wherever the nose is.
 ; dSign = the lock in whole steps, signed -> A = what it turns the path a frame (1/256 steps):
-; 3/2 of the lock, so 21/256 of a step with the wheel right over.  Uses dT0.
+; three times the lock, so 42/256 of a step with the wheel right over (2026-12-20: "we need
+; to be able to steer a bit better mid-jump"; it was half that).  Uses dT0.
 .proc AirPath
     lda dSign
     bpl :+
@@ -348,7 +349,7 @@ CarStats:
     clc
     adc #1
 :   sta dT0
-    lsr a
+    asl a
     clc
     adc dT0
     rts

@@ -299,6 +299,68 @@ F-Zero's 258):
 - Rivals' flights are 44 frames and as high as the player's (`HopArc`).
 - `NOSE=D node tools/run.cjs ...` holds a key while the car is in the air.
 
+### Higher, with a bounce that shows, and more wheel in the air (build AA, 2026-12-20)
+
+The owner: "we need to be able to steer a bit better mid-jump", and "I think the jump was a
+bit higher in the original measurement of f-zero and had a bounce on land".
+
+- **Higher.**  The flights are as long and as far as build O's; they are drawn 12/7 as high
+  (`GRAVITY` 31, 24 nose up, 39 nose down; up at 3/8 of the speed; the gap's pad the same:
+  `GAP_G` 17, 14, 22).  The ARROW in at 6.9: 26 px up for 15, 34 with the nose up (20), and
+  32 off a gap's pad (19).  F-Zero's car rises 65 of its 224 lines, which is 42 of this
+  screen's 144; build N's 28 px was "a bit too high and too far", but that flight was also
+  half as long again.  Rivals' flights are as high (`HopArc`).
+- **The bounce** was F-Zero's quarter of the speed down, which on this screen was under a
+  pixel for 10 frames: nobody saw it.  Now 3/8 (`UpdateObjects`): 3 px and 15 frames after a
+  plain jump, 2 px and 12 frames off a gap's pad.  It carries the car about 25 units further
+  than before; landing nose up is still clean.
+- **The wheel in the air** turns the path twice as fast as build Z's (`AirPath`: three times
+  the lock, 42/256 of a step a frame right over).  Held over for a whole plain jump from
+  dead straight the car comes down 31 units to the side (before, 13; the road's edge is at
+  42); for a whole flight off a gap's pad, 59 (25).  The nose still leads the path by a step
+  at most.
+
+## The rail's flash (build AA)
+
+The owner: "it would be good if there was some indication that you were hitting the edge,
+maybe a flash of some kind".  While the car is on the rail, and for 10 frames after a knock
+that hurt, it is drawn every other pair of frames in another palette (`.player`,
+`src/rivals.asm`, `hHeroPal`): in colour the red livery's, with COLOUR OFF the patches' (a
+dark body with a light shade), on the original Game Boy the rivals' grey.  With the rattle
+and the rail's sound that were there.
+
+## The COMET is a hover car, and the cars' liveries (build AA)
+
+The owner drew a sheet of a hover car seen from behind at five heights of the camera
+(`design/art/hover_car_sheet.png`), "since the comet looks too much like a spaceship and not
+enough like a hover car", and picked the second from the top ("it shouldn't be the top view
+but the one down from that I think looks best").  `tools/hover_car.py` makes the COMET's
+four pictures from it: the 16 px car is the second view as drawn; the 12, 8 and 4 px cars up
+the road are shrunk from the third, fourth and fifth, as a car further off is seen from
+lower (the camera looks down at the player's car by 26 degrees, at a car on ground line 40
+by 14 and on line 20 by 7), with an outline put back round each.  Both builds, and the NES
+reads the same files.
+
+On the Color the player's car has its hull's livery, as the rival that flies that hull has
+it (`HeroLivery`, `src/rivals.asm`; the owner: "ideally when the player plays this car it is
+also green on the color", "same when player chooses the arrow--it should be red like the red
+car"): the ARROW red, the COMET green, the HORNET and the BISON white as before.  Not with
+COLOUR OFF, not linked (white and red are the two players there), and not on the original
+Game Boy ("it should remain white as per usual").  A red car's flash on the rail is the
+white one.  With the player in the red ARROW the two red rivals are white
+(`InitRivals`; the owner: "it's weird to have 2 red cars.... maybe the rival one should be
+white if the player chose red"); with the green COMET the green rival stays green ("I like
+the green").
+
+## The engine's note (build AA)
+
+The owner: "the whine of the engines was more high pitched in the original f-zero giving the
+sense of increased speed, could we try that?"  The note's frequency register was the base
+plus a quarter of the speed: 97 Hz standing, 150 Hz at 7.5, 170 at 9.  Now plus half the
+speed (`DriveSound`, `src/sound.asm`): 340 Hz at 7.5 and 680 at 9, and because the register
+is not a pitch but a period the note climbs faster the faster the car goes; no higher than
+`ENGINE_TOP` (745 Hz; a boost reaches it).
+
 ## The gap (OLD PORT)
 
 The owner's ask: a stretch of OLD PORT's long straight with no road and a jump pad before it;
@@ -320,7 +382,13 @@ of energy cells or speed), with a speed in the top two thirds of the car's range
   from the pad's near end.  Measured, the throttle held (the car still gains a little in the
   air): the first three cars are across leaving the pad at 6.4, the fourth at 6.7, the same
   as at 416 units; steering back against a drift on the way costs up to 0.25 more.
-- **Gone**: on the ground in the gap (the pad missed), or coming down in it (too slow, or the
+- **Anywhere across** (build AA; the owner, 2026-12-20: "only in the old town ... you could
+  jump anywhere in the wide gap, not just in the middle area"): OLD PORT's pad has bit 3 set
+  in the things' table (`GAP_WIDE`; `thing_table` code 16) and throws the car wherever it is
+  across the road; RING ROAD's chasm pad is still the middle of the road.  It is drawn as
+  three ramps: the middle one, and a smaller one either side 5/8 of the way to the road's
+  edge on that line (`PlaceObjects`: eight sprites at the most).
+- **Gone**: on the ground in the gap (on RING ROAD: the pad missed), or coming down in it (too slow, or the
   nose held down at a low speed), `wHealth` is set to nothing, as for a landing off the road
   (`InGap`, `UpdateObjects`), in PRACTICE too.
 - **Rivals** all fly it, whatever their lane: each takes off at its first look from the

@@ -46,6 +46,7 @@ rvC:     .res 1
 rvD:     .res 1
 rvE:     .res 1
 rvT:     .res 1
+rvFlash: .res 1                 ; the player's car in its flash palette this picture (the rail)
 rvH:     .res 1
 rvI:     .res 1
 rvShape: .res 1
@@ -103,6 +104,7 @@ BOOM_STEP   = 2
 LATE_SPLIT = 2                  ; a picture's second frame this far on: it is late
 LEAN_SPLIT = 2                  ; ... and the leans are left as they were
 HERO_SHAKE = 2                  ; the car rattles on the rail: this far side to side
+RAIL_FLASH = 10                 ; steps the player's car flashes after a knock from the rail
 GRID_SHAKE = 2                  ; ... and up and down on the grid
 WRECK_HALF = 6                  ; the wreck's two halves: their middles from the car's
 SHADOW_Y   = HERO_Y + 1
@@ -1140,8 +1142,9 @@ MODE_LINK = 2
     beq :+
     rts
 :   lda wBoom
-    bne Wrecked
-    ldx #128
+    beq :+
+    jmp Wrecked
+:   ldx #128
     lda wWall                               ; scraping the rail: the car rattles side to side
     beq @steady
     ldx #128 + HERO_SHAKE
@@ -1153,8 +1156,31 @@ MODE_LINK = 2
     stx shX
     lda #0
     sta shX + 1
-    sta shPal
     sta shLean
+    ; ... and flashes, on the rail and for a moment after a knock that hurt ("some indication
+    ; that you were hitting the edge, maybe a flash"): every other picture in another palette
+    ; (rvFlash: in colour the red livery's, with COLOUR OFF the patches'; a split screen's
+    ; second player, who is red, the white one)
+    sta rvFlash
+    lda wWall
+    bne @onRail
+    lda wWallTick
+    cmp #WALL_HURT_EVERY - RAIL_FLASH + 1
+    bcc @noFlash
+@onRail:
+    lda hFrame
+    lsr a
+    bcc @noFlash
+    inc rvFlash
+@noFlash:
+    ldx #0
+    lda rvFlash
+    beq :+
+    ldx #PAL_PATCH
+    lda wColour
+    beq :+
+    ldx RivPal + 1
+:   stx shPal
     jsr HeroLift                            ; (in the air: up the screen by its height)
     sta rvT
     sec
@@ -1190,7 +1216,10 @@ MODE_LINK = 2
     lda player                              ; a split screen's second player: red, as the other
     beq @white                              ; view shows them (LinkGrid): the near rival's car
     lda RivPal + 1                          ; in the red livery, their own hull
-    sta shPal
+    ldx rvFlash
+    beq :+
+    lda #0
+:   sta shPal
     lda wCar
     and #3
     asl a
@@ -1201,6 +1230,13 @@ MODE_LINK = 2
     PUT
     rts
 @white:
+.ifndef OBJTEST
+    jsr HeroLivery                          ; (the ARROW red, the COMET green)
+    bcc :+
+    PUT
+    rts
+:
+.endif
 .endif
     clc
     lda wCar
@@ -1209,6 +1245,52 @@ MODE_LINK = 2
     PUT
     rts
 .endproc
+
+.ifndef SOLO
+; The player's car in its hull's livery, as the rival that flies that hull has it ("ideally
+; when the player plays this car it is also green on the color", "same when player chooses
+; the arrow--it should be red like the red car on the color and NES"): the ARROW red, the
+; COMET green, drawn as a rival's car is (the shapes' copy with the body in the livery's
+; colour).  Not with COLOUR OFF, nor on a split screen, where white and red are the two
+; players.  A red car's flash on the rail is the white car.
+; -> carry set: shPal and A are the shape to put; clear: the white car, as shPal has it.
+; (Not in the objects' test build, which has no room for it and does not look.)
+.ifndef OBJTEST
+HeroLiv:                                    ; by car: the livery (RivPal's index), 0 none
+    .byte 1, 0, 0, 4
+.proc HeroLivery
+    lda wCar
+    and #3
+    tax
+    ldy HeroLiv, x
+    beq @no
+    lda wColour
+    beq @no
+    bit splitOn
+    bmi @no
+    lda rvFlash
+    beq @livery
+    cpy #1
+    bne @no
+    lda #0
+    sta shPal
+@no:
+    clc
+    rts
+@livery:
+    lda RivPal, y
+    sta shPal
+    txa
+    asl a
+    asl a
+    asl a
+    clc
+    adc #SH_RIV24 + RIV_A
+    sec
+    rts
+.endproc
+.endif
+.endif
 
 ; wrecked: the car is noise where it stood, dense and then thinner, a new pick of the pieces
 ; and their flips every BOOM_STEP pictures, and then is not there.  (Two shapes, a half of

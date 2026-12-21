@@ -27,6 +27,7 @@
 ; DriveSound is changing them sndBusy is set, and MusFrame waits a frame.
 
 ENGINE_BASE = $02C0                         ; engine note at rest (a Game Boy frequency register value, ~97 Hz)
+ENGINE_TOP  = $0750                         ; ... and the highest it goes (~745 Hz)
 REV_GAS     = 64                            ; how far the note rides above the speed on the gas
 REV_TOP     = 16                            ; ... on the gas at top speed
 REV_LIFT    = <-40                          ; ... and below it off the gas
@@ -270,11 +271,13 @@ SfxRock:                                    ; rattling along the rail: four knoc
 @set:
     sta wRev
 @held:
-    lda wSpeed + 1                          ; frequency: base + speed / 4 + the rev (+ the rasp)
+    ; frequency: base + speed / 2 + the rev (+ the rasp).  (It was speed / 4.  2026-12-20,
+    ; as fsub2's: "the whine of the engines was more high pitched in the original f-zero
+    ; giving the sense of increased speed": 340 Hz at 7.5 for 150, and no higher than
+    ; ENGINE_TOP.)
+    lda wSpeed + 1
     sta sndD
     lda wSpeed
-    lsr sndD
-    ror a
     lsr sndD
     ror a
     clc
@@ -304,10 +307,19 @@ SfxRock:                                    ; rattling along the rail: four knoc
     lda sndE
     adc #<ENGINE_BASE
     sta sEngFreq
+    tax
     lda sndD
     adc #>ENGINE_BASE
     and #7
     sta sEngFreq + 1
+    cpx #<ENGINE_TOP
+    sbc #>ENGINE_TOP
+    bcc :+
+    lda #<ENGINE_TOP
+    sta sEngFreq
+    lda #>ENGINE_TOP
+    sta sEngFreq + 1
+:
     ldx #1                                  ; the voice: 1 coasting, 2 on the gas
     lda sndKeys
     and #PADF_B

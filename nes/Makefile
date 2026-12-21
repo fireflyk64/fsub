@@ -17,9 +17,9 @@ build/road%.bin: tools/gen_road.py tools/nesroad.py tools/nesroadgen.py
 	$(PY) tools/gen_road.py $*
 .PRECIOUS: build/road%.bin
 roads: $(ROADS)
-build/gen.inc: $(GEN) $(ROADS) build/shapes.inc
+build/gen.inc: $(GEN) $(ROADS) build/shapes.inc ../fsub2/tools/gen_data.py
 	$(PY) tools/gen_nes.py
-build/shapes.inc: tools/gen_sprites.py tools/nesfin.py
+build/shapes.inc: tools/gen_sprites.py tools/nesfin.py $(wildcard ../fsub2/design/art/car_*.png ../fsub2/design/art/rival_*.png)
 	@mkdir -p build
 	$(PY) tools/gen_sprites.py build
 build/drive_tabs.inc: tools/gen_drive.py ../fsub2/tools/common.py ../fsub2/tools/road.py ../fsub2/design/data/physics.json

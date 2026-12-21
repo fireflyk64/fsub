@@ -193,14 +193,27 @@ def project_line(d, a, left, right):
     return x
 
 
-def shapes(kind, d, x):
+GAP_WIDE, GAP_SIDE = 8, 26      # a gap's pad the road's whole width (OLD PORT's): three ramps,
+SIDE_SIZE = (3, 3, 3, 4, 4)     # the side ones this far across, their size by the middle one's
+
+
+def shapes(kind, d, x, left=None, right=None):
     """What PlaceObjects draws for a thing of this kind on line d at x (+ 768): a list of
-    (shape's name, size, x of its middle on the screen, the scanline of its bottom row)."""
+    (shape's name, size, x of its middle on the screen, the scanline of its bottom row).
+    left, right: the road's edges by line (project_line's), for a wide gap's side ramps."""
     x -= 768
     y0 = line_y(d)
     k = kind & 7
     if k in (3, 5, 6):
         size = next((i for i, n in enumerate(BAR_D) if d >= n), 4)
+        if kind & 15 == 6 | GAP_WIDE:
+            size = max(size, 1)             # (the middle one no wider than 32: eight sprites a line)
+            out = [("RAMP", size, x, y0 + STAND_DY)]
+            for a in (-GAP_SIDE, GAP_SIDE):
+                xs = project_line(d, a, left, right)
+                if xs is not None:
+                    out.append(("RAMP", SIDE_SIZE[size], xs - 768, y0 + STAND_DY))
+            return out
         return [("RAMP" if k != 5 else "BAR", size, x, y0 + STAND_DY)]
     if d >= OBJ_D3:
         row = 2

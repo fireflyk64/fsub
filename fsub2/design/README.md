@@ -20,7 +20,8 @@ In the game, COLOUR mode paints these greys in each track's colours for the hour
 | `art/car_arrow.png` | ARROW: 16x16 (stored as its left half, mirrored); colours 1 white, 2 dark grey, 3 black, 0 clear |
 | `art/car_hornet.png` | HORNET: 16x16 (stored as its left half, mirrored); colours 1 white, 2 dark grey, 3 black, 0 clear |
 | `art/car_bison.png` | BISON: 16x16 (stored as its left half, mirrored); colours 1 white, 2 dark grey, 3 black, 0 clear |
-| `art/car_comet.png` | COMET: 16x16 (stored as its left half, mirrored); colours 1 white, 2 dark grey, 3 black, 0 clear |
+| `art/car_comet.png` | COMET: 16x16, the owner's hover car (made by `../tools/hover_car.py` from `art/hover_car_sheet.png`, as are `rival_{12,8,4}px_comet.png`); colours 1 white, 2 dark grey, 3 black, 0 clear |
+| `art/hover_car_sheet.png` | the owner's sheet of the hover car: five 16x16 views from behind, the camera highest first |
 | `art/rival_12px.png` | the car shrunk to 12 px for rivals up the road (an 8x16 object; 12 px is a left half) |
 | `art/rival_8px.png` | the car shrunk to 8 px for rivals up the road (an 8x16 object; 12 px is a left half) |
 | `art/rival_4px.png` | the car shrunk to 4 px for rivals up the road (an 8x16 object; 12 px is a left half) |

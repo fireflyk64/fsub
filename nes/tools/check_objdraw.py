@@ -117,7 +117,7 @@ def model_picture(o, s, theta, curve3, hframe, late, air, mark, left, right, sh)
                 o[i + 4] = 0
                 continue
             o[i + 4], o[i + 5], o[i + 7] = d, x & 255, x >> 8
-        for name, size, px, py in G.shapes(kind, d, x):
+        for name, size, px, py in G.shapes(kind, d, x, left, right):
             log.append((sh[name] + size, px, py, 2 if name == "HEAL" else 3))
     if mark[0]:
         log.append((sh["MARK"], mark[1], mark[0], 0))
@@ -250,7 +250,7 @@ def run(name, outdir, rig, st, sh):
             kname = {1: "dirt", 2: "recharge", 3: "jump ramp", 4: "boost pad", 5: "barrier", 6: "gap's ramp"}[k]
             gd, gx = gobjs[i + 4], gobjs[i + 5]
             nd, nx = after[i + 4], (after[i + 5] | after[i + 7] << 8) - 768
-            nshapes = G.shapes(kind, nd, nx + 768) if nd else []
+            nshapes = G.shapes(kind, nd, nx + 768, left, right) if nd else []
             gb = gb_sprites(kind, gd, gx) if gd else None
             if gb and not gb[1] <= gbs:
                 st.gb_oam_bad += 1
